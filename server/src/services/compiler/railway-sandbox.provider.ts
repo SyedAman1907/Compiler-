@@ -25,6 +25,15 @@ const templateBuildPromises = new Map<string, Promise<SandboxTemplate>>();
 // Cached health status (60s TTL) to avoid excessive Railway GraphQL calls
 let cachedHealth: { result: ProviderHealth; expiresAt: number } | null = null;
 
+// Kill switch: untrusted code runs only when explicitly enabled after isolation tests pass.
+function executionEnabled(): boolean {
+  return process.env.COMPILER_EXECUTION_ENABLED === "true";
+}
+
+// Cap concurrent sandboxes to stay inside the plan's resource budget.
+const MAX_SANDBOXES = Math.max(1, parseInt(process.env.COMPILER_MAX_CONCURRENT_SANDBOXES || "2", 10));
+let activeSandboxes = 0;
+
 function getToken(): string | undefined {
   return process.env.RAILWAY_TOKEN || process.env.RAILWAY_API_TOKEN || undefined;
 }
@@ -127,6 +136,21 @@ export class RailwaySandboxProvider implements CodeExecutionProvider {
       throw new Error("Railway Sandbox provider is not configured (missing RAILWAY_TOKEN).");
     }
 
+    if (!executionEnabled()) {
+      throw new Error("Code execution is disabled (COMPILER_EXECUTION_ENABLED is not true).");
+    }
+    if (activeSandboxes >= MAX_SANDBOXES) {
+      throw new Error("Compiler is busy, please retry shortly.");
+    }
+    activeSandboxes++;
+    try {
+      return await this.executeInSandbox(req);
+    } finally {
+      activeSandboxes--;
+    }
+  }
+
+  private async executeInSandbox(req: ExecutionRequest): Promise<ExecutionOutcome> {
     const timeoutSec = Math.max(1, Math.min(15, Math.ceil((req.timeoutMs || 5000) / 1000)));
     const memKb = (req.memoryLimitMb || 256) * 1024;
     const template = await getOrBuildTemplate(req.language);

@@ -7,6 +7,8 @@ import compression from "compression";
 import cookieParser from "cookie-parser";
 import { Server as IOServer } from "socket.io";
 import http from "http";
+import path from "path";
+import fs from "fs";
 import { env } from "./config/env";
 import { prisma } from "./lib/prisma";
 import { logger } from "./lib/logger";
@@ -236,6 +238,15 @@ profileRoutes.forEach(({ method, path, handler }) => {
 forumRoutes.forEach(({ method, path, handler }) => {
   (app as any)[method](`/api/forum${path}`, ...handler);
 });
+
+  // ---- Frontend (built Vite SPA served from the same origin) ----
+  const clientDist = path.resolve(__dirname, "../../client/dist");
+  if (fs.existsSync(path.join(clientDist, "index.html"))) {
+    app.use(express.static(clientDist, { index: false, maxAge: "1h" }));
+    app.get(/^\/(?!api\/|api-docs|socket\.io|health|ready).*/, (_req, res) => {
+      res.sendFile(path.join(clientDist, "index.html"));
+    });
+  }
 
   app.use(notFound);
   app.use(errorHandler);
