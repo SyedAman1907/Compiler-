@@ -2,7 +2,7 @@ name: CI/CD Pipeline
 
 on:
   push:
-    branches: [main]
+    branches: [main, fix/deploy-build]
   pull_request:
     branches: [main]
 
@@ -37,8 +37,11 @@ jobs:
       NODE_ENV: test
       JWT_ACCESS_SECRET: test-access-secret-at-least-32-chars-long
       JWT_REFRESH_SECRET: test-refresh-secret-at-least-32-chars-long
+      DOB_PEPPER: test-dob-pepper-at-least-16-chars
       CLIENT_URL: http://localhost:5173
       APP_TIMEZONE: Asia/Kolkata
+      COMPILER_PROVIDER: railway-sandbox
+      COMPILER_EXECUTION_ENABLED: "false"
 
     steps:
       - uses: actions/checkout@v4
@@ -48,39 +51,40 @@ jobs:
         with:
           node-version: "22"
           cache: "npm"
+          cache-dependency-path: package-lock.json
 
-      - name: Install server dependencies
-        working-directory: ./cynex-codearena/server
-        run: npm ci
-
-      - name: Install client dependencies
-        working-directory: ./cynex-codearena/client
+      - name: Install workspace dependencies
         run: npm ci
 
       - name: Generate Prisma Client
-        working-directory: ./cynex-codearena/server
-        run: npx prisma generate
+        run: npm run db:generate
 
-      - name: Run database migrations
-        working-directory: ./cynex-codearena/server
+      - name: Run database migrations (isolated CI database)
+        working-directory: ./server
         run: npx prisma migrate deploy
 
-      - name: Server type check
-        working-directory: ./cynex-codearena/server
-        run: npx tsc --noEmit
+      - name: Type check server and client
+        run: npm run typecheck
 
-      - name: Client type check
-        working-directory: ./cynex-codearena/client
-        run: npx tsc --noEmit
-
-      - name: Run server tests
-        working-directory: ./cynex-codearena/server
+      - name: Run server unit and integration tests
         run: npm test
 
-      - name: Build server
-        working-directory: ./cynex-codearena/server
+      - name: Build server and client
         run: npm run build
 
-      - name: Build client
-        working-directory: ./cynex-codearena/client
-        run: npm run build
+      - name: Verify compiled backend, /health, and SPA hosting
+        env:
+          NODE_ENV: production
+          PORT: "5055"
+        run: |
+          node server/dist/index.js &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID || true" EXIT
+          for i in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:5055/health > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:5055/health | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:5055/ | grep -qi '<!doctype html'
