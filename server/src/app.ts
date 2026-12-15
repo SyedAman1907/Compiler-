@@ -39,6 +39,7 @@ import systemDesignRoutes from "./features/system-design/system-design.routes";
 import academicRoutes from "./routes/academic";
 import academicImportRoutes from "./routes/academicImport";
 import compilerRoutes from "./routes/compiler";
+import portalRoutes from "./routes/portal";
 import { importRoutes } from "./controllers/import.controller";
 import { profileRoutes } from "./controllers/profile.controller";
 import { forumRoutes } from "./controllers/forum.controller";
@@ -207,6 +208,7 @@ export function createApp(): AppWithIO {
 app.use("/api/academic", academicRoutes);
 app.use("/api/import", academicImportRoutes);
 app.use("/api/compiler", compilerRoutes);
+app.use("/api/portal", portalRoutes);
 
 // Credential import (HOD Excel import)
 const hodAuth = [authenticate, requireAuth, authorize("ADMIN", "SUPER_ADMIN")];

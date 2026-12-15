@@ -1,7 +1,5 @@
-import { PrismaClient } from "@prisma/client";
+import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
-
-const prisma = new PrismaClient();
 
 export interface TopicSummary {
   id: string;
@@ -116,15 +114,21 @@ export async function listTopics({
     ];
   }
 
-  let orderBy: any = { lastActivityAt: "desc" };
-  if (sort === "most-upvoted") orderBy = { upvoteCount: "desc", lastActivityAt: "desc" };
-  else if (sort === "most-answered") orderBy = { answerCount: "desc", lastActivityAt: "desc" };
-  else if (sort === "unanswered") {
+  let orderBy: any[] = [{ lastActivityAt: "desc" }];
+  if (sort === "most-upvoted" || sort === "top") {
+    orderBy = [{ upvoteCount: "desc" }, { lastActivityAt: "desc" }];
+  } else if (sort === "most-answered") {
+    orderBy = [{ answerCount: "desc" }, { lastActivityAt: "desc" }];
+  } else if (sort === "unanswered") {
     where.answerCount = 0;
-    orderBy = { lastActivityAt: "desc" };
+    orderBy = [{ createdAt: "desc" }];
+  } else if (sort === "trending") {
+    orderBy = [{ upvoteCount: "desc" }, { answerCount: "desc" }, { viewCount: "desc" }];
+  } else if (sort === "faculty-verified") {
+    where.answers = { some: { isVerified: true } };
+    orderBy = [{ lastActivityAt: "desc" }];
   }
-  // pinned always on top
-  const orderByArray: any[] = [{ isPinned: "desc" }, orderBy];
+  const orderByArray: any[] = [{ isPinned: "desc" }, ...orderBy];
 
   const [topics, total] = await Promise.all([
     prisma.forumTopic.findMany({
@@ -159,17 +163,31 @@ export async function listTopics({
     marks.forEach((m) => myBookmarks.add(m.topicId));
   }
 
-  const data: TopicSummary[] = topics.map((t) => ({
-    id: t.id,
-    title: t.title,
-    slug: t.slug,
-    excerpt: t.excerpt || "",
-    type: t.type,
-    status: t.status,
-    authorId: t.authorId,
-    authorType: t.authorType,
-    authorRegistrationNumber: t.authorRegistrationNumber,
-    authorName: t.authorName,
+  // Resolve verified author identities for any topic missing denormalized authorName
+  const missingAuthorIds = Array.from(
+    new Set(topics.filter((t) => !t.authorName && t.authorId).map((t) => t.authorId))
+  );
+  const resolvedAuthors = missingAuthorIds.length
+    ? await prisma.user.findMany({
+        where: { id: { in: missingAuthorIds } },
+        select: { id: true, fullName: true, registrationNumber: true, role: true },
+      })
+    : [];
+  const authorMap = new Map(resolvedAuthors.map((u) => [u.id, u]));
+
+  const data: TopicSummary[] = topics.map((t) => {
+    const resolved = authorMap.get(t.authorId);
+    return {
+      id: t.id,
+      title: t.title,
+      slug: t.slug,
+      excerpt: t.excerpt || "",
+      type: t.type,
+      status: t.status,
+      authorId: t.authorId,
+      authorType: resolved?.role || t.authorType,
+      authorRegistrationNumber: t.authorRegistrationNumber || resolved?.registrationNumber || null,
+      authorName: t.authorName || resolved?.fullName || "Verified Member",
     categoryId: t.categoryId,
     categoryName: t.category?.name || null,
     viewCount: t.viewCount,
@@ -178,9 +196,10 @@ export async function listTopics({
     isPinned: t.isPinned,
     isLocked: t.isLocked,
     isHidden: t.isHidden,
-    createdAt: t.createdAt,
-    lastActivityAt: t.lastActivityAt,
-  }));
+      createdAt: t.createdAt,
+      lastActivityAt: t.lastActivityAt,
+    };
+  });
 
   return { topics: data, total, page: pageNum, limit: take, totalPages: Math.ceil(total / take) };
 }
@@ -486,4 +505,55 @@ export async function listMyTopics({ userId }: { userId: string }) {
       category: { select: { name: true } },
     },
   });
+}
+
+export async function listMyBookmarks({ userId }: { userId: string }) {
+  const bookmarks = await prisma.forumBookmark.findMany({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+    include: {
+      topic: {
+        select: {
+          id: true, title: true, slug: true, status: true, type: true,
+          upvoteCount: true, answerCount: true, createdAt: true, lastActivityAt: true,
+          authorName: true, authorRegistrationNumber: true,
+          category: { select: { name: true } },
+        },
+      },
+    },
+  });
+  return bookmarks.map((b) => b.topic);
+}
+
+export async function getCommunityLeaderboard({ userId, role }: { userId: string; role: string }) {
+  const grouped = await prisma.communityPointsLedger.groupBy({
+    by: ["userId"],
+    _sum: { points: true },
+    orderBy: { _sum: { points: "desc" } },
+  });
+
+  const userIds = grouped.map((g) => g.userId);
+  const users = await prisma.user.findMany({
+    where: { id: { in: userIds } },
+    select: { id: true, fullName: true, registrationNumber: true, role: true },
+  });
+  const userMap = new Map(users.map((u) => [u.id, u]));
+
+  const ranked = grouped.map((g, idx) => {
+    const u = userMap.get(g.userId);
+    return {
+      rank: idx + 1,
+      userId: g.userId,
+      fullName: u?.fullName || "Student",
+      registrationNumber: u?.registrationNumber || null,
+      role: u?.role || "STUDENT",
+      points: g._sum.points || 0,
+    };
+  });
+
+  const isStaff = role === "FACULTY" || role === "ADMIN" || role === "SUPER_ADMIN";
+  const top = isStaff ? ranked.slice(0, 100) : ranked.slice(0, 5);
+  const myEntry = ranked.find((r) => r.userId === userId) || null;
+
+  return { top, myEntry, totalContributors: ranked.length };
 }

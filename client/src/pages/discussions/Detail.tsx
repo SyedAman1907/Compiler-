@@ -167,7 +167,7 @@ export function DiscussionDetails() {
   const currentUserRole = user?.role;
 
   return (
-    <PageShell title={topic.title} subtitle={`${TYPE_LABELS[topic.type]} • ${topic.authorName || "Anonymous"}`}>
+    <PageShell title={topic.title} subtitle={`${TYPE_LABELS[topic.type] || topic.type} • ${topic.authorName || "Verified Member"}`}>
       {/* Topic */}
       <Card>
         <CardHeader className="flex flex-row items-center justify-between mb-2">
@@ -196,7 +196,7 @@ export function DiscussionDetails() {
           <div className="flex items-center gap-3 pt-2 text-xs text-muted-foreground border-t">
             <div className="flex items-center gap-1">
               <User className="h-3 w-3" />
-              <span className="font-medium text-dark-espresso">{topic.authorName || "Anonymous"}</span>
+              <span className="font-medium text-foreground">{topic.authorName || "Verified Member"}</span>
               {topic.authorRegistrationNumber && <span className="text-muted-foreground">| {topic.authorRegistrationNumber}</span>}
               <span className="text-muted-foreground capitalize">{topic.authorType}</span>
             </div>
@@ -235,7 +235,7 @@ export function DiscussionDetails() {
               <CardContent className="p-4">
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-1 text-xs">
-                    <span className="font-medium text-dark-espresso">{a.authorName || "Anonymous"}</span>
+                    <span className="font-medium text-foreground">{a.authorName || "Verified Member"}</span>
                     {a.authorRegistrationNumber && <span className="text-muted-foreground">| {a.authorRegistrationNumber}</span>}
                     <span className="text-muted-foreground capitalize">{a.authorType}</span>
                     {a.isAccepted && <span className="bg-emerald-50 text-emerald-700 text-[10px] font-semibold px-2 py-0.5 rounded ml-2">Accepted</span>}

@@ -40,6 +40,7 @@
     "nodemailer": "^6.9.14",
     "pdfkit": "^0.15.0",
     "qrcode": "^1.5.3",
+    "railway": "^3.23.1",
     "socket.io": "^4.7.5",
     "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.1",

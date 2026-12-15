@@ -11,6 +11,8 @@ import {
   acceptAnswer,
   verifyAnswer,
   listMyTopics,
+  listMyBookmarks,
+  getCommunityLeaderboard,
   type TopicSummary,
 } from "../services/forum.service";
 import { authenticate, requireAuth, authorize } from "../middleware/auth";
@@ -170,10 +172,33 @@ export async function getMyTopics(req: Request, res: Response, next: NextFunctio
   }
 }
 
+export async function getMyBookmarks(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as any;
+    const topics = await listMyBookmarks({ userId: authReq.user.id });
+    res.json({ success: true, data: topics });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getLeaderboard(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as any;
+    const data = await getCommunityLeaderboard({
+      userId: authReq.user.id,
+      role: authReq.user.role,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export const forumRoutes = [
-  { method: "get", path: "/categories", handler: [getCategories] },
-  { method: "get", path: "/topics", handler: [getTopics] },
-  { method: "get", path: "/topics/:topicId", handler: [getTopic] },
+  { method: "get", path: "/categories", handler: [authenticate, requireAuth, getCategories] },
+  { method: "get", path: "/topics", handler: [authenticate, requireAuth, getTopics] },
+  { method: "get", path: "/topics/:topicId", handler: [authenticate, requireAuth, getTopic] },
   { method: "post", path: "/topics", handler: [authenticate, requireAuth, postTopic] },
   { method: "post", path: "/topics/:topicId/answers", handler: [authenticate, requireAuth, postAnswer] },
   { method: "post", path: "/topics/:topicId/upvote", handler: [authenticate, requireAuth, (req: any, res: any, next: any) => { req.params.targetType = "TOPIC"; req.params.targetId = req.params.topicId; next(); }, postUpvote] },
@@ -182,4 +207,6 @@ export const forumRoutes = [
   { method: "post", path: "/answers/:answerId/accept", handler: [authenticate, requireAuth, postAcceptAnswer] },
   { method: "post", path: "/answers/:answerId/verify", handler: [authenticate, requireAuth, authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), postVerifyAnswer] },
   { method: "get", path: "/my-topics", handler: [authenticate, requireAuth, getMyTopics] },
+  { method: "get", path: "/bookmarks", handler: [authenticate, requireAuth, getMyBookmarks] },
+  { method: "get", path: "/leaderboard", handler: [authenticate, requireAuth, getLeaderboard] },
 ];

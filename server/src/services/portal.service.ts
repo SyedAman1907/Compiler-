@@ -1,0 +1,1049 @@
+import crypto from "crypto";
+import argon2 from "argon2";
+import { prisma } from "../lib/prisma";
+import { ApiError } from "../middleware/error";
+import { revokeAllUserSessions } from "./auth.service";
+
+function loadExcelJS(): any {
+  return require("exceljs");
+}
+
+function loadPDFDocument(): any {
+  return require("pdfkit");
+}
+
+// =============================================================================
+// STUDENT PORTAL
+// =============================================================================
+
+export async function getStudentDashboard(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      fullName: true,
+      email: true,
+      registrationNumber: true,
+      department: true,
+      year: true,
+      semester: true,
+      section: true,
+      studentProfile: { select: { id: true } },
+    },
+  });
+  if (!user || !user.registrationNumber) {
+    throw new ApiError("Student account not found", 404);
+  }
+
+  const studentMaster = await prisma.studentMaster.findUnique({
+    where: { registrationNumber: user.registrationNumber },
+    include: {
+      allocations: {
+        where: { isActive: true },
+        include: {
+          faculty: {
+            select: { id: true, employeeId: true, fullName: true, email: true, title: true },
+          },
+        },
+      },
+    },
+  });
+
+  if (!studentMaster) {
+    throw new ApiError("Official student record not found", 404);
+  }
+
+  const studentProfileId = user.studentProfile?.id;
+
+  const [
+    submissionsCount,
+    acceptedCount,
+    notifications,
+    pointsAgg,
+    attendanceRecords,
+    labScores,
+    practiceCount,
+    labParticipants,
+  ] = await Promise.all([
+    prisma.submission.count({ where: { userId } }),
+    prisma.submission.count({ where: { userId, status: "ACCEPTED" } }),
+    prisma.notification.findMany({
+      where: { userId },
+      orderBy: { createdAt: "desc" },
+      take: 6,
+      select: { id: true, title: true, content: true, type: true, isRead: true, createdAt: true },
+    }),
+    prisma.communityPointsLedger.aggregate({
+      where: { userId },
+      _sum: { points: true },
+    }),
+    studentProfileId
+      ? prisma.attendance.findMany({
+          where: { studentId: studentProfileId },
+          include: {
+            labSchedule: {
+              select: { id: true, title: true, scheduledStartAt: true, scheduledEndAt: true, status: true },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 20,
+        })
+      : Promise.resolve([]),
+    studentProfileId
+      ? prisma.labScore.findMany({
+          where: { studentId: studentProfileId },
+          orderBy: { updatedAt: "desc" },
+          take: 20,
+        })
+      : Promise.resolve([]),
+    studentProfileId
+      ? prisma.practiceProgress.count({ where: { studentId: studentProfileId, status: "COMPLETED" } })
+      : Promise.resolve(0),
+    studentProfileId
+      ? prisma.labParticipant.findMany({
+          where: { studentId: studentProfileId },
+          include: {
+            labSchedule: {
+              select: {
+                id: true,
+                title: true,
+                scheduledStartAt: true,
+                scheduledEndAt: true,
+                status: true,
+                maxMarks: true,
+              },
+            },
+          },
+          orderBy: { createdAt: "desc" },
+          take: 10,
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const now = new Date();
+  const startOfDay = new Date(now);
+  startOfDay.setHours(0, 0, 0, 0);
+  const endOfDay = new Date(now);
+  endOfDay.setHours(23, 59, 59, 999);
+
+  // Also fetch LabSchedules matching student's section if any exist
+  const schedules = await prisma.labSchedule.findMany({
+    where: {
+      section: {
+        name: studentMaster.section || undefined,
+      },
+    },
+    include: {
+      subject: { select: { name: true, code: true } },
+      faculty: {
+        select: { user: { select: { fullName: true } } },
+      },
+    },
+    orderBy: { scheduledStartAt: "asc" },
+    take: 20,
+  });
+
+  const todaySessions = schedules.filter(
+    (s) => s.scheduledStartAt >= startOfDay && s.scheduledStartAt <= endOfDay
+  );
+  const upcomingSessions = schedules.filter((s) => s.scheduledStartAt > endOfDay);
+  const completedSessions = schedules.filter(
+    (s) => s.status === "COMPLETED" || s.scheduledEndAt < now
+  );
+
+  const presentCount = attendanceRecords.filter((a) => a.status === "PRESENT" || a.status === "LATE").length;
+  const attendancePct =
+    attendanceRecords.length > 0 ? Math.round((presentCount / attendanceRecords.length) * 100) : 0;
+
+  const totalMarks = labScores.reduce((acc, s) => acc + (s.bestScore || 0), 0);
+  const maxMarks = labScores.length * 100;
+
+  return {
+    student: {
+      id: studentMaster.id,
+      registrationNumber: studentMaster.registrationNumber,
+      fullName: studentMaster.fullName,
+      email: studentMaster.email,
+      mobileNumber: studentMaster.mobileNumber,
+      department: studentMaster.department,
+      academicYear: studentMaster.academicYear,
+      batch: studentMaster.batch,
+      year: studentMaster.year,
+      semester: studentMaster.semester,
+      section: studentMaster.section,
+      group: studentMaster.group,
+      profileCompleted: studentMaster.profileCompleted,
+    },
+    laboratories: studentMaster.allocations.map((a) => ({
+      id: a.id,
+      subjectCode: a.subjectCode,
+      subjectName: a.subjectName,
+      group: a.group,
+      section: a.section,
+      faculty: a.faculty,
+    })),
+    stats: {
+      programsSolved: acceptedCount,
+      totalSubmissions: submissionsCount,
+      practiceSolved: practiceCount,
+      communityPoints: pointsAgg._sum.points || 0,
+      attendancePercentage: attendancePct,
+      attendanceCount: presentCount,
+      totalSessionsAttended: attendanceRecords.length,
+      totalMarks,
+      maxMarks,
+    },
+    todaySessions,
+    upcomingSessions,
+    completedSessions,
+    recentParticipations: labParticipants,
+    notifications,
+  };
+}
+
+export async function getStudentAttendanceAndMarks(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, studentProfile: { select: { id: true } } },
+  });
+  const studentProfileId = user?.studentProfile?.id;
+  if (!studentProfileId) {
+    return { attendance: [], scores: [], submissions: [] };
+  }
+
+  const [attendance, scores, submissions] = await Promise.all([
+    prisma.attendance.findMany({
+      where: { studentId: studentProfileId },
+      include: {
+        labSchedule: {
+          select: {
+            id: true,
+            title: true,
+            scheduledStartAt: true,
+            scheduledEndAt: true,
+            subject: { select: { name: true, code: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.labScore.findMany({
+      where: { studentId: studentProfileId },
+      include: {
+        labSchedule: {
+          select: {
+            id: true,
+            title: true,
+            subject: { select: { name: true, code: true } },
+          },
+        },
+      },
+      orderBy: { updatedAt: "desc" },
+    }),
+    prisma.submission.findMany({
+      where: { userId },
+      orderBy: { submittedAt: "desc" },
+      take: 25,
+      select: {
+        id: true,
+        language: true,
+        status: true,
+        score: true,
+        executionTime: true,
+        submittedAt: true,
+        problem: { select: { id: true, title: true, difficulty: true } },
+      },
+    }),
+  ]);
+
+  return { attendance, scores, submissions };
+}
+
+// =============================================================================
+// FACULTY PORTAL
+// =============================================================================
+
+async function resolveFacultyContext(userId: string) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+      role: true,
+      facultyProfile: { select: { id: true, employeeId: true } },
+    },
+  });
+  if (!user) throw new ApiError("User not found", 404);
+
+  const facultyMaster = await prisma.facultyMaster.findFirst({
+    where: {
+      OR: [
+        { email: { equals: user.email, mode: "insensitive" } },
+        ...(user.facultyProfile?.employeeId
+          ? [{ employeeId: user.facultyProfile.employeeId }]
+          : []),
+      ],
+    },
+  });
+
+  return { user, facultyMaster };
+}
+
+export async function getFacultyDashboard(userId: string) {
+  const { user, facultyMaster } = await resolveFacultyContext(userId);
+
+  const allocations = facultyMaster
+    ? await prisma.labAllocation.findMany({
+        where: { facultyId: facultyMaster.id, isActive: true },
+        select: {
+          id: true,
+          subjectCode: true,
+          subjectName: true,
+          group: true,
+          section: true,
+          studentId: true,
+          student: { select: { registrationNumber: true } },
+        },
+      })
+    : [];
+
+  const facultyRegNos = Array.from(
+    new Set(allocations.map((a) => a.student.registrationNumber).filter(Boolean))
+  );
+
+  const uniqueStudents = new Set(allocations.map((a) => a.studentId)).size;
+  const labGroupsMap = new Map<string, { subjectCode: string; subjectName: string; group: string; section: string | null; count: number }>();
+  for (const a of allocations) {
+    const key = `${a.subjectCode}-${a.group}-${a.section || ""}`;
+    const existing = labGroupsMap.get(key);
+    if (existing) {
+      existing.count++;
+    } else {
+      labGroupsMap.set(key, {
+        subjectCode: a.subjectCode,
+        subjectName: a.subjectName,
+        group: a.group,
+        section: a.section,
+        count: 1,
+      });
+    }
+  }
+
+  const facultyProfileId = user.facultyProfile?.id;
+  const [schedules, unansweredTopics, recentSubmissions] = await Promise.all([
+    facultyProfileId
+      ? prisma.labSchedule.findMany({
+          where: { facultyId: facultyProfileId },
+          include: {
+            subject: { select: { name: true, code: true } },
+            section: { select: { name: true } },
+            _count: { select: { labParticipants: true, attendance: true, violations: true } },
+          },
+          orderBy: { scheduledStartAt: "desc" },
+          take: 20,
+        })
+      : Promise.resolve([]),
+    prisma.forumTopic.count({
+      where: {
+        isHidden: false,
+        answers: { none: {} },
+      },
+    }),
+    facultyMaster && facultyRegNos.length > 0
+      ? prisma.submission.findMany({
+          where: {
+            user: { registrationNumber: { in: facultyRegNos } },
+          },
+          orderBy: { submittedAt: "desc" },
+          take: 15,
+          select: {
+            id: true,
+            language: true,
+            status: true,
+            score: true,
+            submittedAt: true,
+            user: { select: { fullName: true, registrationNumber: true } },
+            problem: { select: { title: true } },
+          },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const activeSessions = schedules.filter((s) => s.status === "ACTIVE");
+
+  return {
+    faculty: {
+      fullName: facultyMaster?.fullName || user.fullName,
+      employeeId: facultyMaster?.employeeId || user.facultyProfile?.employeeId || "FACULTY",
+      email: facultyMaster?.email || user.email,
+      department: facultyMaster?.department || "CSE",
+    },
+    assignedLabs: Array.from(labGroupsMap.values()),
+    stats: {
+      totalAssignedStudents: uniqueStudents,
+      totalAllocations: allocations.length,
+      activeSessions: activeSessions.length,
+      totalSessions: schedules.length,
+      unansweredQuestions: unansweredTopics,
+      recentSubmissionsCount: recentSubmissions.length,
+    },
+    schedules,
+    recentSubmissions,
+  };
+}
+
+export async function getFacultyStudents(
+  userId: string,
+  params: { page: number; limit: number; search?: string; subjectCode?: string; group?: string }
+) {
+  const { facultyMaster } = await resolveFacultyContext(userId);
+  if (!facultyMaster) {
+    return { students: [], total: 0, page: params.page, totalPages: 1 };
+  }
+
+  const where: any = {
+    facultyId: facultyMaster.id,
+    isActive: true,
+    ...(params.subjectCode ? { subjectCode: params.subjectCode } : {}),
+    ...(params.group ? { group: params.group } : {}),
+    ...(params.search
+      ? {
+          student: {
+            OR: [
+              { registrationNumber: { contains: params.search, mode: "insensitive" } },
+              { fullName: { contains: params.search, mode: "insensitive" } },
+            ],
+          },
+        }
+      : {}),
+  };
+
+  const [total, rows] = await Promise.all([
+    prisma.labAllocation.count({ where }),
+    prisma.labAllocation.findMany({
+      where,
+      skip: (params.page - 1) * params.limit,
+      take: params.limit,
+      orderBy: { student: { registrationNumber: "asc" } },
+      include: {
+        student: {
+          select: {
+            id: true,
+            registrationNumber: true,
+            fullName: true,
+            department: true,
+            year: true,
+            semester: true,
+            section: true,
+            group: true,
+            profileCompleted: true,
+            dobConfigured: true,
+            isActive: true,
+          },
+        },
+      },
+    }),
+  ]);
+
+  return {
+    students: rows,
+    total,
+    page: params.page,
+    totalPages: Math.max(1, Math.ceil(total / params.limit)),
+  };
+}
+
+// =============================================================================
+// HOD / ADMIN PORTAL
+// =============================================================================
+
+export async function getHodDashboard() {
+  const [
+    totalStudents,
+    dobConfigured,
+    profileCompleted,
+    groupCounts,
+    totalFaculty,
+    totalAllocations,
+    allocationsBySubject,
+    totalLabSessions,
+    activeLabSessions,
+    scheduledLabSessions,
+    completedLabSessions,
+    totalTopics,
+    reportedTopics,
+    totalContests,
+    recentAuditLogs,
+  ] = await Promise.all([
+    prisma.studentMaster.count(),
+    prisma.studentMaster.count({ where: { dobConfigured: true } }),
+    prisma.studentMaster.count({ where: { profileCompleted: true } }),
+    prisma.studentMaster.groupBy({ by: ["group"], _count: true }),
+    prisma.facultyMaster.count(),
+    prisma.labAllocation.count({ where: { isActive: true } }),
+    prisma.labAllocation.groupBy({
+      by: ["subjectCode", "subjectName"],
+      where: { isActive: true },
+      _count: true,
+    }),
+    prisma.labSchedule.count(),
+    prisma.labSchedule.count({ where: { status: "ACTIVE" } }),
+    prisma.labSchedule.count({ where: { status: "SCHEDULED" } }),
+    prisma.labSchedule.count({ where: { status: "COMPLETED" } }),
+    prisma.forumTopic.count({ where: { isHidden: false } }),
+    prisma.forumReport.count({ where: { status: "PENDING" } }),
+    prisma.contest.count(),
+    prisma.auditLog.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 10,
+      select: {
+        id: true,
+        action: true,
+        resource: true,
+        createdAt: true,
+        actor: { select: { fullName: true, email: true, role: true } },
+      },
+    }),
+  ]);
+
+  return {
+    counts: {
+      totalStudents,
+      dobConfigured,
+      profileCompleted,
+      totalFaculty,
+      totalAllocations,
+      totalLabSessions,
+      activeLabSessions,
+      scheduledLabSessions,
+      completedLabSessions,
+      totalTopics,
+      reportedTopics,
+      totalContests,
+    },
+    groups: groupCounts.map((g) => ({ group: g.group, count: g._count })),
+    allocationsBySubject: allocationsBySubject.map((a) => ({
+      subjectCode: a.subjectCode,
+      subjectName: a.subjectName,
+      count: a._count,
+    })),
+    recentAuditLogs,
+  };
+}
+
+export async function getHodStudents(params: {
+  page: number;
+  limit: number;
+  search?: string;
+  group?: string;
+  section?: string;
+  dobConfigured?: string;
+  profileCompleted?: string;
+  isActive?: string;
+}) {
+  const where: any = {};
+  if (params.search) {
+    where.OR = [
+      { registrationNumber: { contains: params.search, mode: "insensitive" } },
+      { fullName: { contains: params.search, mode: "insensitive" } },
+      { email: { contains: params.search, mode: "insensitive" } },
+    ];
+  }
+  if (params.group && (params.group === "A" || params.group === "B")) {
+    where.group = params.group;
+  }
+  if (params.section) {
+    where.section = params.section;
+  }
+  if (params.dobConfigured === "true" || params.dobConfigured === "false") {
+    where.dobConfigured = params.dobConfigured === "true";
+  }
+  if (params.profileCompleted === "true" || params.profileCompleted === "false") {
+    where.profileCompleted = params.profileCompleted === "true";
+  }
+  if (params.isActive === "true" || params.isActive === "false") {
+    where.isActive = params.isActive === "true";
+  }
+
+  const [total, students] = await Promise.all([
+    prisma.studentMaster.count({ where }),
+    prisma.studentMaster.findMany({
+      where,
+      skip: (params.page - 1) * params.limit,
+      take: params.limit,
+      orderBy: { registrationNumber: "asc" },
+      // NEVER expose dobHash or plaintext DOB
+      select: {
+        id: true,
+        registrationNumber: true,
+        fullName: true,
+        email: true,
+        mobileNumber: true,
+        department: true,
+        academicYear: true,
+        batch: true,
+        year: true,
+        semester: true,
+        section: true,
+        group: true,
+        dobConfigured: true,
+        profileCompleted: true,
+        profileCompletedAt: true,
+        isActive: true,
+        createdAt: true,
+      },
+    }),
+  ]);
+
+  return {
+    students,
+    total,
+    page: params.page,
+    totalPages: Math.max(1, Math.ceil(total / params.limit)),
+  };
+}
+
+export async function revokeStudentSessionsByRegNo(registrationNumber: string, actorId: string) {
+  const user = await prisma.user.findUnique({
+    where: { registrationNumber: registrationNumber.trim().toUpperCase() },
+    select: { id: true, registrationNumber: true },
+  });
+  if (!user) {
+    throw new ApiError("No active login session found for this student", 404);
+  }
+  await revokeAllUserSessions(user.id);
+  await prisma.auditLog.create({
+    data: {
+      actorId,
+      action: "REVOKE_SESSIONS",
+      resource: "User",
+      resourceId: user.id,
+      details: { registrationNumber: user.registrationNumber },
+    },
+  });
+  return { revoked: true, registrationNumber: user.registrationNumber };
+}
+
+export async function getHodAllocations(params: {
+  page: number;
+  limit: number;
+  search?: string;
+  subjectCode?: string;
+  group?: string;
+}) {
+  const where: any = { isActive: true };
+  if (params.subjectCode) where.subjectCode = params.subjectCode;
+  if (params.group === "A" || params.group === "B") where.group = params.group;
+  if (params.search) {
+    where.OR = [
+      { student: { registrationNumber: { contains: params.search, mode: "insensitive" } } },
+      { student: { fullName: { contains: params.search, mode: "insensitive" } } },
+      { faculty: { fullName: { contains: params.search, mode: "insensitive" } } },
+    ];
+  }
+
+  const [total, allocations] = await Promise.all([
+    prisma.labAllocation.count({ where }),
+    prisma.labAllocation.findMany({
+      where,
+      skip: (params.page - 1) * params.limit,
+      take: params.limit,
+      orderBy: [{ student: { registrationNumber: "asc" } }, { subjectCode: "asc" }],
+      include: {
+        student: {
+          select: {
+            registrationNumber: true,
+            fullName: true,
+            section: true,
+            group: true,
+            year: true,
+            semester: true,
+          },
+        },
+        faculty: {
+          select: {
+            employeeId: true,
+            fullName: true,
+            title: true,
+            email: true,
+          },
+        },
+      },
+    }),
+  ]);
+
+  return {
+    allocations,
+    total,
+    page: params.page,
+    totalPages: Math.max(1, Math.ceil(total / params.limit)),
+  };
+}
+
+// =============================================================================
+// REAL REPORT EXPORTS (EXCEL & PDF)
+// =============================================================================
+
+export async function generateAcademicReportBuffer(params: {
+  type: "students" | "allocations" | "community";
+  format: "xlsx" | "pdf";
+  facultyUserId?: string;
+}): Promise<{ buffer: Buffer; mimeType: string; filename: string }> {
+  let title = "CYNEX CodeArena Academic Report";
+  let headers: string[] = [];
+  let rows: Array<Array<string | number>> = [];
+
+  if (params.type === "students") {
+    title = "Official Student Master & Credential Status Report";
+    headers = ["Reg No", "Full Name", "Dept", "Year/Sem", "Section", "Group", "DOB Ready", "Profile Done", "Status"];
+    const students = await prisma.studentMaster.findMany({
+      orderBy: { registrationNumber: "asc" },
+      take: 1000,
+      select: {
+        registrationNumber: true,
+        fullName: true,
+        department: true,
+        year: true,
+        semester: true,
+        section: true,
+        group: true,
+        dobConfigured: true,
+        profileCompleted: true,
+        isActive: true,
+      },
+    });
+    rows = students.map((s) => [
+      s.registrationNumber,
+      s.fullName,
+      s.department || "-",
+      `${s.year}/${s.semester}`,
+      s.section || "-",
+      s.group,
+      s.dobConfigured ? "Yes" : "No",
+      s.profileCompleted ? "Yes" : "No",
+      s.isActive ? "Active" : "Suspended",
+    ]);
+  } else if (params.type === "allocations") {
+    title = "Laboratory Allocations Report";
+    headers = ["Reg No", "Student Name", "Group", "Subject Code", "Subject Name", "Faculty"];
+    let facultyFilter: string | undefined;
+    if (params.facultyUserId) {
+      const ctx = await resolveFacultyContext(params.facultyUserId);
+      facultyFilter = ctx.facultyMaster?.id;
+    }
+    const allocs = await prisma.labAllocation.findMany({
+      where: {
+        isActive: true,
+        ...(facultyFilter ? { facultyId: facultyFilter } : {}),
+      },
+      orderBy: [{ student: { registrationNumber: "asc" } }, { subjectCode: "asc" }],
+      take: 2000,
+      include: {
+        student: { select: { registrationNumber: true, fullName: true, group: true } },
+        faculty: { select: { fullName: true, employeeId: true } },
+      },
+    });
+    rows = allocs.map((a) => [
+      a.student.registrationNumber,
+      a.student.fullName,
+      a.student.group,
+      a.subjectCode,
+      a.subjectName,
+      a.faculty.fullName || a.faculty.employeeId,
+    ]);
+  } else {
+    title = "Community Contribution Leaderboard Report";
+    headers = ["Name", "Reg No", "Role", "Points"];
+    const ledger = await prisma.communityPointsLedger.groupBy({
+      by: ["userId"],
+      _sum: { points: true },
+      orderBy: { _sum: { points: "desc" } },
+      take: 100,
+    });
+    const users = await prisma.user.findMany({
+      where: { id: { in: ledger.map((l) => l.userId) } },
+      select: { id: true, fullName: true, registrationNumber: true, role: true },
+    });
+    const userMap = new Map(users.map((u) => [u.id, u]));
+    rows = ledger.map((l) => {
+      const u = userMap.get(l.userId);
+      return [
+        u?.fullName || "User",
+        u?.registrationNumber || "-",
+        u?.role || "STUDENT",
+        l._sum.points || 0,
+      ];
+    });
+  }
+
+  if (params.format === "xlsx") {
+    try {
+      const ExcelJS = loadExcelJS();
+      const workbook = new ExcelJS.Workbook();
+      const sheet = workbook.addWorksheet("Report");
+      sheet.addRow([title]);
+      sheet.addRow([`Generated: ${new Date().toISOString()}`]);
+      sheet.addRow([]);
+      const headerRow = sheet.addRow(headers);
+      headerRow.font = { bold: true };
+      for (const r of rows) {
+        sheet.addRow(r);
+      }
+      const arrayBuffer = await workbook.xlsx.writeBuffer();
+      return {
+        buffer: Buffer.from(arrayBuffer),
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        filename: `cynex-${params.type}-report.xlsx`,
+      };
+    } catch {
+      // Fallback to Excel-compatible CSV if exceljs native dependency has host corruption
+      const escapeCsv = (v: string | number) => {
+        const s = String(v ?? "");
+        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+      };
+      const csvLines = [
+        headers.map(escapeCsv).join(","),
+        ...rows.map((r) => r.map(escapeCsv).join(",")),
+      ].join("\r\n");
+      return {
+        buffer: Buffer.from(csvLines, "utf8"),
+        mimeType: "text/csv; charset=utf-8",
+        filename: `cynex-${params.type}-report.csv`,
+      };
+    }
+  }
+
+  // PDF generation via pdfkit
+  const PDFDocument = loadPDFDocument();
+  const doc = new PDFDocument({ margin: 40, size: "A4" });
+  const chunks: Buffer[] = [];
+  return new Promise((resolve, reject) => {
+    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
+    doc.on("end", () => {
+      resolve({
+        buffer: Buffer.concat(chunks),
+        mimeType: "application/pdf",
+        filename: `cynex-${params.type}-report.pdf`,
+      });
+    });
+    doc.on("error", reject);
+
+    doc.fontSize(14).text("CYNEX CodeArena — RGMCET", { align: "left" });
+    doc.fontSize(11).text(title, { align: "left" });
+    doc.fontSize(8).fillColor("#666666").text(`Generated at ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST`);
+    doc.moveDown(1);
+    doc.fillColor("#000000").fontSize(8);
+
+    doc.text(headers.join(" | "), { underline: true });
+    doc.moveDown(0.3);
+    for (const r of rows.slice(0, 250)) {
+      doc.text(r.join(" | "));
+    }
+    if (rows.length > 250) {
+      doc.moveDown(0.5);
+      doc.text(`... and ${rows.length - 250} more rows (use Excel export for full dataset).`);
+    }
+    doc.end();
+  });
+}
+
+// =============================================================================
+// HOD FACULTY CREDENTIALS MANAGEMENT
+// =============================================================================
+
+async function verifyAdminReauth(adminUserId: string, adminPassword: string) {
+  if (!adminPassword) {
+    throw new ApiError("Administrator password is required to authorize this action.", 400);
+  }
+  const admin = await prisma.user.findUnique({
+    where: { id: adminUserId },
+    select: { id: true, passwordHash: true, role: true },
+  });
+  if (!admin || !admin.passwordHash) {
+    throw new ApiError("Administrator account not found", 404);
+  }
+  const ok = await argon2.verify(admin.passwordHash, adminPassword);
+  if (!ok) {
+    throw new ApiError("Administrator reauthentication failed. Invalid password.", 403);
+  }
+}
+
+export async function listHodFacultyCredentials() {
+  const [facultyList, allocations, users] = await Promise.all([
+    prisma.facultyMaster.findMany({
+      orderBy: { employeeId: "asc" },
+    }),
+    prisma.labAllocation.findMany({
+      where: { isActive: true },
+      select: { facultyId: true, subjectCode: true, subjectName: true, section: true, group: true },
+    }),
+    prisma.user.findMany({
+      where: { role: "FACULTY", deletedAt: null },
+      select: { id: true, email: true, status: true, isSuspended: true, lastLoginAt: true },
+    }),
+  ]);
+
+  const userByEmail = new Map(users.map((u) => [u.email.toLowerCase(), u]));
+
+  return facultyList.map((f) => {
+    const fAllocs = allocations.filter((a) => a.facultyId === f.id);
+    const subjects = Array.from(new Set(fAllocs.map((a) => `${a.subjectCode} (${a.subjectName})`)));
+    const sections = Array.from(new Set(fAllocs.map((a) => a.section).filter(Boolean)));
+    const groups = Array.from(new Set(fAllocs.map((a) => a.group)));
+    const linkedUser = f.email ? userByEmail.get(f.email.toLowerCase()) : undefined;
+
+    return {
+      id: f.id,
+      employeeId: f.employeeId,
+      fullName: f.fullName,
+      title: f.title,
+      email: f.email,
+      department: f.department || "CSE",
+      isActive: f.isActive,
+      assignedSubjects: subjects,
+      assignedSections: sections,
+      assignedGroups: groups,
+      studentCount: fAllocs.length,
+      credentialConfigured: Boolean(linkedUser),
+      accountStatus: linkedUser
+        ? linkedUser.isSuspended || linkedUser.status === "SUSPENDED"
+          ? "SUSPENDED"
+          : "ACTIVE"
+        : "NOT_CONFIGURED",
+      lastLoginAt: linkedUser?.lastLoginAt || null,
+    };
+  });
+}
+
+export async function provisionOrResetFacultyCredential(params: {
+  facultyId: string;
+  adminUserId: string;
+  adminPassword: string;
+  mode: "create" | "reset";
+}) {
+  await verifyAdminReauth(params.adminUserId, params.adminPassword);
+
+  const faculty = await prisma.facultyMaster.findUnique({ where: { id: params.facultyId } });
+  if (!faculty) throw new ApiError("Faculty record not found", 404);
+  if (!faculty.email) throw new ApiError("Faculty record has no authorized institutional email", 400);
+
+  const tempPassword = `Cnx!${crypto.randomBytes(6).toString("base64url")}9`;
+  const passwordHash = await argon2.hash(tempPassword);
+
+  const existing = await prisma.user.findFirst({
+    where: { email: { equals: faculty.email, mode: "insensitive" } },
+  });
+
+  if (params.mode === "create" && existing) {
+    throw new ApiError("Login credentials already exist for this faculty member. Use Reset Password instead.", 409);
+  }
+
+  let userId: string;
+  if (existing) {
+    const updated = await prisma.user.update({
+      where: { id: existing.id },
+      data: { passwordHash, status: "ACTIVE", isSuspended: false },
+    });
+    userId = updated.id;
+    await revokeAllUserSessions(userId);
+  } else {
+    const created = await prisma.user.create({
+      data: {
+        email: faculty.email,
+        passwordHash,
+        fullName: faculty.fullName,
+        role: "FACULTY",
+        status: "ACTIVE",
+        emailVerified: true,
+        department: faculty.department || "CSE",
+      },
+    });
+    userId = created.id;
+  }
+
+  await prisma.auditLog.create({
+    data: {
+      actorId: params.adminUserId,
+      action: params.mode === "create" ? "FACULTY_CREDENTIAL_CREATED" : "FACULTY_PASSWORD_RESET",
+      resource: "FacultyMaster",
+      resourceId: faculty.id,
+      details: { employeeId: faculty.employeeId, userId },
+    },
+  });
+
+  // Returned ONCE to authorized HOD; never stored in plaintext
+  return {
+    employeeId: faculty.employeeId,
+    fullName: faculty.fullName,
+    email: faculty.email,
+    temporaryPassword: tempPassword,
+  };
+}
+
+export async function setFacultyAccountStatus(params: {
+  facultyId: string;
+  adminUserId: string;
+  adminPassword: string;
+  active: boolean;
+}) {
+  await verifyAdminReauth(params.adminUserId, params.adminPassword);
+
+  const faculty = await prisma.facultyMaster.findUnique({ where: { id: params.facultyId } });
+  if (!faculty) throw new ApiError("Faculty record not found", 404);
+
+  await prisma.facultyMaster.update({
+    where: { id: faculty.id },
+    data: { isActive: params.active },
+  });
+
+  if (faculty.email) {
+    const user = await prisma.user.findFirst({
+      where: { email: { equals: faculty.email, mode: "insensitive" } },
+    });
+    if (user) {
+      await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          isSuspended: !params.active,
+          status: params.active ? "ACTIVE" : "SUSPENDED",
+        },
+      });
+      if (!params.active) await revokeAllUserSessions(user.id);
+    }
+  }
+
+  await prisma.auditLog.create({
+    data: {
+      actorId: params.adminUserId,
+      action: params.active ? "FACULTY_ACTIVATED" : "FACULTY_SUSPENDED",
+      resource: "FacultyMaster",
+      resourceId: faculty.id,
+      details: { employeeId: faculty.employeeId },
+    },
+  });
+
+  return { employeeId: faculty.employeeId, active: params.active };
+}
+
+export async function revokeFacultySessions(facultyId: string, adminUserId: string) {
+  const faculty = await prisma.facultyMaster.findUnique({ where: { id: facultyId } });
+  if (!faculty || !faculty.email) throw new ApiError("Faculty record not found", 404);
+
+  const user = await prisma.user.findFirst({
+    where: { email: { equals: faculty.email, mode: "insensitive" } },
+  });
+  if (!user) throw new ApiError("No login identity found for this faculty member", 404);
+
+  await revokeAllUserSessions(user.id);
+  await prisma.auditLog.create({
+    data: {
+      actorId: adminUserId,
+      action: "FACULTY_SESSIONS_REVOKED",
+      resource: "FacultyMaster",
+      resourceId: faculty.id,
+      details: { employeeId: faculty.employeeId },
+    },
+  });
+  return { revoked: true, employeeId: faculty.employeeId };
+}

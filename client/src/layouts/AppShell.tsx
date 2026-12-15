@@ -1,0 +1,465 @@
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  Activity,
+  Award,
+  BarChart3,
+  Bell,
+  Bookmark,
+  BookOpen,
+  CalendarCheck,
+  ClipboardList,
+  Code2,
+  FileSpreadsheet,
+  FileText,
+  FlaskConical,
+  GraduationCap,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Settings,
+  ShieldAlert,
+  ShieldCheck,
+  Sun,
+  Terminal,
+  Trophy,
+  Upload,
+  User,
+  Users,
+  X,
+} from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { cn } from "@/lib/utils";
+import { api } from "@/services/api";
+import { useAuthStore } from "@/stores/authStore";
+import { useThemeStore } from "@/stores/themeStore";
+import { Breadcrumb, type BreadcrumbItem } from "@/components/ui/breadcrumb";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { PageSkeleton } from "@/components/skeletons/Skeletons";
+
+interface NavItem {
+  label: string;
+  href: string;
+  icon: React.ElementType;
+}
+
+interface NavGroup {
+  title: string;
+  items: NavItem[];
+}
+
+const STUDENT_NAV: NavGroup[] = [
+  {
+    title: "Workspace",
+    items: [
+      { label: "Dashboard", href: "/student/dashboard", icon: LayoutDashboard },
+      { label: "My Laboratories", href: "/student/labs", icon: FlaskConical },
+      { label: "Practice Problems", href: "/student/practice", icon: BookOpen },
+      { label: "Compiler", href: "/student/compiler", icon: Terminal },
+    ],
+  },
+  {
+    title: "Competitions",
+    items: [
+      { label: "Contests", href: "/student/contests", icon: Trophy },
+      { label: "Academic Leaderboard", href: "/student/leaderboard", icon: BarChart3 },
+      { label: "Community Leaderboard", href: "/discussions/leaderboard", icon: Award },
+    ],
+  },
+  {
+    title: "Community",
+    items: [
+      { label: "Discussions", href: "/discussions", icon: MessageSquare },
+      { label: "My Discussions", href: "/discussions/mine", icon: FileText },
+      { label: "My Bookmarks", href: "/discussions/bookmarks", icon: Bookmark },
+    ],
+  },
+  {
+    title: "Academics",
+    items: [
+      { label: "Attendance", href: "/student/attendance", icon: CalendarCheck },
+      { label: "Performance", href: "/student/performance", icon: Activity },
+      { label: "Notifications", href: "/notifications", icon: Bell },
+      { label: "My Profile", href: "/student/profile", icon: User },
+    ],
+  },
+];
+
+const FACULTY_NAV: NavGroup[] = [
+  {
+    title: "Teaching",
+    items: [
+      { label: "Dashboard", href: "/faculty/dashboard", icon: LayoutDashboard },
+      { label: "Lab Sessions", href: "/faculty/labs", icon: FlaskConical },
+      { label: "Question Bank", href: "/faculty/questions", icon: Code2 },
+      { label: "My Students", href: "/faculty/students", icon: Users },
+    ],
+  },
+  {
+    title: "Assessment",
+    items: [
+      { label: "Submissions", href: "/faculty/submissions", icon: ClipboardList },
+      { label: "Laboratory Records", href: "/faculty/lab-records", icon: FileText },
+      { label: "Attendance", href: "/faculty/attendance", icon: CalendarCheck },
+      { label: "Marks", href: "/faculty/marks", icon: Award },
+      { label: "Violations", href: "/faculty/violations", icon: ShieldAlert },
+      { label: "Feedback", href: "/faculty/feedback", icon: FileText },
+    ],
+  },
+  {
+    title: "Collaboration & Reports",
+    items: [
+      { label: "Discussions", href: "/discussions", icon: MessageSquare },
+      { label: "Leaderboard", href: "/faculty/leaderboard", icon: BarChart3 },
+      { label: "Reports", href: "/faculty/reports", icon: FileSpreadsheet },
+      { label: "Notifications", href: "/notifications", icon: Bell },
+    ],
+  },
+];
+
+const ADMIN_NAV: NavGroup[] = [
+  {
+    title: "Overview",
+    items: [
+      { label: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
+      { label: "System Settings", href: "/admin/settings", icon: Settings },
+      { label: "Audit Logs", href: "/admin/audit-logs", icon: ShieldCheck },
+    ],
+  },
+  {
+    title: "People & Academics",
+    items: [
+      { label: "Student Management", href: "/admin/students", icon: Users },
+      { label: "Credential Import", href: "/admin/credential-import", icon: Upload },
+      { label: "Faculty Management", href: "/admin/faculty", icon: GraduationCap },
+      { label: "Academic Config", href: "/admin/academic", icon: BookOpen },
+      { label: "Lab Allocations", href: "/admin/student-allocations", icon: FlaskConical },
+    ],
+  },
+  {
+    title: "Assessments",
+    items: [
+      { label: "Live Labs", href: "/admin/live-labs", icon: Activity },
+      { label: "Laboratory Records", href: "/admin/lab-records", icon: FileText },
+      { label: "Question Bank", href: "/admin/questions", icon: Code2 },
+      { label: "Contests", href: "/admin/contests", icon: Trophy },
+      { label: "Attendance", href: "/admin/attendance", icon: CalendarCheck },
+      { label: "Violations", href: "/admin/violations", icon: ShieldAlert },
+      { label: "Feedback", href: "/admin/feedback", icon: FileText },
+    ],
+  },
+  {
+    title: "Community & Reports",
+    items: [
+      { label: "Discussions", href: "/discussions", icon: MessageSquare },
+      { label: "Moderation", href: "/admin/moderation", icon: ShieldCheck },
+      { label: "Reports", href: "/admin/reports", icon: FileSpreadsheet },
+      { label: "Notifications", href: "/notifications", icon: Bell },
+    ],
+  },
+];
+
+function getNavForRole(role?: string): NavGroup[] {
+  const upper = String(role || "STUDENT").toUpperCase();
+  if (upper === "ADMIN" || upper === "SUPER_ADMIN") return ADMIN_NAV;
+  if (upper === "FACULTY") return FACULTY_NAV;
+  return STUDENT_NAV;
+}
+
+function buildBreadcrumbs(pathname: string, role?: string): BreadcrumbItem[] {
+  const segments = pathname.split("/").filter(Boolean);
+  const rootHref =
+    role === "ADMIN" || role === "SUPER_ADMIN"
+      ? "/admin/dashboard"
+      : role === "FACULTY"
+      ? "/faculty/dashboard"
+      : "/student/dashboard";
+
+  const items: BreadcrumbItem[] = [{ label: "CodeArena", href: rootHref }];
+  let acc = "";
+  segments.forEach((seg, idx) => {
+    acc += `/${seg}`;
+    const label = seg
+      .replace(/-/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+    items.push({
+      label,
+      href: idx < segments.length - 1 ? acc : undefined,
+    });
+  });
+  return items;
+}
+
+export function AppShell() {
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { user, student, clearAuth } = useAuthStore();
+  const { theme, toggleTheme } = useThemeStore();
+
+  const navGroups = useMemo(() => getNavForRole(user?.role), [user?.role]);
+  const breadcrumbs = useMemo(
+    () => buildBreadcrumbs(location.pathname, user?.role),
+    [location.pathname, user?.role]
+  );
+
+  // Close mobile drawer on navigation
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [location.pathname]);
+
+  const { data: notifData } = useQuery({
+    queryKey: ["notifications-unread-count"],
+    queryFn: async () => {
+      try {
+        const res = await api.get("/notifications?limit=5");
+        const list = res.data?.data?.notifications || res.data?.data || [];
+        const unread = Array.isArray(list) ? list.filter((n: any) => !n.isRead).length : 0;
+        return { list: Array.isArray(list) ? list.slice(0, 5) : [], unread };
+      } catch {
+        return { list: [], unread: 0 };
+      }
+    },
+    refetchInterval: 30000,
+    enabled: Boolean(user),
+  });
+
+  async function handleLogout(emergency = false) {
+    try {
+      await api.post("/auth/logout", { emergency });
+    } catch {
+      // Proceed with client logout even if network call fails
+    } finally {
+      clearAuth();
+      navigate("/login", { replace: true });
+    }
+  }
+
+  function renderSidebarContent(isMobile = false) {
+    const showLabels = isMobile || !collapsed;
+    return (
+      <div className="flex h-full flex-col bg-card text-card-foreground">
+        <div className="flex h-13 shrink-0 items-center justify-between border-b border-border px-3 py-2.5">
+          {showLabels && (
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="h-7 w-7 shrink-0 rounded-md bg-primary text-primary-foreground flex items-center justify-center text-xs font-bold">
+                CX
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-bold tracking-tight truncate">CYNEX CodeArena</p>
+                <p className="text-[11px] text-muted-foreground truncate">Academic Platform</p>
+              </div>
+            </div>
+          )}
+          {isMobile ? (
+            <button
+              type="button"
+              onClick={() => setMobileOpen(false)}
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary/60"
+              aria-label="Close navigation"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary/60"
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
+          )}
+        </div>
+
+        <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-5" aria-label="Primary Navigation">
+          {navGroups.map((group) => (
+            <div key={group.title} className="space-y-1">
+              {showLabels && (
+                <p className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  {group.title}
+                </p>
+              )}
+              <div className="space-y-0.5">
+                {group.items.map((item) => (
+                  <NavLink
+                    key={item.href}
+                    to={item.href}
+                    end={item.href === "/discussions"}
+                    title={!showLabels ? item.label : undefined}
+                    className={({ isActive }) =>
+                      cn(
+                        "flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm font-medium transition-colors",
+                        isActive
+                          ? "bg-accent text-accent-foreground font-semibold"
+                          : "text-foreground/85 hover:bg-secondary/70 hover:text-foreground",
+                        !showLabels && "justify-center px-2"
+                      )
+                    }
+                  >
+                    <item.icon className="h-4 w-4 shrink-0" />
+                    {showLabels && <span className="truncate">{item.label}</span>}
+                  </NavLink>
+                ))}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        <div className="border-t border-border p-3">
+          {showLabels ? (
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold truncate">{user?.fullName || "User"}</p>
+              <p className="text-[11px] text-muted-foreground truncate">
+                {student?.registrationNumber || user?.registrationNumber || user?.email}
+              </p>
+              <p className="text-[11px] text-muted-foreground capitalize">
+                {String(user?.role || "").toLowerCase().replace("_", " ")}
+                {student?.group ? ` • Group ${student.group}` : ""}
+              </p>
+            </div>
+          ) : (
+            <div className="flex justify-center">
+              <User className="h-4 w-4 text-muted-foreground" />
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const profilePath =
+    user?.role === "ADMIN" || user?.role === "SUPER_ADMIN"
+      ? "/admin/settings"
+      : user?.role === "FACULTY"
+      ? "/faculty/dashboard"
+      : "/student/profile";
+
+  return (
+    <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
+      {/* Desktop Sidebar (in normal flex flow — never overlaps main content) */}
+      <aside
+        className={cn(
+          "hidden md:block shrink-0 border-r border-border transition-all duration-200",
+          collapsed ? "w-16" : "w-60"
+        )}
+      >
+        {renderSidebarContent(false)}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-50 flex md:hidden">
+          <div
+            className="fixed inset-0 bg-black/40"
+            onClick={() => setMobileOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-64 max-w-[80vw] h-full border-r border-border bg-card shadow-lg">
+            {renderSidebarContent(true)}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Area */}
+      <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
+        <header className="h-13 shrink-0 border-b border-border bg-card px-4 py-2 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="md:hidden h-9 w-9"
+              onClick={() => setMobileOpen(true)}
+              aria-label="Open navigation menu"
+            >
+              <Menu className="h-4 w-4" />
+            </Button>
+            <div className="min-w-0 truncate">
+              <Breadcrumb items={breadcrumbs} />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9"
+              onClick={toggleTheme}
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </Button>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="relative h-9 w-9"
+              onClick={() => navigate("/notifications")}
+              aria-label="Notifications"
+            >
+              <Bell className="h-4 w-4" />
+              {(notifData?.unread || 0) > 0 && (
+                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-accent" />
+              )}
+            </Button>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm" className="h-9 gap-2 px-2.5">
+                  <User className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline max-w-[140px] truncate text-xs font-medium">
+                    {user?.fullName || "Account"}
+                  </span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuItem onClick={() => navigate(profilePath)}>
+                  <User className="mr-2 h-3.5 w-3.5" />
+                  Profile & Settings
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => handleLogout(false)}
+                  className="text-destructive focus:text-destructive"
+                >
+                  <LogOut className="mr-2 h-3.5 w-3.5" />
+                  Sign Out
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </header>
+
+        <main className="flex-1 overflow-y-auto p-4 md:p-6">
+          <ErrorBoundary>
+            <Suspense fallback={<PageSkeleton />}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
+        </main>
+      </div>
+    </div>
+  );
+}

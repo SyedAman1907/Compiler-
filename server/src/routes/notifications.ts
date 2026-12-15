@@ -12,6 +12,8 @@ router.use(authenticate, requireAuth);
 
 router.get("/", listNotifications);
 router.put("/:notificationId/read", markRead);
+router.patch("/:notificationId/read", markRead);
 router.put("/read-all", markAllRead);
+router.post("/read-all", markAllRead);
 
 export default router;

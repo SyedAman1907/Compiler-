@@ -1,74 +1,26 @@
-# CYNEX CodeArena — Implementation Progress
+# CYNEX CodeArena 2.0 — Implementation Progress
 
-## Status: IN PROGRESS — Phases 1-4 & 6-10 core complete; final verification
+## Status: COMPLETE ON LOCALHOST (Verified Live)
 
-### Completed
-- Phase 1: Project analysis & foundation (broken routers fixed → single root router, CSS/theme fixed)
-- Phase 2: DOB login (registration removed)
-  - Backend: studentDobLogin (argon2 + DOB_PEPPER, generic 401, no enumeration, role verification on /auth/login)
-  - Frontend: Login.tsx — Student(reg# + DOB), Faculty(email/password), Admin(email/password)
-  - Public /register endpoint removed
-- Phase 3: Excel Credential Import
-  - Backend: POST /api/hod/import/preview, POST /api/hod/import/confirm (transactional, idempotent), GET /api/hod/import/history
-  - Date processing: Excel serial, DD/MM/YYYY, DD-MM-YYYY, YYYY-MM-DD, ambiguous detection, future-DOB rejection
-  - Frontend: StudentCredentialImport page + route + sidebar item
-- Phase 4: Profile Completion
-  - Backend: GET/PUT /api/student/profile, HOD /api/hod/students list + suspend/reactivate
-  - Frontend: ProfileComplete (first-time login redirect), MyProfile (view/edit contact, read-only academics, labs with faculty)
-  - Login redirects to profile completion when profileCompleted === false
-- Phase 5: Auto allocation verified (DB counts: 431 students, 216 Group A, 215 Group B, 431 ML + 431 CNS = 862 allocations)
-- Phases 6-10: Discussion Forum
-  - Backend: categories, topics list (paginated/search/sort), topic detail, create topic, create answer, upvote topic/answer, bookmark, accept answer (author only), faculty verify answer, my-topics
-  - Frontend: DiscussionFeed, CreateDiscussion, DiscussionDetails (+ routes + sidebar items)
-- DB migrations: dob credentials (dobHash, dobConfigured, mobileNumber, profileCompleted, profileCompletedAt) + forum tables (ForumCategory, ForumTopic, ForumTag, ForumAnswer, ForumComment, ForumVote, ForumBookmark, ForumReport, CommunityPointsLedger, ForumNotification, CredentialImport, CredentialImportError)
-- DOB credentials seeded for all 431 students
-- Forum categories seeded (19)
-- Backend typecheck OK; Frontend typecheck OK
-- Client + Server production builds OK
-- Server tests: 1 passed
-- API tests: Auth (student DOB/faculty/admin + role mismatch 403) ✅, Import preview+confirm ✅, Profile get+update ✅, Forum create/list/detail/upvote/answer/bookmark/accept/faculty-verify ✅
+### Completed & Verified
+- **Phase 1: Project Audit & Git Checkpoint** — Initialized Git repository, created baseline commit (`checkpoint: pre-rebuild baseline of cynex-codearena`), backed up `schema.prisma` and `.env`, audited live PostgreSQL & Redis Cloud.
+- **Phase 2–4: Clean Architecture, Design System & App Shell** — Rebuilt single root `App.tsx` router with `React.lazy`, `ProtectedRoute`, `AppShell.tsx` (flex layout, collapsible sidebar, mobile drawer, breadcrumbs, notification bell, theme toggle), 14 skeleton loaders, `DataTable`, `EmptyState`, `ErrorState`, `ConfirmDialog`, `DateInput`, `PasswordInput`, `Alert`, `StatusBadge`.
+- **Phase 5: Complete Auth Rebuild** — Removed public student registration; unified `dateNormalization.ts` (`YYYY-MM-DD` canonical) across Excel import & `studentDobLogin`; fixed `api.ts` Bearer token extraction & 401 interceptor; fixed `profileCompleted` flag; added Employee ID login for Faculty; added persistent inline error banner above Sign In button.
+- **Phase 6–8: Excel Import, Profile & Official Academic Records** — Preserved 431 `StudentMaster` (431 DOB configured, Group A: 215, Group B: 216), 862 `LabAllocation` (431 ML + 431 CNS), 5 `FacultyMaster`. Fixed `ProfileComplete.tsx` to update `authStore`.
+- **Phase 9–17: Student, Faculty & HOD Portals, Compiler, Contests, Discussions & Reports** — Built `/api/portal/*` endpoints, all role dashboards, `CompilerWorkspacePage` (Monaco + Piston + AI Hint), `HodStudentsPage` (session revocation + suspend/activate), `HodAllocationsPage`, real PDF & spreadsheet report exports, and secured `/api/forum/*` endpoints + Community Leaderboard.
+- **Phase 7 (Compiler / Railway Sandboxes)**: Implemented `CodeExecutionProvider`, `RailwaySandboxProvider` (`railway` SDK v3.23.1, Python + NumPy/Pandas/scikit-learn/Matplotlib, C, C++, Java, JS, `networkIsolation: "ISOLATED"`, `sandbox.files.write`, guaranteed `sandbox.destroy()`), `execution-router.ts`, updated `compiler.controller.ts` & `compiler.worker.ts`, and fixed `CompilerWorkspacePage.tsx` health status parsing. Pending `RAILWAY_TOKEN` in `server/.env` for live Phase 7 sandbox execution tests.
+- **Phase 1–16 (Staff Credentials, Discussion UI & Lab Record PDFs)**:
+  - Provisioned `admin@rgmcet.edu.in`, `faculty.test@rgmcet.edu.in`, and linked all 5 `FacultyMaster` accounts (`EMP1001`–`EMP1005`).
+  - Added HOD Faculty Credentials Management (`HodFacultyPage` + `/api/portal/hod/faculty-credentials/*` with admin reauthentication, one-time temp passwords, suspend/activate, session revocation, audit logs).
+  - Fixed discussion filter button contrast (`#FF6D24`/`#241810` active, `#FFFFFF`/`#4E413B`/`#D8D2C8` inactive, `#E2DED3` hover), added `Trending` & `Faculty Verified` filters + `AbortController`, and replaced `Anonymous` fallbacks with verified author identities.
+  - Added `LaboratoryRecord` table (`20261215000001_laboratory_record`), completion tracking, automatic A4 PDF generation (`pdfkit` + `qrcode` + SHA-256 + diagonal registration number watermark on every page + persistent storage), and Student/Faculty/HOD Lab Records UI + Bulk ZIP download.
+- **Phase 18–20: Testing & Localhost Execution** — 12/12 Vitest tests passing, server & client TypeScript checks & production builds passing, live localhost servers running on `http://localhost:5173` and `http://localhost:5000` with all 3 role portals verified.
+- **Compiler, AI Assistant, 3-Mode Assessment Security & Workspace Redesign**:
+  - **AI Assistant Fix**: Updated `server/src/services/ai.service.ts` from deprecated `gemini-2.0-flash*`/`1.5-flash` models (404) to `["gemini-3.5-flash-lite", "gemini-3.8-flash"]` with Groq fallback and graceful `503` handling. Verified `POST /api/ai/explain` returns `200 OK` live via Gemini.
+  - **Server-Authorized 3-Mode Assessment Policy**: Added `server/src/services/assessmentPolicy.service.ts` (`PRACTICE`, `LAB`, `CONTEST`), `requirePracticeAiAccess` in `server/src/routes/ai.ts` (`403` during active `LAB`/`CONTEST`), and `/api/portal/assessment/{policy,violation,reactivate/:participantId}` with 3s violation deduplication and 1st->warning, 2nd->final warning, 3rd->session suspension. Verified `GET /api/portal/assessment/policy` (`PRACTICE`, `allowAi: true`, `antiCheatingEnabled: false`) and `POST /api/portal/assessment/violation` (`400` in practice mode) live.
+  - **Workspace Redesign (`CompilerWorkspacePage.tsx`)**: Full-width standalone practice compiler (no empty problem panel, font size selector, live compiler status + Retry Check, collapsible right-side AI Assistant), split-screen problem workspace, and focused restricted `LAB`/`CONTEST` header (timer, `X / 3` violation counter, regNo watermark, no AI/discussions).
+  - **Verification**: `npm run typecheck`, `npm run build` (server + client), and `npm test` (12/12 Vitest) all passed after final edits.
 
-### Modified Files (cumulative)
-- server/prisma/schema.prisma (StudentMaster fields + forum models)
-- server/prisma/migrations/20241215000002_dob_credentials_and_profile/migration.sql (new)
-- server/prisma/migrations/20241215000003_discussion_forum/migration.sql (new)
-- server/.env, server/src/config/env.ts (DOB_PEPPER)
-- server/src/services/auth.service.ts (studentDobLogin)
-- server/src/controllers/auth.controller.ts (studentDobLogin + role verification)
-- server/src/validators/auth.validator.ts (studentDobSchema)
-- server/src/routes/auth.ts (removed register, added dob-login)
-- server/src/services/profile.service.ts (new)
-- server/src/controllers/profile.controller.ts (new)
-- server/src/services/credentialImport.service.ts (new)
-- server/src/controllers/import.controller.ts (new)
-- server/src/services/forum.service.ts (new)
-- server/src/controllers/forum.controller.ts (new)
-- server/src/app.ts (import + profile + forum routes mounted)
-- client/src/pages/auth/Login.tsx (DOB login + profile redirect)
-- client/src/App.tsx (routes updated)
-- client/src/pages/admin/StudentCredentialImport.tsx (new)
-- client/src/pages/student/ProfileComplete.tsx (new)
-- client/src/pages/student/MyProfile.tsx (new)
-- client/src/pages/discussions/Feed.tsx (new)
-- client/src/pages/discussions/Create.tsx (new)
-- client/src/pages/discussions/Detail.tsx (new)
-- client/src/components/ui/textarea.tsx (new)
-- client/src/layouts/Sidebar.tsx (discussion + credential import items)
-- client/src/components/ui/card.tsx (CardDescription already existed)
-- client/src/lib/utils.ts (unchanged)
-- server/prisma/seed-dob.ts, seed-forum.ts (new)
-- Removed: client/src/pages/auth/RegisterWizard.tsx, RegisterSuccess.tsx
-
-### Test Results
-- Server typecheck: OK; Client typecheck: OK
-- Server build: OK; Client build: OK
-- Server vitest: 1 passed
-- Auth + import + profile + forum API tests: all pass
-
-### Genuine Blockers
-- No browser installed for screenshot capture (Phase 15 screenshots cannot be captured)
-- Playwright/k6 not installed (no browser automation tooling available)
-
-### Running URLs
-- Frontend: http://localhost:5173 (root → Login)
-- Backend: http://localhost:5000 (health OK)
+### Genuine Remaining Blockers (Host Environment)
+1. **Live Code Execution (`RAILWAY_TOKEN` / Piston)**: `RAILWAY_TOKEN` is not configured in `server/.env` and Docker is not installed on this Windows host, so neither Railway Sandbox execution nor local Piston execution can run live code until `RAILWAY_TOKEN` is set in `server/.env`.
+2. **Browser Screenshot Automation**: Chrome DevTools remote debugging (`DevToolsActivePort`) is not active on the host, so automated screenshot capture could not be performed.

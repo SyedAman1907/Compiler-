@@ -2780,3 +2780,56 @@ model CredentialImportError {
 
   @@index([importId])
 }
+
+// =============================================================================
+// LABORATORY RECORD PDF & COMPLETION TRACKING
+// =============================================================================
+
+enum LabRecordPdfStatus {
+  NOT_ELIGIBLE
+  GENERATING
+  READY
+  FAILED
+  UPDATE_AVAILABLE
+}
+
+enum LabRecordApprovalStatus {
+  PENDING
+  APPROVED
+  CORRECTIONS_REQUESTED
+}
+
+model LaboratoryRecord {
+  id                 String   @id @default(uuid())
+  studentMasterId    String
+  labAllocationId    String
+  subjectCode        String
+  subjectName        String
+  academicYear       String
+  semester           Int
+  programVersion     Int      @default(1)
+  totalPrograms      Int      @default(0)
+  completedPrograms  Int      @default(0)
+  pendingPrograms    Int      @default(0)
+  failedPrograms     Int      @default(0)
+  completionPct      Int      @default(0)
+  completionStatus   String   @default("IN_PROGRESS") // IN_PROGRESS, COMPLETED
+  pdfStatus          LabRecordPdfStatus @default(NOT_ELIGIBLE)
+  storageKey         String?
+  checksumSha256     String?
+  recordVersion      Int      @default(1)
+  generatedAt        DateTime?
+  approvalStatus     LabRecordApprovalStatus @default(PENDING)
+  approvedBy         String?
+  approvedAt         DateTime?
+  correctionNotes    String?
+  lastError          String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([labAllocationId, academicYear, semester])
+  @@index([studentMasterId])
+  @@index([subjectCode])
+  @@index([pdfStatus])
+  @@index([approvalStatus])
+}

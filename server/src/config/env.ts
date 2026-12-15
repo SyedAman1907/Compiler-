@@ -32,8 +32,11 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   COOKIE_SECURE: z.string().default("false").transform((v) => v === "true"),
 
-  // --- Compiler (Piston) ---
-  COMPILER_PROVIDER: z.string().default("piston"),
+  // --- Compiler (Railway Sandboxes / optional Piston) ---
+  COMPILER_PROVIDER: z.string().default("railway-sandbox"),
+  RAILWAY_TOKEN: z.string().optional(),
+  RAILWAY_API_TOKEN: z.string().optional(),
+  RAILWAY_ENVIRONMENT_ID: z.string().optional(),
   PISTON_API_URL: z.string().url().optional(),
   COMPILER_TIMEOUT_MS: z.string().default("20000").transform((v) => parseInt(v, 10) || 20000),
   COMPILER_WORKER_CONCURRENCY: z.string().default("2").transform((v) => parseInt(v, 10) || 2),
@@ -59,10 +62,9 @@ export function validateRequiredSecrets() {
       `Missing required environment variables: ${missing.join(", ")}. Copy .env.example to .env and fill in the values.`
     );
   }
-  if (!env.PISTON_API_URL) {
+  if (!env.RAILWAY_TOKEN && !env.RAILWAY_API_TOKEN && !env.PISTON_API_URL) {
     console.warn(
-      "[WARN] PISTON_API_URL not set. Code execution will be unavailable. " +
-        "Set PISTON_API_URL to your self-hosted Piston server (e.g. http://localhost:2000/api/v2)."
+      "[WARN] Neither RAILWAY_TOKEN nor PISTON_API_URL is set. Code execution will be unavailable."
     );
   }
   if (!env.GEMINI_API_KEY && !env.GROQ_API_KEY) {

@@ -1,0 +1,444 @@
+import { useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
+import {
+  ClipboardList,
+  Download,
+  FileSpreadsheet,
+  FlaskConical,
+  MessageSquare,
+  Plus,
+  Users,
+} from "lucide-react";
+import { api } from "@/services/api";
+import { toast } from "@/components/ui/sonner";
+import { DashboardSkeleton, TableSkeleton } from "@/components/skeletons/Skeletons";
+import { EmptyState, ErrorState } from "@/components/feedback/States";
+import { DataTable, type Column } from "@/components/tables/DataTable";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { Button } from "@/components/ui/button";
+import { SearchField } from "@/components/ui/search-field";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+export function FacultyDashboardPage() {
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["faculty-dashboard"],
+    queryFn: async () => {
+      const res = await api.get("/portal/faculty/dashboard");
+      return res.data.data;
+    },
+  });
+
+  if (isLoading) return <DashboardSkeleton />;
+  if (isError || !data) {
+    return (
+      <ErrorState
+        title="Could not load faculty dashboard"
+        onRetry={() => refetch()}
+      />
+    );
+  }
+
+  const { faculty, assignedLabs, stats, schedules, recentSubmissions } = data;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight">
+            Faculty Workspace — {faculty.fullName}
+          </h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {faculty.employeeId} • {faculty.department} • {faculty.email}
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link to="/faculty/students">
+              <Users className="h-3.5 w-3.5 mr-1.5" />
+              My Students
+            </Link>
+          </Button>
+          <Button asChild variant="orange" size="sm">
+            <Link to="/faculty/labs">
+              <Plus className="h-3.5 w-3.5 mr-1.5" />
+              Manage Lab Sessions
+            </Link>
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="rounded-md border border-border bg-card p-4 space-y-1">
+          <p className="text-xs text-muted-foreground">Assigned Students</p>
+          <p className="text-2xl font-bold">{stats.totalAssignedStudents}</p>
+          <p className="text-xs text-muted-foreground">{stats.totalAllocations} lab allocations</p>
+        </div>
+        <div className="rounded-md border border-border bg-card p-4 space-y-1">
+          <p className="text-xs text-muted-foreground">Active Lab Sessions</p>
+          <p className="text-2xl font-bold">{stats.activeSessions}</p>
+          <p className="text-xs text-muted-foreground">{stats.totalSessions} total scheduled</p>
+        </div>
+        <div className="rounded-md border border-border bg-card p-4 space-y-1">
+          <p className="text-xs text-muted-foreground">Recent Submissions</p>
+          <p className="text-2xl font-bold">{stats.recentSubmissionsCount}</p>
+          <p className="text-xs text-muted-foreground">Scoped to your allocations</p>
+        </div>
+        <div className="rounded-md border border-border bg-card p-4 space-y-1">
+          <p className="text-xs text-muted-foreground">Unanswered Discussions</p>
+          <p className="text-2xl font-bold">{stats.unansweredQuestions}</p>
+          <Link to="/discussions" className="text-xs text-accent hover:underline">
+            Answer student doubts →
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="rounded-md border border-border bg-card p-5 space-y-3">
+          <h2 className="text-sm font-semibold flex items-center gap-2">
+            <FlaskConical className="h-4 w-4 text-accent" />
+            Assigned Laboratories & Groups
+          </h2>
+          {assignedLabs.length === 0 ? (
+            <EmptyState
+              title="No laboratory groups assigned"
+              description="HOD can assign laboratory sections and groups to your faculty profile."
+            />
+          ) : (
+            <div className="space-y-2">
+              {assignedLabs.map((l: any, idx: number) => (
+                <div
+                  key={`${l.subjectCode}-${l.group}-${idx}`}
+                  className="flex items-center justify-between rounded border border-border p-3 text-sm"
+                >
+                  <div>
+                    <p className="font-semibold">{l.subjectName}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {l.subjectCode} • Group {l.group}
+                      {l.section ? ` • Section ${l.section}` : ""}
+                    </p>
+                  </div>
+                  <StatusBadge label={`${l.count} Students`} variant="accent" />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-md border border-border bg-card p-5 space-y-3">
+          <h2 className="text-sm font-semibold flex items-center gap-2">
+            <ClipboardList className="h-4 w-4 text-muted-foreground" />
+            Recent Submissions
+          </h2>
+          {recentSubmissions.length === 0 ? (
+            <EmptyState
+              title="No submissions yet"
+              description="Student lab submissions will appear here in real time."
+            />
+          ) : (
+            <div className="space-y-2">
+              {recentSubmissions.slice(0, 6).map((s: any) => (
+                <div
+                  key={s.id}
+                  className="flex items-center justify-between rounded border border-border px-3 py-2 text-xs"
+                >
+                  <div>
+                    <p className="font-medium">
+                      {s.user?.registrationNumber} — {s.problem?.title || "Lab Program"}
+                    </p>
+                    <p className="text-muted-foreground">{s.language}</p>
+                  </div>
+                  <StatusBadge
+                    label={s.status}
+                    variant={s.status === "ACCEPTED" ? "success" : "neutral"}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {schedules.length > 0 && (
+        <div className="rounded-md border border-border bg-card p-5 space-y-3">
+          <h2 className="text-sm font-semibold">Scheduled Sessions</h2>
+          <div className="space-y-2">
+            {schedules.slice(0, 5).map((s: any) => (
+              <div
+                key={s.id}
+                className="flex items-center justify-between rounded border border-border px-3 py-2 text-xs"
+              >
+                <div>
+                  <p className="font-semibold">{s.title}</p>
+                  <p className="text-muted-foreground">
+                    {s.subject?.name} • Section {s.section?.name} •{" "}
+                    {new Date(s.scheduledStartAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}
+                  </p>
+                </div>
+                <StatusBadge label={s.status} variant={s.status === "ACTIVE" ? "success" : "neutral"} dot />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function FacultyStudentsPage() {
+  const [search, setSearch] = useState("");
+  const [group, setGroup] = useState("");
+  const [page, setPage] = useState(1);
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["faculty-students", page, search, group],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      params.set("page", String(page));
+      params.set("limit", "25");
+      if (search.trim()) params.set("search", search.trim());
+      if (group) params.set("group", group);
+      const res = await api.get(`/portal/faculty/students?${params.toString()}`);
+      return res.data.data;
+    },
+  });
+
+  if (isError) return <ErrorState onRetry={() => refetch()} />;
+
+  const rows = data?.students || [];
+  const columns: Column<any>[] = [
+    {
+      key: "reg",
+      header: "Reg Number",
+      render: (r) => <span className="font-mono text-xs font-semibold">{r.student.registrationNumber}</span>,
+    },
+    { key: "name", header: "Student Name", render: (r) => r.student.fullName },
+    {
+      key: "lab",
+      header: "Allocated Lab",
+      render: (r) => (
+        <span className="text-xs">
+          <StatusBadge label={r.subjectCode} variant="accent" className="mr-1.5" />
+          {r.subjectName}
+        </span>
+      ),
+    },
+    { key: "group", header: "Group", render: (r) => `Group ${r.group}` },
+    {
+      key: "profile",
+      header: "Profile",
+      render: (r) => (
+        <StatusBadge
+          label={r.student.profileCompleted ? "Completed" : "Pending"}
+          variant={r.student.profileCompleted ? "success" : "warning"}
+        />
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-xl font-bold tracking-tight">My Allocated Students</h1>
+        <p className="text-xs text-muted-foreground mt-0.5">
+          Students officially mapped to your laboratory batches
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-3">
+        <SearchField
+          value={search}
+          onChange={(v) => {
+            setSearch(v);
+            setPage(1);
+          }}
+          placeholder="Search registration number or name..."
+          className="w-full sm:w-72"
+        />
+        <select
+          value={group}
+          onChange={(e) => {
+            setGroup(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Filter by group"
+          className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+        >
+          <option value="">All Groups</option>
+          <option value="A">Group A</option>
+          <option value="B">Group B</option>
+        </select>
+      </div>
+      <DataTable
+        columns={columns}
+        data={rows}
+        rowKey={(r) => r.id}
+        loading={isLoading}
+        page={data?.page || 1}
+        totalPages={data?.totalPages || 1}
+        totalItems={data?.total}
+        onPageChange={setPage}
+      />
+    </div>
+  );
+}
+
+export function FacultyReportsPage() {
+  const [downloading, setDownloading] = useState<string | null>(null);
+
+  async function downloadReport(type: "allocations" | "community", format: "xlsx" | "pdf") {
+    const key = `${type}-${format}`;
+    setDownloading(key);
+    try {
+      const res = await api.get(`/portal/reports/export?type=${type}&format=${format}`, {
+        responseType: "blob",
+      });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `cynex-${type}-report.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success(`Downloaded ${type} ${format.toUpperCase()} report`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to generate report");
+    } finally {
+      setDownloading(null);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
+          <FileSpreadsheet className="h-5 w-5 text-accent" />
+          Faculty Academic Reports
+        </h1>
+        <p className="text-xs text-muted-foreground mt-0.5">
+          Download verified PDF and Excel reports scoped to your assigned students
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="rounded-md border border-border bg-card p-5 space-y-3">
+          <h2 className="text-sm font-semibold">Laboratory Allocations Report</h2>
+          <p className="text-xs text-muted-foreground">
+            Export all students assigned to your Machine Learning / CNS laboratory batches.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="orange"
+              size="sm"
+              disabled={downloading !== null}
+              onClick={() => downloadReport("allocations", "xlsx")}
+            >
+              <Download className="h-3.5 w-3.5 mr-1.5" />
+              {downloading === "allocations-xlsx" ? "Generating..." : "Excel (.xlsx)"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={downloading !== null}
+              onClick={() => downloadReport("allocations", "pdf")}
+            >
+              <Download className="h-3.5 w-3.5 mr-1.5" />
+              {downloading === "allocations-pdf" ? "Generating..." : "PDF (.pdf)"}
+            </Button>
+          </div>
+        </div>
+
+        <div className="rounded-md border border-border bg-card p-5 space-y-3">
+          <h2 className="text-sm font-semibold">Community Analytics Report</h2>
+          <p className="text-xs text-muted-foreground">
+            Export student discussion contributions and verified community points leaderboard.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="orange"
+              size="sm"
+              disabled={downloading !== null}
+              onClick={() => downloadReport("community", "xlsx")}
+            >
+              <Download className="h-3.5 w-3.5 mr-1.5" />
+              {downloading === "community-xlsx" ? "Generating..." : "Excel (.xlsx)"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={downloading !== null}
+              onClick={() => downloadReport("community", "pdf")}
+            >
+              <Download className="h-3.5 w-3.5 mr-1.5" />
+              {downloading === "community-pdf" ? "Generating..." : "PDF (.pdf)"}
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function FacultySimpleModulePage({
+  title,
+  subtitle,
+  endpoint,
+  emptyTitle,
+  emptyDescription,
+}: {
+  title: string;
+  subtitle: string;
+  endpoint: string;
+  emptyTitle: string;
+  emptyDescription: string;
+}) {
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["faculty-module", endpoint],
+    queryFn: async () => {
+      const res = await api.get(endpoint);
+      return res.data?.data;
+    },
+  });
+
+  if (isLoading) return <TableSkeleton rows={5} cols={4} />;
+  if (isError) return <ErrorState onRetry={() => refetch()} />;
+
+  const items = Array.isArray(data)
+    ? data
+    : Array.isArray(data?.schedules)
+    ? data.schedules
+    : Array.isArray(data?.problems)
+    ? data.problems
+    : [];
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-xl font-bold tracking-tight">{title}</h1>
+        <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>
+      </div>
+      {items.length === 0 ? (
+        <EmptyState title={emptyTitle} description={emptyDescription} />
+      ) : (
+        <div className="rounded-md border border-border bg-card divide-y divide-border">
+          {items.map((item: any, idx: number) => (
+            <div key={item.id || idx} className="p-4 flex items-center justify-between text-sm">
+              <div>
+                <p className="font-semibold">{item.title || item.name || item.subjectName || "Record"}</p>
+                <p className="text-xs text-muted-foreground">
+                  {item.description || item.status || item.difficulty || ""}
+                </p>
+              </div>
+              {item.status && <StatusBadge label={item.status} />}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

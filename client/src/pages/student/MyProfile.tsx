@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Mail, Phone, Loader2, AlertCircle, CheckCircle2 } from "lucide-react";
+import { ProfileSkeleton } from "@/components/skeletons/Skeletons";
 import { api } from "@/services/api";
 import { toast } from "@/components/ui/sonner";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -94,12 +95,10 @@ export function MyProfile() {
     }
   };
 
-  if (!profile) {
+  if (loading || !profile) {
     return (
       <PageShell title="My Profile" subtitle="Your academic and contact information">
-        <div className="flex items-center justify-center h-64">
-          <Loader2 className="h-6 w-6 animate-spin" />
-        </div>
+        <ProfileSkeleton />
       </PageShell>
     );
   }

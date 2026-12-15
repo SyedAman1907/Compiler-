@@ -1,15 +1,15 @@
-import { Request, Response, NextFunction } from "express";
+import { Response, NextFunction } from "express";
 import { ai } from "../services/ai.service";
 import { AuthRequest } from "../middleware/auth";
-import { authorize } from "../middleware/auth";
+import { ApiError } from "../middleware/error";
 
 export async function generateProblem(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { prompt } = req.body;
     if (!prompt) {
-      return next(new (require("../middleware/error").ApiError)("Prompt is required", 400));
+      return next(new ApiError("Prompt is required", 400));
     }
-    const result = await ai.generateProblem(prompt);
+    const result = await ai.generateProblem(String(prompt));
     res.json({ success: true, data: result, configured: ai.isConfigured() });
   } catch (err) {
     next(err);
@@ -36,4 +36,17 @@ export async function coachPerformance(req: AuthRequest, res: Response, next: Ne
   }
 }
 
-export const aiController = { generateProblem, reviewCode, coachPerformance };
+export async function explainConcept(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const { question, code, language } = req.body;
+    if (!question || typeof question !== "string") {
+      return next(new ApiError("Question is required", 400));
+    }
+    const result = await ai.explainConcept(question, code, language);
+    res.json({ success: true, data: result, configured: ai.isConfigured() });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export const aiController = { generateProblem, reviewCode, coachPerformance, explainConcept };

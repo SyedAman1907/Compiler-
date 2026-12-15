@@ -9,7 +9,7 @@ const Skeleton = React.forwardRef<
     <div
       ref={ref}
       className={cn(
-        "animate-pulse rounded-md bg-muted",
+        "animate-pulse motion-reduce:animate-none rounded-md bg-muted/70",
         className
       )}
       {...props}

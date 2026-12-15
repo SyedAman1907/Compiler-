@@ -1,146 +1,154 @@
-"use client";
-
-import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { Building2, Loader2, Shield, User } from "lucide-react";
 import { api } from "@/services/api";
 import { useAuthStore } from "@/stores/authStore";
-import { toast } from "@/components/ui/sonner";
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { User, Building2, Shield, Mail, Lock, Loader2, Eye, EyeOff, Calendar } from "lucide-react";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
-import * as z from "zod";
+import { PasswordInput } from "@/components/ui/password-input";
+import { DateInput } from "@/components/ui/date-input";
+import { Alert } from "@/components/ui/alert";
+import { cn } from "@/lib/utils";
 
-type Role = "student" | "faculty" | "admin";
+type RoleTab = "student" | "faculty" | "admin";
 
-interface StudentLoginForm {
-  role: "student";
-  registrationNumber: string;
-  dateOfBirth: string;
+const ROLE_TABS: Array<{ id: RoleTab; label: string; icon: React.ElementType }> = [
+  { id: "student", label: "Student", icon: User },
+  { id: "faculty", label: "Faculty", icon: Building2 },
+  { id: "admin", label: "Admin / HOD", icon: Shield },
+];
+
+function extractAuthError(err: any): string {
+  if (!err?.response) {
+    return "Unable to reach the server. Please check your connection and try again.";
+  }
+  const status = err.response.status;
+  const serverMsg = err.response.data?.error || err.response.data?.message;
+
+  if (status === 429) {
+    return serverMsg || "Too many login attempts. Please wait a few minutes before trying again.";
+  }
+  if (status === 503) {
+    return "Database or authentication service is temporarily unavailable. Please try again shortly.";
+  }
+  if (serverMsg && typeof serverMsg === "string") {
+    return serverMsg;
+  }
+  if (status === 401) {
+    return "Invalid credentials. Please verify your details and try again.";
+  }
+  if (status === 403) {
+    return "Access restricted for this account. Please contact your administrator.";
+  }
+  return "Sign in failed. Please check your credentials and try again.";
 }
-
-interface StaffLoginForm {
-  role: "faculty" | "admin";
-  loginId: string;
-  password: string;
-}
-
-type LoginForm = StudentLoginForm | StaffLoginForm;
-
-const studentSchema = z.object({
-  role: z.literal("student"),
-  registrationNumber: z.string().min(1, "Registration number is required"),
-  dateOfBirth: z.string().min(1, "Date of birth is required"),
-});
-
-const staffSchema = z.object({
-  role: z.union([z.literal("faculty"), z.literal("admin")]),
-  loginId: z.string().min(1, "Email or faculty ID is required"),
-  password: z.string().min(1, "Password is required"),
-});
-
-const ROLE_LABELS: Record<Role, string> = {
-  student: "Student",
-  faculty: "Faculty",
-  admin: "Admin / HOD",
-};
-
-const ROLE_ICON_MAP: Record<Role, React.ElementType> = {
-  student: User,
-  faculty: Building2,
-  admin: Shield,
-};
-
-const ROLES: Role[] = ["student", "faculty", "admin"];
 
 export function Login() {
   const navigate = useNavigate();
-  const setAuth = useAuthStore((s) => s.setAuth);
-  const [role, setRole] = useState<Role>("student");
+  const { user, token, student, setAuth } = useAuthStore();
+
+  const [role, setRole] = useState<RoleTab>("student");
+  const [registrationNumber, setRegistrationNumber] = useState("");
+  const [dateOfBirth, setDateOfBirth] = useState("");
+  const [loginId, setLoginId] = useState("");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
 
-  const studentForm = useForm<StudentLoginForm>({
-    resolver: zodResolver(studentSchema),
-    defaultValues: { role: "student", registrationNumber: "", dateOfBirth: "" },
-  });
+  // Redirect already authenticated users
+  useEffect(() => {
+    if (user && token) {
+      const r = String(user.role).toUpperCase();
+      if (r === "ADMIN" || r === "SUPER_ADMIN") {
+        navigate("/admin/dashboard", { replace: true });
+      } else if (r === "FACULTY") {
+        navigate("/faculty/dashboard", { replace: true });
+      } else if (student && student.profileCompleted === false) {
+        navigate("/student/profile/complete", { replace: true });
+      } else {
+        navigate("/student/dashboard", { replace: true });
+      }
+    }
+  }, [user, token, student, navigate]);
 
-  const staffForm = useForm<StaffLoginForm>({
-    resolver: zodResolver(staffSchema),
-    defaultValues: { role: "faculty", loginId: "", password: "" },
-  });
+  function handleRoleChange(nextRole: RoleTab) {
+    setRole(nextRole);
+    setAuthError(null);
+  }
 
-  const isStudent = role === "student";
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError(null);
 
-  async function onSubmit() {
-    setLoading(true);
-    try {
-      if (isStudent) {
-        const valid = await studentForm.trigger();
-        if (!valid) return;
-        const values = studentForm.getValues();
+    if (role === "student") {
+      const reg = registrationNumber.trim().toUpperCase();
+      const dob = dateOfBirth.trim();
+      if (!reg) {
+        setAuthError("Registration number is required.");
+        return;
+      }
+      if (!dob || !/^\d{2}\/\d{2}\/\d{4}$|^\d{4}-\d{2}-\d{2}$/.test(dob)) {
+        setAuthError("Please enter your Date of Birth in DD/MM/YYYY format.");
+        return;
+      }
+
+      setLoading(true);
+      try {
         const res = await api.post("/auth/student/dob-login", {
-          registrationNumber: values.registrationNumber.trim().toUpperCase(),
-          dateOfBirth: values.dateOfBirth,
+          registrationNumber: reg,
+          dateOfBirth: dob,
         });
-        const data = res.data.data || {};
-        const user = data.user;
-        const token = data.token || "";
-        if (!user) {
-          toast.error("Invalid response from server.");
+        const payload = res.data?.data;
+        if (!payload?.user || !payload?.token) {
+          setAuthError("Unexpected response from authentication server.");
           return;
         }
-        setAuth(user, token);
-        toast.success(`Welcome back, ${user.fullName || "student"}`);
-        // First-time login: redirect to profile completion if contact info missing
-        const student = data.student;
-        if (student && student.profileCompleted === false) {
+        setAuth(payload.user, payload.token, payload.student || null);
+        if (payload.student && payload.student.profileCompleted === false) {
           navigate("/student/profile/complete", { replace: true });
         } else {
           navigate("/student/dashboard", { replace: true });
         }
-        return;
+      } catch (err: any) {
+        setAuthError(extractAuthError(err));
+      } finally {
+        setLoading(false);
       }
+      return;
+    }
 
-      const valid = await staffForm.trigger();
-      if (!valid) return;
-      const values = staffForm.getValues();
+    // Faculty or Admin/HOD login
+    const identifier = loginId.trim();
+    if (!identifier) {
+      setAuthError(
+        role === "faculty"
+          ? "Institutional email or Faculty ID is required."
+          : "Institutional email is required."
+      );
+      return;
+    }
+    if (!password) {
+      setAuthError("Password is required.");
+      return;
+    }
+
+    setLoading(true);
+    try {
       const res = await api.post("/auth/login", {
-        email: values.loginId.trim(),
-        password: values.password,
-        role: values.role,
+        loginId: identifier,
+        email: identifier.includes("@") ? identifier : undefined,
+        password,
+        role,
       });
-      const data = res.data.data || {};
-      const user = data.user;
-      const token = data.token || "";
-      if (!user) {
-        toast.error("Invalid response from server.");
+      const payload = res.data?.data;
+      if (!payload?.user || !payload?.token) {
+        setAuthError("Unexpected response from authentication server.");
         return;
       }
-
-      // Never trust frontend role; verify against backend
-      const backendRole = String(user.role).toUpperCase();
-      let expected: string;
-      if (values.role === "faculty") expected = "FACULTY";
-      else expected = values.role === "admin" ? "ADMIN" : "ADMIN";
-
-      const isAdminMatch =
-        values.role === "admin" &&
-        (backendRole === "ADMIN" || backendRole === "SUPER_ADMIN");
-
-      if (backendRole !== expected && !isAdminMatch) {
-        toast.error(
-          `This account is registered as ${backendRole}. Please sign in as ${values.role}.`
-        );
-        return;
-      }
-
-      setAuth(user, token);
-      toast.success(`Welcome back, ${user.fullName || "user"}`);
-
+      setAuth(payload.user, payload.token, null);
+      const backendRole = String(payload.user.role).toUpperCase();
       if (backendRole === "ADMIN" || backendRole === "SUPER_ADMIN") {
         navigate("/admin/dashboard", { replace: true });
       } else if (backendRole === "FACULTY") {
@@ -149,150 +157,151 @@ export function Login() {
         navigate("/student/dashboard", { replace: true });
       }
     } catch (err: any) {
-      toast.error(err.response?.data?.error || "Login failed. Please check your credentials.");
+      setAuthError(extractAuthError(err));
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <AuthLayout title="Sign in to CodeArena" subtitle="Academic Laboratory Portal">
-      <div className="space-y-5">
-        {/* Role selection */}
-        <div className="space-y-3">
-          <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Sign in as
+    <AuthLayout
+      title="Welcome Back"
+      subtitle="Sign in to CYNEX CodeArena Academic Portal"
+    >
+      <div className="rounded-[24px] border border-border bg-card p-6 sm:p-8 shadow-sm">
+        {/* Role tabs */}
+        <div className="mb-5">
+          <Label className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-2 block">
+            Select Portal Role
           </Label>
-          <div className="grid grid-cols-3 gap-2">
-            {ROLES.map((r) => {
-              const Icon = ROLE_ICON_MAP[r];
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl bg-muted/50 p-1.5 border border-border">
+            {ROLE_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = role === tab.id;
               return (
-                <Button
-                  key={r}
+                <button
+                  key={tab.id}
                   type="button"
-                  variant={role === r ? "default" : "outline"}
-                  className="w-full justify-between text-sm font-medium border-border"
-                  onClick={() => {
-                    setRole(r);
-                    studentForm.reset({ role: "student", registrationNumber: "", dateOfBirth: "" });
-                    staffForm.reset({ role: "faculty", loginId: "", password: "" });
-                  }}
+                  onClick={() => handleRoleChange(tab.id)}
+                  className={cn(
+                    "flex items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-xs font-medium transition-colors whitespace-nowrap",
+                    active
+                      ? "bg-card text-foreground shadow-sm border border-border font-semibold"
+                      : "text-muted-foreground hover:text-foreground"
+                  )}
                 >
-                  <span>{ROLE_LABELS[r]}</span>
-                  <Icon className="h-4 w-4" />
-                </Button>
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
               );
             })}
           </div>
         </div>
 
-        {isStudent ? (
-          <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="registrationNumber">Registration Number</Label>
-              <Input
-                id="registrationNumber"
-                placeholder="e.g. 24CS3A0001"
-                maxLength={20}
-                {...studentForm.register("registrationNumber")}
-                className="uppercase"
-                onChange={(e) => {
-                  studentForm.setValue("registrationNumber", e.target.value.toUpperCase());
-                }}
-              />
-              {studentForm.formState.errors.registrationNumber && (
-                <p className="text-xs text-destructive">{studentForm.formState.errors.registrationNumber.message}</p>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="dateOfBirth">Date of Birth</Label>
-              <div className="relative">
-                <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          {role === "student" ? (
+            <>
+              <div className="space-y-1.5">
+                <Label htmlFor="reg-number" className="text-xs font-medium">
+                  Registration Number
+                </Label>
                 <Input
-                  id="dateOfBirth"
-                  type="date"
-                  {...studentForm.register("dateOfBirth")}
+                  id="reg-number"
+                  type="text"
+                  autoComplete="username"
+                  placeholder="24091A05XX"
+                  value={registrationNumber}
+                  onChange={(e) => setRegistrationNumber(e.target.value.toUpperCase())}
+                  disabled={loading}
+                  className="h-11 font-mono uppercase"
                 />
               </div>
-              <p className="text-xs text-muted-foreground">
-                Format: DD/MM/YYYY — verified against official HOD-imported credentials.
-              </p>
-              {studentForm.formState.errors.dateOfBirth && (
-                <p className="text-xs text-destructive">{studentForm.formState.errors.dateOfBirth.message}</p>
-              )}
-            </div>
 
-            <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90" disabled={loading}>
-              {loading ? <Loader2 className="mr-2 h-4 w-4" /> : ""} Sign In
-            </Button>
-          </form>
-        ) : (
-          <form onSubmit={(e) => { e.preventDefault(); onSubmit(); }} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="loginId">{role === "faculty" ? "Institutional Email / Faculty ID" : "Institutional Email"}</Label>
-              <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <Input
-                  id="loginId"
-                  type={role === "faculty" ? "text" : "email"}
-                  placeholder={role === "faculty" ? "e.g. FAC001 or faculty@college.edu" : "e.g. admin@college.edu"}
-                  {...staffForm.register("loginId")}
-                  className="pl-10"
+              <div className="space-y-1.5">
+                <Label htmlFor="dob-input" className="text-xs font-medium">
+                  Date of Birth <span className="text-muted-foreground font-normal">(DD/MM/YYYY)</span>
+                </Label>
+                <DateInput
+                  id="dob-input"
+                  value={dateOfBirth}
+                  onChange={setDateOfBirth}
+                  disabled={loading}
+                  aria-label="Date of Birth"
                 />
               </div>
-              {staffForm.formState.errors.loginId && (
-                <p className="text-xs text-destructive">{staffForm.formState.errors.loginId.message}</p>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <Lock className="h-4 w-4 text-muted-foreground" />
-                <Label htmlFor="password" className="sr-only">Password</Label>
+            </>
+          ) : (
+            <>
+              <div className="space-y-1.5">
+                <Label htmlFor="login-id" className="text-xs font-medium">
+                  {role === "faculty" ? "Institutional Email or Faculty ID" : "Administrator Email"}
+                </Label>
                 <Input
-                  id="password"
-                  type={showPassword ? "text" : "password"}
-                  placeholder="Password"
-                  {...staffForm.register("password")}
-                  className="pl-9"
+                  id="login-id"
+                  type={role === "admin" ? "email" : "text"}
+                  autoComplete="username"
+                  placeholder={role === "faculty" ? "faculty@rgmcet.edu.in or FAC001" : "hod@rgmcet.edu.in"}
+                  value={loginId}
+                  onChange={(e) => setLoginId(e.target.value)}
+                  disabled={loading}
+                  className="h-11"
                 />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:bg-secondary"
-                  aria-label="Toggle password visibility"
-                >
-                  {showPassword ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                </Button>
               </div>
-              {staffForm.formState.errors.password && (
-                <p className="text-xs text-destructive">{staffForm.formState.errors.password.message}</p>
-              )}
-            </div>
 
-            <Button type="submit" className="w-full bg-accent text-accent-foreground hover:bg-accent/90" disabled={loading}>
-              {loading ? <Loader2 className="mr-2 h-4 w-4" /> : ""} Sign In
-            </Button>
-          </form>
-        )}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="password-input" className="text-xs font-medium">
+                    Password
+                  </Label>
+                  <Link
+                    to="/forgot-password"
+                    className="text-xs text-muted-foreground hover:text-foreground underline-offset-4 hover:underline"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
+                <PasswordInput
+                  id="password-input"
+                  autoComplete="current-password"
+                  placeholder="Enter your password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={loading}
+                />
+              </div>
+            </>
+          )}
 
-        <div className="flex items-center justify-between">
+          {/* Persistent inline authentication error directly above Sign In button */}
+          {authError && (
+            <Alert variant="destructive" data-testid="auth-error">
+              {authError}
+            </Alert>
+          )}
+
           <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="text-xs text-dark-espresso underline-offset-4"
-            onClick={() => navigate("/forgot-password")}
+            type="submit"
+            variant="orange"
+            className="w-full h-11 text-sm"
+            disabled={loading}
           >
-            Forgot password?
+            {loading ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                Signing In...
+              </>
+            ) : (
+              "Sign In"
+            )}
           </Button>
-          <span className="text-xs text-muted-foreground">
-            No public registration. Credentials are issued by the HOD.
-          </span>
-        </div>
+
+          {role === "student" && (
+            <p className="text-center text-xs text-muted-foreground pt-1">
+              Credentials not configured or locked?{" "}
+              <span className="font-medium text-foreground">Contact Administrator / HOD</span>
+            </p>
+          )}
+        </form>
       </div>
     </AuthLayout>
   );

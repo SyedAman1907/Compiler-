@@ -15,13 +15,14 @@ import {
   runCode,
   submitCode,
 } from "@/services/compiler/compiler.service";
-import { piston } from "@/services/compiler/piston.service";
+import crypto from "crypto";
+import { getExecutionProvider } from "@/services/compiler/execution-router";
 import { enqueueSubmissionProcessing } from "@/services/submission.service";
 import { getSubmissionQueue } from "@/queues/connection";
 import { AuthRequest } from "@/middleware/auth";
 
 const runCodeSchema = z.object({
-  problemId: z.string().uuid("Invalid problem ID"),
+  problemId: z.string().uuid("Invalid problem ID").optional(),
   language: z.nativeEnum(Language),
   code: z.string().min(1, "Code is required").max(65536, "Code too large"),
   stdin: z.string().optional(),
@@ -42,68 +43,35 @@ const getSubmissionSchema = z.object({
  * GET /api/compiler/health
  * Check Piston execution engine health.
  */
+// Prevent duplicate identical submissions within 5 seconds
+const recentRuns = new Map<string, number>();
+
 export async function compilerHealth(_req: Request, res: Response, next: NextFunction) {
   try {
-    const health = await piston.healthCheck();
+    const provider = getExecutionProvider();
+    const health = await provider.healthCheck();
     res.json({
       success: true,
-      data: {
-        provider: "piston",
-        configured: piston.isConfigured(),
-        ...health,
-      },
+      data: health,
     });
   } catch (err) {
     next(err);
   }
 }
 
-/**
- * GET /api/compiler/languages
- * List supported programming languages.
- */
 export async function listLanguages(_req: Request, res: Response, next: NextFunction) {
   try {
-    if (!piston.isConfigured()) {
-      res.json({
-        success: true,
-        data: {
-          configured: false,
-          languages: [],
-          message: "Piston not configured. Set PISTON_API_URL.",
-        },
-      });
-      return;
-    }
-    const runtimes: { language: string; version: string; aliases: string[] }[] =
-      await piston.getRuntimes();
-    const supportedLanguages = [
-      "c",
-      "c++",
-      "java",
-      "python",
-      "javascript",
-      "typescript",
-      "go",
-      "rust",
-      "csharp",
-      "sqlite3",
-    ];
-    const filtered = runtimes.filter((r: { language: string }) =>
-      supportedLanguages.includes(r.language)
-    );
+    const provider = getExecutionProvider();
+    const health = await provider.healthCheck();
     res.json({
       success: true,
       data: {
-        configured: true,
-        languages: filtered.map(
-          (r: { language: string; version: string; aliases: string[] }) => ({
-            language: r.language,
-            version: r.version,
-            aliases: r.aliases,
-          })
-        ),
-        count: filtered.length,
+        provider: provider.name,
+        configured: health.configured,
+        healthy: health.healthy,
+        languages: health.languages.map((lang) => ({ language: lang, version: "sandbox" })),
+        count: health.languages.length,
+        message: health.message,
       },
     });
   } catch (err) {
@@ -125,26 +93,131 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
       throw new ApiError("Authentication required", 401);
     }
 
-    const result = await runCode(
-      piston,
-      data.problemId,
-      data.language,
-      data.code,
-      data.stdin
-    );
+    const dedupeKey = crypto
+      .createHash("sha256")
+      .update(`${userId}:${data.language}:${data.code}:${data.stdin || ""}`)
+      .digest("hex");
+    const lastRun = recentRuns.get(dedupeKey);
+    if (lastRun && Date.now() - lastRun < 4000) {
+      throw new ApiError("Duplicate run request detected. Please wait a moment.", 429);
+    }
+    recentRuns.set(dedupeKey, Date.now());
+    if (recentRuns.size > 500) {
+      const firstKey = recentRuns.keys().next().value;
+      if (firstKey) recentRuns.delete(firstKey);
+    }
+
+    const provider = getExecutionProvider();
+    if (!provider.isConfigured()) {
+      throw new ApiError(
+        "Compiler service is not configured. Set RAILWAY_TOKEN to enable Railway Sandboxes.",
+        503
+      );
+    }
+
+    if (!data.problemId) {
+      const outcome = await provider.execute({
+        language: data.language,
+        code: data.code,
+        stdin: data.stdin || "",
+        timeoutMs: Number(process.env.COMPILER_RUN_TIMEOUT_MS || 5000),
+        memoryLimitMb: Number(process.env.COMPILER_MEMORY_LIMIT_MB || 256),
+      });
+
+      res.json({
+        success: true,
+        data: {
+          provider: outcome.provider,
+          status: outcome.status,
+          stdout: outcome.stdout,
+          stderr: outcome.stderr,
+          compileOutput: outcome.compileOutput,
+          executionTime: outcome.executionTimeMs,
+          memoryUsed: outcome.memoryUsedKb,
+          timedOut: outcome.timedOut,
+        },
+      });
+      return;
+    }
+
+    const problem = await prisma.problem.findUnique({
+      where: { id: data.problemId },
+      include: { testCases: { where: { isSample: true }, orderBy: { orderIndex: "asc" } } },
+    });
+    if (!problem) throw new ApiError("Problem not found", 404);
+
+    if (data.stdin !== undefined || problem.testCases.length === 0) {
+      const outcome = await provider.execute({
+        language: data.language,
+        code: data.code,
+        stdin: data.stdin ?? problem.testCases[0]?.input ?? "",
+        timeoutMs: problem.maxTimeLimit || 5000,
+        memoryLimitMb: problem.maxMemoryLimit || 256,
+      });
+      res.json({
+        success: true,
+        data: {
+          provider: outcome.provider,
+          status: outcome.status,
+          stdout: outcome.stdout,
+          stderr: outcome.stderr,
+          compileOutput: outcome.compileOutput,
+          executionTime: outcome.executionTimeMs,
+          memoryUsed: outcome.memoryUsedKb,
+          timedOut: outcome.timedOut,
+        },
+      });
+      return;
+    }
+
+    const testResults = [];
+    let passedTestCases = 0;
+    let totalExecTime = 0;
+    let overallStatus: SubmissionStatus = SubmissionStatus.ACCEPTED;
+    let compileOutput: string | null = null;
+
+    for (const tc of problem.testCases) {
+      const outcome = await provider.execute({
+        language: data.language,
+        code: data.code,
+        stdin: tc.input,
+        timeoutMs: problem.maxTimeLimit || 5000,
+        memoryLimitMb: problem.maxMemoryLimit || 256,
+      });
+      totalExecTime = Math.max(totalExecTime, outcome.executionTimeMs);
+      if (outcome.status === SubmissionStatus.COMPILATION_ERROR) {
+        overallStatus = SubmissionStatus.COMPILATION_ERROR;
+        compileOutput = outcome.compileOutput || outcome.stderr;
+        break;
+      }
+      const actual = outcome.stdout.trim();
+      const expected = tc.expectedOutput.trim();
+      const passed = outcome.status === SubmissionStatus.ACCEPTED && actual === expected;
+      if (passed) passedTestCases++;
+      else if (overallStatus === SubmissionStatus.ACCEPTED) {
+        overallStatus = outcome.status === SubmissionStatus.ACCEPTED ? SubmissionStatus.WRONG_ANSWER : outcome.status;
+      }
+      testResults.push({
+        testCaseId: tc.id,
+        passed,
+        status: passed ? SubmissionStatus.ACCEPTED : outcome.status === SubmissionStatus.ACCEPTED ? SubmissionStatus.WRONG_ANSWER : outcome.status,
+        executionTime: outcome.executionTimeMs,
+        output: outcome.stdout,
+        error: outcome.stderr || null,
+      });
+    }
 
     res.json({
       success: true,
       data: {
-        submissionId: result.submissionId,
-        status: result.status,
-        score: result.score,
-        totalTestCases: result.totalTestCases,
-        passedTestCases: result.passedTestCases,
-        executionTime: result.executionTime,
-        memoryUsed: result.memoryUsed,
-        testResults: result.testResults,
-        compileOutput: result.compileOutput,
+        provider: provider.name,
+        status: overallStatus,
+        stdout: testResults.map((t, i) => `Case ${i + 1}: ${t.passed ? "PASSED" : t.status}\n${t.output}`).join("\n---\n"),
+        totalTestCases: problem.testCases.length,
+        passedTestCases,
+        executionTime: totalExecTime,
+        compileOutput,
+        testResults,
       },
     });
   } catch (err) {

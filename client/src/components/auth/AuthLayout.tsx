@@ -12,22 +12,22 @@ interface AuthLayoutProps {
 
 export function AuthLayout({ children, title, subtitle }: AuthLayoutProps) {
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4">
-      <div className="w-full max-w-sm">
+    <div className="min-h-screen flex items-center justify-center bg-background px-4 py-8">
+      <div className="w-full max-w-[460px]">
         {/* Branded header */}
         <header className="flex flex-col items-center gap-2 mb-8">
           <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded bg-dark-espresso flex items-center justify-center text-white shadow-sm">
+            <div className="h-10 w-10 rounded-md bg-primary flex items-center justify-center text-primary-foreground shadow-sm">
               <BookOpen className="h-5 w-5" />
             </div>
             <div className="text-left">
-              <div className="text-sm font-bold tracking-tight text-dark-espresso">CYNEX</div>
+              <div className="text-sm font-bold tracking-tight text-foreground">CYNEX</div>
               <div className="text-[10px] text-muted-foreground tracking-widest uppercase">CodeArena</div>
             </div>
           </div>
           {title && (
-            <div className="text-center">
-              <h1 className="text-lg font-bold text-dark-espresso tracking-tight">{title}</h1>
+            <div className="text-center mt-1">
+              <h1 className="text-lg font-bold text-foreground tracking-tight">{title}</h1>
               {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
             </div>
           )}
@@ -38,7 +38,7 @@ export function AuthLayout({ children, title, subtitle }: AuthLayoutProps) {
         {/* Branded footer */}
         <footer className="mt-10 pt-6 border-t border-border">
           <div className="text-center space-y-1">
-            <p className="text-xs font-medium text-dark-espresso">
+            <p className="text-xs font-medium text-foreground">
               Rajeev Gandhi Memorial College of Engineering & Technology
             </p>
             <p className="text-xs text-muted-foreground">

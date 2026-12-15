@@ -1,0 +1,369 @@
+import { Response, NextFunction } from "express";
+import { AuthRequest } from "../middleware/auth";
+import {
+  getStudentDashboard,
+  getStudentAttendanceAndMarks,
+  getFacultyDashboard,
+  getFacultyStudents,
+  getHodDashboard,
+  getHodStudents,
+  getHodAllocations,
+  revokeStudentSessionsByRegNo,
+  generateAcademicReportBuffer,
+  listHodFacultyCredentials,
+  provisionOrResetFacultyCredential,
+  setFacultyAccountStatus,
+  revokeFacultySessions,
+} from "../services/portal.service";
+import {
+  syncStudentLabCompletions,
+  getAuthorizedLabRecordPdf,
+  enqueueLabRecordPdfGeneration,
+  listFacultyLabRecords,
+  listHodLabRecords,
+  buildBulkLabRecordsZip,
+} from "../services/labRecord.service";
+import { prisma } from "../lib/prisma";
+import { ApiError } from "../middleware/error";
+import {
+  getActiveAssessmentPolicy,
+  recordAssessmentViolation,
+  reactivateLabSession,
+} from "../services/assessmentPolicy.service";
+
+export async function studentDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getStudentDashboard(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function studentAcademicsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getStudentAttendanceAndMarks(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function facultyDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getFacultyDashboard(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function facultyStudentsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const data = await getFacultyStudents(req.user!.id, {
+      page,
+      limit,
+      search: req.query.search ? String(req.query.search) : undefined,
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodDashboardHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodDashboard();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodStudentsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+    const data = await getHodStudents({
+      page,
+      limit,
+      search: req.query.search ? String(req.query.search) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      dobConfigured: req.query.dobConfigured ? String(req.query.dobConfigured) : undefined,
+      profileCompleted: req.query.profileCompleted ? String(req.query.profileCompleted) : undefined,
+      isActive: req.query.isActive ? String(req.query.isActive) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodRevokeSessionsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await revokeStudentSessionsByRegNo(req.params.registrationNumber, req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodAllocationsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+    const data = await getHodAllocations({
+      page,
+      limit,
+      search: req.query.search ? String(req.query.search) : undefined,
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function exportReportHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const type = (req.query.type as "students" | "allocations" | "community") || "allocations";
+    const format = (req.query.format as "xlsx" | "pdf") || "xlsx";
+    const isFaculty = req.user!.role === "FACULTY";
+    const result = await generateAcademicReportBuffer({
+      type: isFaculty && type === "students" ? "allocations" : type,
+      format,
+      facultyUserId: isFaculty ? req.user!.id : undefined,
+    });
+    res.setHeader("Content-Type", result.mimeType);
+    res.setHeader("Content-Disposition", `attachment; filename="${result.filename}"`);
+    res.send(result.buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listHodFacultyCredentialsHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await listHodFacultyCredentials();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createFacultyCredentialHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await provisionOrResetFacultyCredential({
+      facultyId: req.params.facultyId,
+      adminUserId: req.user!.id,
+      adminPassword: String(req.body?.adminPassword || ""),
+      mode: "create",
+    });
+    res.status(201).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resetFacultyPasswordHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await provisionOrResetFacultyCredential({
+      facultyId: req.params.facultyId,
+      adminUserId: req.user!.id,
+      adminPassword: String(req.body?.adminPassword || ""),
+      mode: "reset",
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function toggleFacultyStatusHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await setFacultyAccountStatus({
+      facultyId: req.params.facultyId,
+      adminUserId: req.user!.id,
+      adminPassword: String(req.body?.adminPassword || ""),
+      active: Boolean(req.body?.active),
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function revokeFacultySessionsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await revokeFacultySessions(req.params.facultyId, req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// =============================================================================
+// LABORATORY RECORDS & PDF
+// =============================================================================
+
+export async function studentLabRecordsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await syncStudentLabCompletions(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function downloadLabRecordPdfHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const { buffer, downloadName } = await getAuthorizedLabRecordPdf(
+      req.params.recordId,
+      req.user!.id,
+      req.user!.role
+    );
+    const inline = req.query.inline === "1";
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `${inline ? "inline" : "attachment"}; filename="${downloadName}"`
+    );
+    res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function retryLabRecordPdfHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const record = await prisma.laboratoryRecord.findUnique({ where: { id: req.params.recordId } });
+    if (!record) throw new ApiError("Record not found", 404);
+    if (record.totalPrograms === 0 || record.completedPrograms < record.totalPrograms) {
+      throw new ApiError("100% laboratory completion is required before generating PDF", 400);
+    }
+    enqueueLabRecordPdfGeneration(record.id);
+    res.json({ success: true, data: { queued: true, recordId: record.id } });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function facultyLabRecordsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await listFacultyLabRecords(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function approveLabRecordHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const updated = await prisma.laboratoryRecord.update({
+      where: { id: req.params.recordId },
+      data: {
+        approvalStatus: "APPROVED",
+        approvedBy: req.user!.id,
+        approvedAt: new Date(),
+        correctionNotes: null,
+      },
+    });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function requestCorrectionsLabRecordHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const updated = await prisma.laboratoryRecord.update({
+      where: { id: req.params.recordId },
+      data: {
+        approvalStatus: "CORRECTIONS_REQUESTED",
+        correctionNotes: String(req.body?.notes || "Corrections requested by faculty"),
+      },
+    });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodLabRecordsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await listHodLabRecords({
+      page: Math.max(1, Number(req.query.page) || 1),
+      limit: Math.min(100, Math.max(1, Number(req.query.limit) || 25)),
+      search: req.query.search ? String(req.query.search) : undefined,
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      pdfStatus: req.query.pdfStatus ? String(req.query.pdfStatus) : undefined,
+      approvalStatus: req.query.approvalStatus ? String(req.query.approvalStatus) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function bulkZipLabRecordsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const ids = Array.isArray(req.body?.recordIds) ? req.body.recordIds : [];
+    const zipBuffer = await buildBulkLabRecordsZip(ids, req.user!.id, req.user!.role);
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader("Content-Disposition", `attachment; filename="cynex-lab-records.zip"`);
+    res.send(zipBuffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function verifyLabRecordHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const rec = await prisma.laboratoryRecord.findUnique({ where: { id: req.params.recordId } });
+    if (!rec) throw new ApiError("Laboratory record not found", 404);
+    const student = await prisma.studentMaster.findUnique({
+      where: { id: rec.studentMasterId },
+      select: { registrationNumber: true, fullName: true, department: true, group: true },
+    });
+    res.json({ success: true, data: { record: rec, student, verified: true } });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getAssessmentPolicyHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const policy = await getActiveAssessmentPolicy(req.user!.id);
+    res.json({ success: true, data: policy });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function reportAssessmentViolationHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const result = await recordAssessmentViolation(req.user!.id, {
+      eventId: req.body?.eventId,
+      type: req.body?.type,
+      description: req.body?.description,
+    });
+    res.json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function reactivateAssessmentSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const updated = await reactivateLabSession(req.params.participantId, req.user!.id);
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+}

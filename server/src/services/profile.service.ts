@@ -1,7 +1,5 @@
-import { PrismaClient } from "@prisma/client";
+import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
-
-const prisma = new PrismaClient();
 
 export interface StudentProfileData {
   id: string;

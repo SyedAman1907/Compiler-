@@ -1,0 +1,244 @@
+import { Language, SubmissionStatus } from "@prisma/client";
+import { Sandbox, type SandboxTemplate } from "railway";
+import { logger } from "@/lib/logger";
+import type {
+  CodeExecutionProvider,
+  ExecutionOutcome,
+  ExecutionRequest,
+  ProviderHealth,
+} from "./provider";
+
+const SUPPORTED_LANGUAGES = ["c", "c++", "java", "python", "javascript"];
+
+const SOURCE_FILE: Record<Language, string> = {
+  C: "/workspace/main.c",
+  CPP: "/workspace/main.cpp",
+  JAVA: "/workspace/Main.java",
+  PYTHON: "/workspace/main.py",
+  JAVASCRIPT: "/workspace/main.js",
+};
+
+// Cached built templates per runtime group (reused across sandboxes)
+const builtTemplates = new Map<string, SandboxTemplate>();
+const templateBuildPromises = new Map<string, Promise<SandboxTemplate>>();
+
+// Cached health status (60s TTL) to avoid excessive Railway GraphQL calls
+let cachedHealth: { result: ProviderHealth; expiresAt: number } | null = null;
+
+function getToken(): string | undefined {
+  return process.env.RAILWAY_TOKEN || process.env.RAILWAY_API_TOKEN || undefined;
+}
+
+function getTemplateKey(language: Language): string {
+  if (language === "PYTHON") return "python-ml";
+  if (language === "JAVA") return "java";
+  if (language === "JAVASCRIPT") return "node";
+  return "gcc";
+}
+
+async function getOrBuildTemplate(language: Language): Promise<SandboxTemplate> {
+  const key = getTemplateKey(language);
+  const cached = builtTemplates.get(key);
+  if (cached) return cached;
+
+  const inflight = templateBuildPromises.get(key);
+  if (inflight) return inflight;
+
+  const promise = (async () => {
+    let tpl = Sandbox.template().workdir("/workspace");
+    if (key === "python-ml") {
+      tpl = tpl
+        .withPackages("python3", "python3-pip", "python3-venv")
+        .run("pip3 install --no-cache-dir --break-system-packages numpy pandas scikit-learn matplotlib");
+    } else if (key === "java") {
+      tpl = tpl.withPackages("default-jdk");
+    } else if (key === "node") {
+      tpl = tpl.withPackages("nodejs");
+    } else {
+      tpl = tpl.withPackages("gcc", "g++");
+    }
+
+    const built = await tpl.build({
+      token: getToken(),
+      environmentId: process.env.RAILWAY_ENVIRONMENT_ID || undefined,
+    });
+    builtTemplates.set(key, built);
+    return built;
+  })().finally(() => {
+    templateBuildPromises.delete(key);
+  });
+
+  templateBuildPromises.set(key, promise);
+  return promise;
+}
+
+export class RailwaySandboxProvider implements CodeExecutionProvider {
+  readonly name = "railway-sandbox" as const;
+
+  isConfigured(): boolean {
+    return Boolean(process.env.RAILWAY_TOKEN || (process.env.RAILWAY_API_TOKEN && process.env.RAILWAY_ENVIRONMENT_ID));
+  }
+
+  async healthCheck(): Promise<ProviderHealth> {
+    if (!this.isConfigured()) {
+      return {
+        healthy: false,
+        provider: this.name,
+        configured: false,
+        languages: [],
+        message: "RAILWAY_TOKEN not configured. Set RAILWAY_TOKEN in server/.env.",
+      };
+    }
+
+    if (cachedHealth && cachedHealth.expiresAt > Date.now()) {
+      return cachedHealth.result;
+    }
+
+    try {
+      await Sandbox.list({
+        token: getToken(),
+        environmentId: process.env.RAILWAY_ENVIRONMENT_ID || undefined,
+        first: 1,
+      });
+      const result: ProviderHealth = {
+        healthy: true,
+        provider: this.name,
+        configured: true,
+        languages: SUPPORTED_LANGUAGES,
+        message: "Railway Sandboxes connected",
+      };
+      cachedHealth = { result, expiresAt: Date.now() + 60_000 };
+      return result;
+    } catch (err: any) {
+      const result: ProviderHealth = {
+        healthy: false,
+        provider: this.name,
+        configured: true,
+        languages: [],
+        message: err?.message || "Railway Sandbox API unreachable",
+      };
+      cachedHealth = { result, expiresAt: Date.now() + 15_000 };
+      return result;
+    }
+  }
+
+  async execute(req: ExecutionRequest): Promise<ExecutionOutcome> {
+    if (!this.isConfigured()) {
+      throw new Error("Railway Sandbox provider is not configured (missing RAILWAY_TOKEN).");
+    }
+
+    const timeoutSec = Math.max(1, Math.min(15, Math.ceil((req.timeoutMs || 5000) / 1000)));
+    const memKb = (req.memoryLimitMb || 256) * 1024;
+    const template = await getOrBuildTemplate(req.language);
+
+    // Create isolated sandbox with private networking disabled and bounded resources
+    const sandbox = await Sandbox.create(template, {
+      token: getToken(),
+      environmentId: process.env.RAILWAY_ENVIRONMENT_ID || undefined,
+      networkIsolation: "ISOLATED",
+      idleTimeoutMinutes: 2,
+      resources: { cpu: 0.5, memoryGB: 0.5 },
+    });
+
+    const startTime = Date.now();
+    try {
+      const sourcePath = SOURCE_FILE[req.language];
+      // Write source code and stdin via sandbox file API (no shell interpolation)
+      await sandbox.files.write(sourcePath, req.code);
+      await sandbox.files.write("/workspace/stdin.txt", req.stdin || "");
+
+      let compileOutput: string | null = null;
+      if (req.language === "C" || req.language === "CPP" || req.language === "JAVA") {
+        const compileCmd =
+          req.language === "C"
+            ? "gcc /workspace/main.c -O2 -lm -o /workspace/app"
+            : req.language === "CPP"
+            ? "g++ /workspace/main.cpp -O2 -std=c++17 -o /workspace/app"
+            : "javac /workspace/Main.java";
+
+        const compileRes = await sandbox.exec(compileCmd, {
+          cwd: "/workspace",
+          timeoutSec: 10,
+          maxOutputBytes: 65536,
+          ephemeral: true,
+        });
+
+        if (compileRes.timedOut || compileRes.exitCode !== 0) {
+          return {
+            provider: this.name,
+            status: SubmissionStatus.COMPILATION_ERROR,
+            stdout: "",
+            stderr: compileRes.stderr || compileRes.stdout || "Compilation failed",
+            compileOutput: compileRes.stderr || compileRes.stdout || "Compilation failed",
+            exitCode: compileRes.exitCode,
+            timedOut: compileRes.timedOut,
+            executionTimeMs: Date.now() - startTime,
+            memoryUsedKb: 0,
+          };
+        }
+        compileOutput = compileRes.stdout || null;
+      }
+
+      // Execute with ulimit memory cap and stdin redirection
+      const runCmd =
+        req.language === "C" || req.language === "CPP"
+          ? `sh -c "ulimit -v ${memKb} 2>/dev/null || true; /workspace/app < /workspace/stdin.txt"`
+          : req.language === "JAVA"
+          ? `java -Xmx${req.memoryLimitMb || 256}m -cp /workspace Main < /workspace/stdin.txt`
+          : req.language === "PYTHON"
+          ? `sh -c "ulimit -v ${memKb} 2>/dev/null || true; python3 /workspace/main.py < /workspace/stdin.txt"`
+          : `node --max-old-space-size=${req.memoryLimitMb || 256} /workspace/main.js < /workspace/stdin.txt`;
+
+      const runStart = Date.now();
+      const runRes = await sandbox.exec(runCmd, {
+        cwd: "/workspace",
+        timeoutSec,
+        maxOutputBytes: 65536,
+        ephemeral: true,
+      });
+      const executionTimeMs = Date.now() - runStart;
+
+      let status: SubmissionStatus = SubmissionStatus.ACCEPTED;
+      if (runRes.timedOut) {
+        status = SubmissionStatus.TIME_LIMIT_EXCEEDED;
+      } else if (runRes.exitCode !== 0) {
+        status = SubmissionStatus.RUNTIME_ERROR;
+      }
+
+      return {
+        provider: this.name,
+        status,
+        stdout: runRes.stdout || "",
+        stderr: runRes.stderr || "",
+        compileOutput,
+        exitCode: runRes.exitCode,
+        timedOut: runRes.timedOut,
+        executionTimeMs,
+        memoryUsedKb: 0,
+      };
+    } catch (err: any) {
+      logger.error("[RailwaySandbox] Execution error", { error: err?.message });
+      return {
+        provider: this.name,
+        status: SubmissionStatus.SYSTEM_ERROR,
+        stdout: "",
+        stderr: err?.message || "Sandbox execution failed",
+        compileOutput: null,
+        exitCode: -1,
+        timedOut: false,
+        executionTimeMs: Date.now() - startTime,
+        memoryUsedKb: 0,
+      };
+    } finally {
+      // Guaranteed cleanup for successful, failed, and timed-out executions
+      await sandbox.destroy().catch((destroyErr) => {
+        logger.warn("[RailwaySandbox] Failed to destroy sandbox", {
+          sandboxId: sandbox.id,
+          error: destroyErr?.message,
+        });
+      });
+    }
+  }
+}
+
+export const railwaySandbox = new RailwaySandboxProvider();

@@ -1,8 +1,10 @@
-import { PrismaClient, AllocationGroup } from "@prisma/client";
+import { AllocationGroup } from "@prisma/client";
+import { prisma } from "../lib/prisma";
 import argon2 from "argon2";
 import { parse as parseCsv } from "csv-parse/sync";
 import { ApiError } from "../middleware/error";
 import { env } from "../config/env";
+import { normalizeDob } from "../utils/dateNormalization";
 
 // exceljs is loaded lazily to avoid TypeScript declaration incompatibility
 // with this project's tsconfig (NodeNext module resolution).
@@ -10,17 +12,21 @@ function loadExcelJS(): any {
   return require("exceljs");
 }
 
-const prisma = new PrismaClient();
+// single shared prisma imported above
 
 const ALIASES: Record<string, string> = {
   "registration number": "registrationNumber",
   "reg no": "registrationNumber",
   "regno": "registrationNumber",
   "roll number": "registrationNumber",
+  "roll no": "registrationNumber",
   "hall ticket number": "registrationNumber",
+  "htno": "registrationNumber",
+  "ht no": "registrationNumber",
   "student id": "registrationNumber",
   dob: "dateOfBirth",
   "date of birth": "dateOfBirth",
+  "birth date": "dateOfBirth",
   "student name": "studentName",
   name: "studentName",
   "academic batch": "academicBatch",
@@ -174,20 +180,42 @@ export async function previewFile(fileBuffer: Buffer, fileName: string, fileType
     const worksheet = workbook.worksheets[0];
     if (!worksheet) throw new ApiError("No worksheet found in file", 400);
 
-    const rawHeaders: string[] = [];
-    worksheet.getRow(1).eachCell((cell: any, colNumber: number) => {
-      rawHeaders[colNumber - 1] = cell.value ? String(cell.value) : "";
-    });
-
-    const headers = rawHeaders.map((h, i) => mapHeader(h) || `col_${i}`);
+    // Detect actual header row (handles merged title banners like Row 1 = "RGMCET - Automation", Row 2 = headers)
+    let headerRowNum = 1;
+    let headers: string[] = [];
+    const maxScan = Math.min(10, worksheet.rowCount || 10);
+    for (let r = 1; r <= maxScan; r++) {
+      const candidate: string[] = [];
+      worksheet.getRow(r).eachCell({ includeEmpty: true }, (cell: any, colNumber: number) => {
+        const val = cell.value && typeof cell.value === "object" && "text" in cell.value
+          ? String(cell.value.text)
+          : cell.value != null
+          ? String(cell.value)
+          : "";
+        candidate[colNumber - 1] = mapHeader(val) || `col_${colNumber - 1}`;
+      });
+      if (candidate.includes("registrationNumber") && candidate.includes("dateOfBirth")) {
+        headerRowNum = r;
+        headers = candidate;
+        break;
+      }
+    }
+    if (headers.length === 0) {
+      throw new ApiError("File must contain Registration Number (HTNO / Roll No) and Date of Birth (DoB) columns", 400);
+    }
 
     worksheet.eachRow((row: any, rowNumber: number) => {
-      if (rowNumber === 1) return;
+      if (rowNumber <= headerRowNum) return;
       const record: Record<string, any> = {};
+      let hasAnyValue = false;
       headers.forEach((h, i) => {
-        record[h] = row.getCell(i + 1).value;
+        const v = row.getCell(i + 1).value;
+        if (v !== null && v !== undefined && String(v).trim() !== "") {
+          hasAnyValue = true;
+        }
+        record[h] = v;
       });
-      rows.push(record);
+      if (hasAnyValue) rows.push(record);
     });
   } else {
     const content = fileBuffer.toString("utf8");
@@ -261,33 +289,27 @@ export async function previewFile(fileBuffer: Buffer, fileName: string, fileType
       reason = "Date of birth is required";
       invalidRows++;
     } else {
-      const parsed = parseDateCell(dobRaw);
-      if (!parsed.date) {
-        status = "invalid";
-        reason = `Invalid date format: ${parsed.raw || dobRaw}`;
+      const parsed = normalizeDob(row.dateOfBirth);
+      ambiguous = parsed.ambiguous;
+      if (!parsed.iso) {
+        status = parsed.ambiguous ? "ambiguous" : "invalid";
+        reason = parsed.error || `Invalid date format: ${dobRaw}`;
         invalidRows++;
       } else {
-        ambiguous = parsed.ambiguous ?? false;
-        dateParsed = parsed.date.toISOString();
-        if (isFutureDOB(parsed.date)) {
-          status = "invalid";
-          reason = "Date of birth cannot be in the future";
-          invalidRows++;
+        dateParsed = parsed.iso;
+        const regUpper = regNo.toUpperCase();
+        if (existingUserRegNos.has(regUpper)) {
+          status = "duplicate";
+          reason = "Account already exists for this registration number";
+          duplicateRows++;
+        } else if (!existingRegNos.has(regUpper)) {
+          status = "unmatched";
+          reason = "Registration number not found in official student records";
+          unmatchedRows++;
         } else {
-          const regUpper = regNo.toUpperCase();
-          if (existingUserRegNos.has(regUpper)) {
-            status = "duplicate";
-            reason = "Account already exists for this registration number";
-            duplicateRows++;
-          } else if (!existingRegNos.has(regUpper)) {
-            status = "unmatched";
-            reason = "Registration number not found in official student records";
-            unmatchedRows++;
-          } else {
-            status = "valid";
-            matchedRows++;
-            validRows++;
-          }
+          status = "valid";
+          matchedRows++;
+          validRows++;
         }
       }
     }
@@ -383,16 +405,18 @@ export async function confirmImport(
         continue;
       }
 
-      const dobHash = await argon2.hash(rec.dateOfBirthRaw + env.DOB_PEPPER);
-      const disabledHash = await argon2.hash("disabled-dob-auth");
+      const dobHash = await argon2.hash(rec.dateParsed + env.DOB_PEPPER);
+      const disabledHash = await argon2.hash("disabled-dob-auth-" + regUpper);
+
+      const protectContact = Boolean(studentMaster.profileCompleted);
 
       await tx.studentMaster.update({
         where: { id: studentMaster.id },
         data: {
           dobHash,
           dobConfigured: true,
-          ...(rec.email ? { email: rec.email } : {}),
-          ...(rec.mobileNumber ? { mobileNumber: rec.mobileNumber } : {}),
+          ...(!protectContact && rec.email ? { email: rec.email } : {}),
+          ...(!protectContact && rec.mobileNumber ? { mobileNumber: rec.mobileNumber } : {}),
           ...(rec.department ? { department: rec.department } : {}),
           ...(rec.year != null ? { year: rec.year } : {}),
           ...(rec.semester != null ? { semester: rec.semester } : {}),

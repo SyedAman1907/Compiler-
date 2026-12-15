@@ -10,6 +10,8 @@ build/
 
 # Environment files
 .env
+.env.*
+!.env.example
 .env.local
 .env.development.local
 .env.test.local
@@ -41,3 +43,17 @@ coverage/
 
 # OS
 Thumbs.db
+
+# Sensitive Data, Student Uploads, Backups & Generated PDFs
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*.dump
+*.bak
+backups/
+storage/
+uploads/
+generated-pdfs/
+logs/
+compiler-engine/piston/packages/

@@ -15,7 +15,7 @@ import { getRedisUrl } from "@/queues/connection";
 import { compilerQueueName } from "@/queues/compiler-connection";
 import { getCircuitBreaker } from "@/lib/circuitBreaker";
 import { logger } from "@/lib/logger";
-import { piston } from "@/services/compiler/piston.service";
+import { getExecutionProvider } from "@/services/compiler/execution-router";
 import { prisma } from "@/lib/prisma";
 import { SubmissionStatus } from "@prisma/client";
 
@@ -140,9 +140,24 @@ async function processCompilerJob(data: {
       orderBy: { orderIndex: "asc" },
     });
 
+    const provider = getExecutionProvider();
     if (testCases.length === 0) {
-      // No test cases - run as dry execution with custom input if provided
-      const result = await piston.execute(data.language as any, data.code, "");
+      const outcome = await provider.execute({
+        language: data.language as any,
+        code: data.code,
+        stdin: "",
+        timeoutMs: problem.maxTimeLimit || 5000,
+        memoryLimitMb: problem.maxMemoryLimit || 256,
+      });
+      const result = {
+        status: outcome.status,
+        accepted: outcome.status === "ACCEPTED",
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+        compileOutput: outcome.compileOutput,
+        executionTime: outcome.executionTimeMs,
+        memoryUsed: outcome.memoryUsedKb,
+      };
       await finalizeSubmission(data.submissionId, {
         status: result.status,
         score: result.accepted ? problem.marks : 0,
@@ -179,17 +194,22 @@ async function processCompilerJob(data: {
     let overallStatus: SubmissionStatus = "ACCEPTED";
 
     for (const tc of testCases) {
-      const result = await piston.execute(
-        data.language as any,
-        data.code,
-        tc.input,
-        undefined,
-        {
-          runTimeoutMs: problem.maxTimeLimit,
-          compileTimeoutMs: problem.maxTimeLimit > 10000 ? problem.maxTimeLimit : 10000,
-          memoryLimitMb: problem.maxMemoryLimit || 256,
-        }
-      );
+      const outcome = await provider.execute({
+        language: data.language as any,
+        code: data.code,
+        stdin: tc.input,
+        timeoutMs: problem.maxTimeLimit || 5000,
+        memoryLimitMb: problem.maxTimeLimit > 0 ? problem.maxMemoryLimit || 256 : 256,
+      });
+      const result = {
+        status: outcome.status,
+        accepted: outcome.status === "ACCEPTED",
+        stdout: outcome.stdout,
+        stderr: outcome.stderr,
+        compileOutput: outcome.compileOutput,
+        executionTime: outcome.executionTimeMs,
+        memoryUsed: outcome.memoryUsedKb,
+      };
 
       const passedCase = result.status === "ACCEPTED" && result.accepted;
 
@@ -265,6 +285,12 @@ async function processCompilerJob(data: {
       testResults: results,
       compileError,
     });
+
+    if (overallStatus === "ACCEPTED" && data.userId) {
+      Promise.resolve(require("../services/labRecord.service"))
+        .then((mod: any) => mod.syncStudentLabCompletions(data.userId))
+        .catch(() => {});
+    }
 
     // Update leaderboard if contest submission and accepted
     if (data.contestId && overallStatus === SubmissionStatus.ACCEPTED) {

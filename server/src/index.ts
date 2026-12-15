@@ -13,7 +13,7 @@ let server: any = null;
 async function bootstrap() {
   validateRequiredSecrets();
 
-  const { app, io, server: httpServer } = createApp();
+  const { io, server: httpServer } = createApp();
   server = httpServer;
 
   // Start persistent contest scheduler with startup recovery
