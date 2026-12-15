@@ -16,7 +16,7 @@ An institutional academic coding, laboratory management, and collaborative learn
   - **Lab & Contest Modes**: AI Assistant and solution discussions disabled at backend (`403`) and UI levels, registration number watermark, session timer, clipboard/visibility monitoring, 3-second violation deduplication, and 3-strike policy (warning → final warning → session suspension with authorized reactivation).
 - **Redesigned Compiler & Coding Workspace**
   - Full-width standalone practice compiler (Monaco Editor, language selector, font size control, live compiler health badge with retry, collapsible AI Assistant panel), split-screen problem workspace, and focused restricted lab/contest workspace.
-  - Provider-abstracted execution architecture (`CodeExecutionProvider`) supporting Railway Sandboxes (`railway` SDK) and self-hosted Piston via BullMQ workers and Redis.
+  - Provider-abstracted execution architecture (`CodeExecutionProvider`) with **Railway Sandboxes** (`railway` SDK + `authType: "project-token"`) as the primary isolated execution engine (C, C++, Java 21, Python + NumPy/Pandas/scikit-learn/Matplotlib, JavaScript) and optional Piston fallback via BullMQ workers and Redis.
 - **AI Coding Assistant (`POST /api/ai/explain`)**
   - Powered by Gemini (`gemini-3.5-flash-lite` / `gemini-3.8-flash`) with Groq fallback, PII stripping, 15-minute response caching, and request deduplication.
 - **Discussion Forum & Community Leaderboard**
@@ -27,8 +27,7 @@ An institutional academic coding, laboratory management, and collaborative learn
 
 ## Pending / Environment-Dependent Items
 
-- **Live Sandbox Code Execution**: Requires configuring `RAILWAY_TOKEN` (for Railway Sandboxes) or hosting a Piston container (`PISTON_API_URL`) in production. Without one of these configured, the compiler UI reports `Compiler Offline` gracefully while all other modules remain functional.
-- **Automated Production Deployment**: Railway deployment is prepared via `railway.json` and environment variables, pending final production token and service provisioning.
+- **Automated Production Deployment**: Railway deployment is configured via `railway.json` and Railway project `accomplished-peace` (`production` environment), triggered automatically on push to `main`.
 
 ---
 

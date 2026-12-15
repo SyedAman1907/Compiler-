@@ -1,9 +1,8 @@
 import { Prisma, SubmissionStatus, Language } from "@prisma/client";
 import { prisma } from "../lib/prisma";
-import { judge0, LANGUAGE_IDS } from "./judge0.service";
 import { ApiError } from "../middleware/error";
 import { addSubmissionJob } from "../queues/connection";
-import { getPistonService } from "./compiler/piston.service";
+import { getExecutionProvider } from "./compiler/execution-router";
 
 let io: any = null;
 export function setIo(socketIo: any) {
@@ -63,62 +62,13 @@ export async function enqueueSubmissionProcessing(data: {
   return { queued: false, jobId: null };
 }
 
-/**
- * Determine whether Piston is configured and available.
- * Piston is the primary engine; Judge0 is kept as deprecated fallback.
- */
-function isPistonConfigured(): boolean {
-  const piston = getPistonService();
-  return piston.isConfigured();
-}
-
-/**
- * Map Piston execution result to CYNEX SubmissionStatus.
- */
-function mapPistonResultToStatus(
-  result: { status: string; exitCode: number | null; compileOutput: string | null }
-): SubmissionStatus {
-  // Compile errors take precedence
-  if (result.compileOutput && result.status === "COMPILATION_ERROR") {
-    return SubmissionStatus.COMPILATION_ERROR;
-  }
-
-  switch (result.status) {
-    case "ACCEPTED":
-      return result.exitCode === 0 ? SubmissionStatus.ACCEPTED : SubmissionStatus.RUNTIME_ERROR;
-    case "WRONG_ANSWER":
-      return SubmissionStatus.WRONG_ANSWER;
-    case "COMPILATION_ERROR":
-      return SubmissionStatus.COMPILATION_ERROR;
-    case "RUNTIME_ERROR":
-      return SubmissionStatus.RUNTIME_ERROR;
-    case "TIME_LIMIT_EXCEEDED":
-      return SubmissionStatus.TIME_LIMIT_EXCEEDED;
-    case "MEMORY_LIMIT_EXCEEDED":
-      return SubmissionStatus.MEMORY_LIMIT_EXCEEDED;
-    case "SYSTEM_ERROR":
-    default:
-      return SubmissionStatus.SYSTEM_ERROR;
-  }
-}
-
-/**
- * Get file extension for a language.
- */
-function getFileExtension(language: Language): string {
-  const ext: Record<Language, string> = {
-    C: "c",
-    CPP: "cpp",
-    JAVA: "java",
-    PYTHON: "py",
-    JAVASCRIPT: "js",
-  };
-  return ext[language] || "txt";
+function normalizeOutput(s: string | null | undefined): string {
+  return (s || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
 }
 
 /**
  * Run code (dry run, no persistence).
- * Uses Piston as primary engine, Judge0 as fallback.
+ * Uses the configured execution provider (Railway Sandbox primary, Piston optional).
  */
 export async function runCode(input: RunCodeInput) {
   const problem = await prisma.problem.findUnique({
@@ -128,55 +78,32 @@ export async function runCode(input: RunCodeInput) {
   if (!problem) throw new ApiError("Problem not found", 404);
   if (!problem.isPublished) throw new ApiError("Problem is not published", 400);
 
-  const piston = getPistonService();
-  if (piston.isConfigured()) {
-    // Use Piston
-    const result = await piston.execute(
-      input.language,
-      input.code,
-      input.stdin || "",
-      "*",
-      {
-        runTimeoutMs: Math.min(problem.maxTimeLimit, piston.getConfig().defaultRunTimeoutMs),
-        compileTimeoutMs: Math.min(
-          problem.maxTimeLimit,
-          piston.getConfig().defaultCompileTimeoutMs
-        ),
-        memoryLimitMb: problem.maxMemoryLimit,
-      }
-    );
-
-    return {
-      status: mapPistonResultToStatus(result),
-      stdout: result.stdout,
-      stderr: result.stderr,
-      compileOutput: result.compileOutput,
-      time: result.executionTime,
-      memory: result.memoryUsed ?? 0,
-      language: input.language,
-      provider: "piston",
-    };
-  }
-
-  // Fallback to Judge0
-  const languageId = LANGUAGE_IDS[input.language];
-  if (!languageId) throw new ApiError("Unsupported language", 400);
-  if (!judge0.isConfigured()) {
+  const provider = getExecutionProvider();
+  if (!provider.isConfigured()) {
     throw new ApiError(
-      "No code execution engine configured. Set PISTON_API_URL or JUDGE0_API_KEY.",
-      503,
+      "No code execution engine configured. Set RAILWAY_TOKEN or PISTON_API_URL.",
+      503
     );
   }
 
-  const result = await judge0.submit({
-    source_code: input.code,
-    language_id: languageId,
+  const result = await provider.execute({
+    language: input.language,
+    code: input.code,
     stdin: input.stdin || "",
-    cpu_time_limit: problem.maxTimeLimit / 1000,
-    memory_limit: problem.maxMemoryLimit,
+    timeoutMs: Math.min(problem.maxTimeLimit || 5000, 15000),
+    memoryLimitMb: problem.maxMemoryLimit || 256,
   });
 
-  return mapJudge0Result(result, input.language);
+  return {
+    status: result.status,
+    stdout: result.stdout,
+    stderr: result.stderr,
+    compileOutput: result.compileOutput,
+    time: result.executionTimeMs,
+    memory: result.memoryUsedKb,
+    language: input.language,
+    provider: result.provider,
+  };
 }
 
 /**
@@ -257,8 +184,7 @@ export async function processSubmissionAsync(
   userId: string,
   contestId: string | undefined
 ) {
-  const piston = getPistonService();
-  const usePiston = piston.isConfigured();
+  const provider = getExecutionProvider();
 
   try {
     await prisma.submission.update({
@@ -282,107 +208,65 @@ export async function processSubmissionAsync(
       throw new ApiError("No test cases configured for this problem", 400);
     }
 
-    let results: any[] = [];
+    const results: any[] = [];
     let passed = 0;
     let totalScore = 0;
     let maxTime = 0;
     let maxMemory = 0;
     let finalStatus: SubmissionStatus = SubmissionStatus.WRONG_ANSWER;
-    let compileOutput: string | null = null;
 
-    if (usePiston) {
-      // Execute each test case via Piston
-      for (const tc of testCases) {
-        const result = await piston.execute(
-          language,
-          code,
-          tc.input,
-          "*",
-          {
-            runTimeoutMs: Math.min(problem.maxTimeLimit, piston.getConfig().defaultRunTimeoutMs),
-            compileTimeoutMs: Math.min(
-              problem.maxTimeLimit,
-              piston.getConfig().defaultCompileTimeoutMs
-            ),
-            memoryLimitMb: problem.maxMemoryLimit,
-          }
-        );
+    for (const tc of testCases) {
+      const execRes = await provider.execute({
+        language,
+        code,
+        stdin: tc.input,
+        timeoutMs: Math.min(problem.maxTimeLimit || 5000, 15000),
+        memoryLimitMb: problem.maxMemoryLimit || 256,
+      });
 
-        const status = mapPistonResultToStatus(result);
-        const passedCase = status === SubmissionStatus.ACCEPTED;
-        if (passedCase) passed++;
-        totalScore += passedCase ? tc.scoreWeight : 0;
-
-        const execTime = result.executionTime;
-        const memKb = result.memoryUsed ?? 0;
-        if (execTime > maxTime) maxTime = execTime;
-        if (memKb > maxMemory) maxMemory = memKb;
-
-        results.push({
-          testCaseId: tc.id,
-          passed: passedCase,
-          status,
-          executionTime: Math.round(execTime),
-          memoryUsed: memKb,
-          output: result.stdout,
-          error: result.stderr || result.compileOutput || null,
-        });
-
-        // Track worst status
-        if (status === SubmissionStatus.SYSTEM_ERROR) {
-          finalStatus = SubmissionStatus.SYSTEM_ERROR;
-        } else if (
-          status === SubmissionStatus.TIME_LIMIT_EXCEEDED &&
-          finalStatus !== SubmissionStatus.SYSTEM_ERROR
-        ) {
-          finalStatus = SubmissionStatus.TIME_LIMIT_EXCEEDED;
-        } else if (
-          status === SubmissionStatus.COMPILATION_ERROR &&
-          finalStatus === SubmissionStatus.WRONG_ANSWER
-        ) {
-          finalStatus = SubmissionStatus.COMPILATION_ERROR;
-        }
-
-        if (result.compileOutput) {
-          compileOutput = result.compileOutput;
-        }
+      let status: SubmissionStatus = execRes.status;
+      if (status === SubmissionStatus.ACCEPTED) {
+        const matches = normalizeOutput(execRes.stdout) === normalizeOutput(tc.expectedOutput);
+        status = matches ? SubmissionStatus.ACCEPTED : SubmissionStatus.WRONG_ANSWER;
       }
-    } else {
-      // Fallback to Judge0
-      const languageId = LANGUAGE_IDS[language];
-      for (const tc of testCases) {
-        const result = await judge0.submit({
-          source_code: code,
-          language_id: languageId,
-          stdin: tc.input,
-          expected_output: tc.expectedOutput,
-          cpu_time_limit: problem.maxTimeLimit / 1000,
-          memory_limit: problem.maxMemoryLimit,
-        });
 
-        const status = JUDGE0_STATUS_MAP[result.status.id] || SubmissionStatus.SYSTEM_ERROR;
-        const passedCase = status === SubmissionStatus.ACCEPTED;
-        if (passedCase) passed++;
-        totalScore += passedCase ? tc.scoreWeight : 0;
+      const passedCase = status === SubmissionStatus.ACCEPTED;
+      if (passedCase) passed++;
+      totalScore += passedCase ? tc.scoreWeight : 0;
 
-        const timeMs = parseFloat(result.time || "0") * 1000;
-        const memKb = parseInt(result.memory || "0", 10);
-        if (timeMs > maxTime) maxTime = timeMs;
-        if (memKb > maxMemory) maxMemory = memKb;
+      const execTime = execRes.executionTimeMs;
+      const memKb = execRes.memoryUsedKb ?? 0;
+      if (execTime > maxTime) maxTime = execTime;
+      if (memKb > maxMemory) maxMemory = memKb;
 
-        results.push({
-          testCaseId: tc.id,
-          passed: passedCase,
-          status,
-          executionTime: Math.round(timeMs),
-          memoryUsed: memKb,
-          output: result.stdout,
-          error: result.stderr || result.compile_output,
-        });
+      results.push({
+        testCaseId: tc.id,
+        passed: passedCase,
+        status,
+        executionTime: Math.round(execTime),
+        memoryUsed: memKb,
+        output: execRes.stdout,
+        error: execRes.stderr || execRes.compileOutput || null,
+      });
 
-        if (result.compile_output) {
-          compileOutput = result.compile_output;
-        }
+      if (status === SubmissionStatus.SYSTEM_ERROR) {
+        finalStatus = SubmissionStatus.SYSTEM_ERROR;
+      } else if (
+        status === SubmissionStatus.TIME_LIMIT_EXCEEDED &&
+        finalStatus !== SubmissionStatus.SYSTEM_ERROR
+      ) {
+        finalStatus = SubmissionStatus.TIME_LIMIT_EXCEEDED;
+      } else if (
+        status === SubmissionStatus.COMPILATION_ERROR &&
+        finalStatus === SubmissionStatus.WRONG_ANSWER
+      ) {
+        finalStatus = SubmissionStatus.COMPILATION_ERROR;
+        break;
+      } else if (
+        status === SubmissionStatus.RUNTIME_ERROR &&
+        finalStatus === SubmissionStatus.WRONG_ANSWER
+      ) {
+        finalStatus = SubmissionStatus.RUNTIME_ERROR;
       }
     }
 
@@ -435,7 +319,7 @@ export async function processSubmissionAsync(
         totalTestCases: testCases.length,
         executionTime: Math.round(maxTime),
         memoryUsed: maxMemory,
-        provider: usePiston ? "piston" : "judge0",
+        provider: provider.name,
       });
       if (contestId) {
         io.to(`contest:${contestId}`).emit("leaderboard:update", { contestId, userId });
@@ -452,42 +336,10 @@ export async function processSubmissionAsync(
         submissionId,
         status: SubmissionStatus.SYSTEM_ERROR,
         error: err instanceof Error ? err.message : "Processing failed",
-        provider: usePiston ? "piston" : "judge0",
+        provider: provider.name,
       });
     }
   }
-}
-
-// --- Judge0 result mapping (kept for fallback) ---
-
-export const JUDGE0_STATUS_MAP: Record<number, SubmissionStatus> = {
-  1: SubmissionStatus.QUEUED,
-  2: SubmissionStatus.PROCESSING,
-  3: SubmissionStatus.ACCEPTED,
-  4: SubmissionStatus.WRONG_ANSWER,
-  5: SubmissionStatus.TIME_LIMIT_EXCEEDED,
-  6: SubmissionStatus.COMPILATION_ERROR,
-  7: SubmissionStatus.MEMORY_LIMIT_EXCEEDED,
-  8: SubmissionStatus.WRONG_ANSWER,
-  9: SubmissionStatus.SYSTEM_ERROR,
-  10: SubmissionStatus.SYSTEM_ERROR,
-  11: SubmissionStatus.SYSTEM_ERROR,
-  12: SubmissionStatus.SYSTEM_ERROR,
-  13: SubmissionStatus.SYSTEM_ERROR,
-};
-
-function mapJudge0Result(result: any, language: Language) {
-  const status = JUDGE0_STATUS_MAP[result.status.id] || SubmissionStatus.SYSTEM_ERROR;
-  return {
-    status,
-    stdout: result.stdout,
-    stderr: result.stderr,
-    compileOutput: result.compile_output,
-    time: result.time,
-    memory: result.memory,
-    language,
-    provider: "judge0",
-  };
 }
 
 export async function getSubmission(submissionId: string, userId: string, userRole: string) {

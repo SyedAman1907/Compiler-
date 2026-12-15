@@ -16,8 +16,6 @@ const envSchema = z.object({
   DOB_PEPPER: z.string().min(16, "DOB_PEPPER must be at least 16 chars"),
   JWT_ACCESS_EXPIRY: z.string().default("15m"),
   JWT_REFRESH_EXPIRY: z.string().default("7d"),
-  JUDGE0_API_URL: z.string().url().optional(),
-  JUDGE0_API_KEY: z.string().optional(),
   AI_PROVIDER: z.string().default("gemini"),
   GEMINI_API_KEY: z.string().optional(),
   GROQ_API_KEY: z.string().optional(),

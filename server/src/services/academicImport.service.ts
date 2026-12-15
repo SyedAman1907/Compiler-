@@ -75,10 +75,15 @@ function parseCSVLine(line: string): string[] {
 
 export async function parsePDF(filePath: string): Promise<{ text: string; pages: number }> {
   try {
-    // Dynamic import - requires pdf-parse package
-    const pdfParseModule = await import("pdf-parse");
-    const pdfParse = (pdfParseModule as any).default || pdfParseModule;
+    // Dynamic import - supports pdf-parse v2 (PDFParse class) and v1 (default fn)
+    const pdfParseModule = (await import("pdf-parse")) as Record<string, any>;
     const dataBuffer = fs.readFileSync(filePath);
+    if (typeof pdfParseModule.PDFParse === "function") {
+      const parser = new pdfParseModule.PDFParse({ data: dataBuffer });
+      const result = await parser.getText();
+      return { text: result.text || "", pages: result.total || 0 };
+    }
+    const pdfParse = pdfParseModule.default || pdfParseModule;
     const data = await pdfParse(dataBuffer);
     return { text: data.text, pages: data.numpages };
   } catch (err) {

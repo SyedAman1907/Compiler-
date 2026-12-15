@@ -6,12 +6,12 @@ import { processSubmissionAsync } from "../services/submission.service";
 
 /**
  * Submission worker: processes code-execution jobs from the BullMQ queue.
- * Delegates to submission.processingAsync (Piston-backed primary, Judge0 fallback).
+ * Delegates to submission.processSubmissionAsync (Railway Sandbox primary, Piston optional).
  * When Redis is unavailable, submissions are processed synchronously inline
  * in submission.service.ts instead, so the platform stays functional.
  */
 export function startSubmissionWorker() {
-  const breaker = getCircuitBreaker("piston", { failureThreshold: 5, resetTimeoutMs: 30_000 });
+  const breaker = getCircuitBreaker("compiler", { failureThreshold: 5, resetTimeoutMs: 30_000 });
 
   try {
     const worker = new Worker(
@@ -33,7 +33,7 @@ export function startSubmissionWorker() {
           contestId,
         });
 
-        // Circuit-break around the external Judge0 call
+        // Circuit-break around the external sandbox execution call
         await breaker.execute(async () => {
           await processSubmissionJob({
             submissionId,
