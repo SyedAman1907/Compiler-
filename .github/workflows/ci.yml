@@ -59,9 +59,9 @@ jobs:
       - name: Generate Prisma Client
         run: npm run db:generate
 
-      - name: Run database migrations (isolated CI database)
+      - name: Push Prisma schema (isolated CI database)
         working-directory: ./server
-        run: npx prisma migrate deploy
+        run: npx prisma db push --skip-generate
 
       - name: Type check server and client
         run: npm run typecheck
