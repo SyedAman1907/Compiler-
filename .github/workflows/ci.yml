@@ -60,7 +60,7 @@ jobs:
         run: npm run db:generate
 
       - name: Push Prisma schema (isolated CI database)
-        run: npm exec --prefix server -- prisma db push --skip-generate --accept-data-loss
+        run: npx prisma db push --schema=server/prisma/schema.prisma --skip-generate --accept-data-loss
 
       - name: Type check server and client
         run: npm run typecheck
