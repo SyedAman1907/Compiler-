@@ -1,0 +1,86 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: cynex
+          POSTGRES_PASSWORD: cynex_password
+          POSTGRES_DB: cynex_codearena
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U cynex -d cynex_codearena"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DATABASE_URL: postgresql://cynex:cynex_password@localhost:5432/cynex_codearena?schema=public
+      REDIS_URL: redis://localhost:6379
+      NODE_ENV: test
+      JWT_ACCESS_SECRET: test-access-secret-at-least-32-chars-long
+      JWT_REFRESH_SECRET: test-refresh-secret-at-least-32-chars-long
+      CLIENT_URL: http://localhost:5173
+      APP_TIMEZONE: Asia/Kolkata
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install server dependencies
+        working-directory: ./cynex-codearena/server
+        run: npm ci
+
+      - name: Install client dependencies
+        working-directory: ./cynex-codearena/client
+        run: npm ci
+
+      - name: Generate Prisma Client
+        working-directory: ./cynex-codearena/server
+        run: npx prisma generate
+
+      - name: Run database migrations
+        working-directory: ./cynex-codearena/server
+        run: npx prisma migrate deploy
+
+      - name: Server type check
+        working-directory: ./cynex-codearena/server
+        run: npx tsc --noEmit
+
+      - name: Client type check
+        working-directory: ./cynex-codearena/client
+        run: npx tsc --noEmit
+
+      - name: Run server tests
+        working-directory: ./cynex-codearena/server
+        run: npm test
+
+      - name: Build server
+        working-directory: ./cynex-codearena/server
+        run: npm run build
+
+      - name: Build client
+        working-directory: ./cynex-codearena/client
+        run: npm run build

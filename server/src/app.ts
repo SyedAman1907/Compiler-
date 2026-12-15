@@ -1,0 +1,247 @@
+import "express-async-errors";
+import express, { Application } from "express";
+import { authenticate, requireAuth, authorize } from "./middleware/auth";
+import cors from "cors";
+import helmet from "helmet";
+import compression from "compression";
+import cookieParser from "cookie-parser";
+import { Server as IOServer } from "socket.io";
+import http from "http";
+import { env } from "./config/env";
+import { prisma } from "./lib/prisma";
+import { logger } from "./lib/logger";
+import { getCircuitBreaker, getAllBreakerStates } from "./lib/circuitBreaker";
+import { errorHandler, notFound } from "./middleware/error";
+import { rateLimiter } from "./middleware/rateLimit";
+import { requestLogger } from "./middleware/requestLogger";
+import authRoutes from "./routes/auth";
+import userRoutes from "./routes/users";
+import contestRoutes from "./routes/contests";
+import problemRoutes from "./routes/problems";
+import submissionRoutes from "./routes/submissions";
+import leaderboardRoutes from "./routes/leaderboard";
+import adminRoutes from "./routes/admin";
+import certificateRoutes from "./routes/certificates";
+import notificationRoutes from "./routes/notifications";
+import integrityRoutes from "./routes/integrity";
+import aiRoutes from "./routes/ai";
+import clubRoutes from "./routes/clubs";
+import proposalRoutes from "./routes/proposals";
+import streakRoutes from "./routes/streaks";
+import achievementRoutes from "./routes/achievements";
+import draftRoutes from "./routes/drafts";
+import battleRoutes from "./features/battles/battle.routes";
+import ratingRoutes from "./features/rating/rating.routes";
+import contestExtensionsRoutes from "./routes/contest-extensions";
+import aiCoachRoutes from "./features/ai-coach/ai-coach.routes";
+import placementRoutes from "./features/placement/placement.routes";
+import systemDesignRoutes from "./features/system-design/system-design.routes";
+import academicRoutes from "./routes/academic";
+import academicImportRoutes from "./routes/academicImport";
+import compilerRoutes from "./routes/compiler";
+import { importRoutes } from "./controllers/import.controller";
+import { profileRoutes } from "./controllers/profile.controller";
+import { forumRoutes } from "./controllers/forum.controller";
+import { swaggerDocs } from "./utils/swagger";
+import { socketHandler } from "./sockets/socketHandler";
+import { setIo } from "./services/submission.service";
+import { isFeatureEnabled } from "./services/featureFlag.service";
+import { getSubmissionQueue } from "./queues/connection";
+
+export interface AppWithIO {
+  app: Application;
+  io: IOServer;
+  server: http.Server;
+}
+
+export function createApp(): AppWithIO {
+  const app = express();
+  const server = http.createServer(app);
+
+  // ---- Socket.IO with optional Redis adapter for multi-instance deployment ----
+  const io = new IOServer(server, {
+    cors: {
+      origin: env.CORS_ORIGIN,
+      credentials: true,
+    },
+    transports: ["websocket", "polling"],
+  });
+
+  // Attach Redis adapter when Redis is reachable (multi-instance support).
+  // Degrades to in-memory adapter for single-instance / no-Redis environments.
+  (async () => {
+    try {
+      const { createAdapter } = await import("@socket.io/redis-adapter");
+      const { Redis } = await import("ioredis");
+      const pubClient = new Redis(env.REDIS_URL || "redis://localhost:6379");
+      const subClient = pubClient.duplicate();
+      await Promise.all([pubClient.ping(), subClient.ping()]);
+      io.adapter(createAdapter(pubClient, subClient));
+      logger.info("[Socket.IO] Redis adapter attached");
+    } catch (err) {
+      logger.warn(
+        "[Socket.IO] Redis adapter unavailable (single-instance mode): " +
+          (err instanceof Error ? err.message : String(err)),
+      );
+    }
+  })();
+
+  app.set("io", io);
+
+  // ---- Middleware ----
+  app.use(helmet());
+  app.use(compression());
+  // Allow the configured CORS_ORIGIN plus any http://localhost:* origin
+  // (Vite dev server may pick a different port if 5173 is occupied).
+  const corsOrigin = (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
+    if (!origin) return callback(null, true);
+    const allowed = env.CORS_ORIGIN && origin === env.CORS_ORIGIN;
+    const localhostMatch = /^http:\/\/localhost:\d+$/.test(origin);
+    if (allowed || localhostMatch) {
+      return callback(null, true);
+    }
+    return callback(new Error(`Not allowed by CORS: ${origin}`));
+  };
+
+  app.use(
+    cors({
+      origin: corsOrigin,
+      credentials: true,
+    })
+  );
+  app.use(express.json({ limit: "2mb" }));
+  app.use(express.urlencoded({ extended: true, limit: "2mb" }));
+  app.use(cookieParser());
+  app.use(requestLogger);
+  app.use(rateLimiter);
+
+  // ---- Health & readiness endpoints ----
+  const compilerBreaker = getCircuitBreaker("piston");
+
+  app.get("/health", (_req, res) => {
+    res.json({
+      status: "ok",
+      service: "cynex-codearena-backend",
+      time: new Date().toISOString(),
+    });
+  });
+
+  app.get("/ready", async (_req, res) => {
+    const checks: Record<string, any> = {};
+    let ready = true;
+
+    // Database
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      checks.database = "connected";
+    } catch {
+      checks.database = "disconnected";
+      ready = false;
+    }
+
+    // Queue (Redis)
+    try {
+      const queue = await getSubmissionQueue();
+      checks.queue = queue ? "connected" : "unavailable (inline fallback)";
+    } catch {
+      checks.queue = "unavailable";
+    }
+
+    // Circuit breakers
+    checks.circuitBreakers = getAllBreakerStates();
+
+    if (!ready) {
+      res.status(503).json({ status: "not ready", time: new Date().toISOString(), checks });
+      return;
+    }
+
+    res.json({ status: "ready", time: new Date().toISOString(), checks });
+  });
+
+  app.get("/health/details", async (_req, res) => {
+    res.json({
+      service: "cynex-codearena-backend",
+      version: "2.0.0",
+      time: new Date().toISOString(),
+      database: "postgresql",
+      queue: "bullmq (redis)",
+      circuitBreakers: getAllBreakerStates(),
+      ai: {
+        provider: process.env.AI_PROVIDER || "gemini",
+        configured: Boolean(process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY),
+      },
+      compiler: {
+        provider: process.env.COMPILER_PROVIDER || "piston",
+        pistonUrl: process.env.PISTON_API_URL,
+        configured: Boolean(process.env.PISTON_API_URL),
+        circuitBreaker: compilerBreaker.getState(),
+      },
+    });
+  });
+
+  swaggerDocs(app);
+
+  // ---- Routes ----
+  app.use("/api/auth", authRoutes);
+  app.use("/api/users", userRoutes);
+  app.use("/api/contests", contestRoutes);
+  app.use("/api/problems", problemRoutes);
+  app.use("/api/submissions", submissionRoutes);
+  app.use("/api/leaderboard", leaderboardRoutes);
+  app.use("/api/admin", adminRoutes);
+  app.use("/api/certificates", certificateRoutes);
+  app.use("/api/notifications", notificationRoutes);
+  app.use("/api/integrity", integrityRoutes);
+  app.use("/api/ai", aiRoutes);
+  app.use("/api/clubs", clubRoutes);
+  app.use("/api/proposals", proposalRoutes);
+  app.use("/api/streaks", streakRoutes);
+  app.use("/api/achievements", achievementRoutes);
+  app.use("/api/drafts", draftRoutes);
+  app.use("/api/battles", battleRoutes);
+  app.use("/api/rating", ratingRoutes);
+  app.use("/api/contest-extensions", contestExtensionsRoutes);
+  app.use("/api/ai-coach", aiCoachRoutes);
+  app.use("/api/placement", placementRoutes);
+  app.use("/api/system-design", systemDesignRoutes);
+app.use("/api/academic", academicRoutes);
+app.use("/api/import", academicImportRoutes);
+app.use("/api/compiler", compilerRoutes);
+
+// Credential import (HOD Excel import)
+const hodAuth = [authenticate, requireAuth, authorize("ADMIN", "SUPER_ADMIN")];
+
+importRoutes.forEach(({ method, path, handler }) => {
+  const middlewares = path === "/history" ? handler : [...hodAuth, ...handler];
+  (app as any)[method](`/api/hod/import${path}`, ...middlewares);
+});
+
+// Student profile
+profileRoutes.forEach(({ method, path, handler }) => {
+  if (path === "/profile") {
+    (app as any)[method](`/api/student${path}`, ...handler);
+  }
+});
+
+// HOD student management
+profileRoutes.forEach(({ method, path, handler }) => {
+  if (path.startsWith("/students")) {
+    (app as any)[method](`/api/hod${path}`, ...handler);
+  }
+});
+
+// Forum
+forumRoutes.forEach(({ method, path, handler }) => {
+  (app as any)[method](`/api/forum${path}`, ...handler);
+});
+
+  app.use(notFound);
+  app.use(errorHandler);
+
+  socketHandler(io);
+  setIo(io);
+
+  return { app, io, server };
+}
+
+export default createApp;

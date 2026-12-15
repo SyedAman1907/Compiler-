@@ -1,0 +1,38 @@
+{
+  "name": "cynex-codearena",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CYNEX CodeArena - Competitive Programming & Student-Led Coding Contest Platform (PERN Stack)",
+  "workspaces": [
+    "client",
+    "server"
+  ],
+  "scripts": {
+    "dev": "concurrently --names SERVER,CLIENT npm:dev:server npm:dev:client",
+    "dev:server": "npm run --prefix server dev",
+    "dev:client": "npm run --prefix client dev",
+    "build:server": "npm run --prefix server build",
+    "build:client": "npm run --prefix client build",
+    "build": "npm run build:server && npm run build:client",
+    "db:generate": "npm run --prefix server prisma:generate",
+    "db:migrate": "npm run --prefix server prisma:migrate",
+    "db:seed": "npm run --prefix server prisma:seed",
+    "test": "npm run --prefix server test",
+    "lint": "npm run --prefix server lint",
+    "typecheck": "npm run --prefix server typecheck && npm run --prefix client typecheck",
+    "start:server": "npm run --prefix server start",
+    "start:client": "npm run --prefix client preview",
+    "compiler:start": "pwsh -Command \".\\compiler-engine\\scripts\\start-piston.ps1\"",
+    "compiler:stop": "pwsh -Command \".\\compiler-engine\\scripts\\stop-piston.ps1\"",
+    "compiler:health": "pwsh -Command \".\\compiler-engine\\scripts\\health-piston.ps1\"",
+    "compiler:test": "pwsh -Command \".\\compiler-engine\\scripts\\test-piston.ps1\"",
+    "worker": "npm run --prefix server start"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "license": "MIT"
+}

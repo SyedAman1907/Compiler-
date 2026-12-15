@@ -1,0 +1,38 @@
+{
+  "piston": {
+    "apiUrl": "http://localhost:2000/api/v2",
+    "defaultCompileTimeoutMs": 10000,
+    "defaultRunTimeoutMs": 3000,
+    "defaultCompileCpuTimeMs": 10000,
+    "defaultRunCpuTimeMs": 3000,
+    "defaultMemoryLimitMb": 256,
+    "maxSourceBytes": 65536,
+    "sandbox": {
+      "networkEnabled": false,
+      "maxProcesses": 256,
+      "maxFiles": 2048,
+      "stdoutLimit": 1024,
+      "stderrLimit": 1024
+    }
+  },
+  "languages": {
+    "c": { "pistonLanguage": "c", "fileExtension": ".c", "compiled": true },
+    "cpp": { "pistonLanguage": "c++", "fileExtension": ".cpp", "compiled": true },
+    "java": { "pistonLanguage": "java", "fileExtension": ".java", "compiled": true },
+    "python": { "pistonLanguage": "python", "fileExtension": ".py", "compiled": false },
+    "javascript": { "pistonLanguage": "javascript", "fileExtension": ".js", "compiled": false },
+    "typescript": { "pistonLanguage": "typescript", "fileExtension": ".ts", "compiled": true },
+    "go": { "pistonLanguage": "go", "fileExtension": ".go", "compiled": true },
+    "rust": { "pistonLanguage": "rust", "fileExtension": ".rs", "compiled": true },
+    "csharp": { "pistonLanguage": "csharp", "fileExtension": ".cs", "compiled": true },
+    "sqlite": { "pistonLanguage": "sqlite3", "fileExtension": ".sql", "compiled": false }
+  },
+  "security": {
+    "rateLimitWindowMs": 60000,
+    "rateLimitMaxRequests": 30,
+    "sourceCodeMaxBytes": 65536,
+    "executionIsolation": "isolate-docker",
+    "networkRestricted": true,
+    "tempCleanup": true
+  }
+}

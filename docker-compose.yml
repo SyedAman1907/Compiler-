@@ -1,0 +1,90 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cynex-postgres
+    environment:
+      POSTGRES_USER: cynex
+      POSTGRES_PASSWORD: cynex_password
+      POSTGRES_DB: cynex_codearena
+    ports:
+      - "5432:5432"
+    volumes:
+      - cynex_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cynex -d cynex_codearena"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: cynex-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - cynex_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: cynex-backend
+    environment:
+      NODE_ENV: development
+      PORT: 5000
+      DATABASE_URL: postgresql://cynex:cynex_password@postgres:5432/cynex_codearena?schema=public
+      REDIS_URL: redis://redis:6379
+      CLIENT_URL: http://localhost:5173
+      APP_TIMEZONE: Asia/Kolkata
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      # --- Compiler (Piston) ---
+      # Piston is deployed separately on a dedicated Linux server (see compiler-engine/).
+      # Do NOT deploy Piston on Railway - it requires privileged containers + cgroup v2.
+      COMPILER_PROVIDER: ${COMPILER_PROVIDER}
+      PISTON_API_URL: ${PISTON_API_URL}
+      COMPILER_TIMEOUT_MS: ${COMPILER_TIMEOUT_MS}
+      COMPILER_WORKER_CONCURRENCY: ${COMPILER_WORKER_CONCURRENCY}
+      COMPILER_MAX_SOURCE_BYTES: ${COMPILER_MAX_SOURCE_BYTES}
+      COMPILER_RUN_TIMEOUT_MS: ${COMPILER_RUN_TIMEOUT_MS}
+      COMPILER_COMPILE_TIMEOUT_MS: ${COMPILER_COMPILE_TIMEOUT_MS}
+      COMPILER_MEMORY_LIMIT_MB: ${COMPILER_MEMORY_LIMIT_MB}
+      GEMINI_API_KEY: ${GEMINI_API_KEY}
+      GROQ_API_KEY: ${GROQ_API_KEY}
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    ports:
+      - "5000:5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: sh -c "npx prisma migrate deploy && npm run dev"
+
+  frontend:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    container_name: cynex-frontend
+    environment:
+      VITE_API_URL: http://localhost:5000/api
+      VITE_SOCKET_URL: http://localhost:5000
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    command: sh -c "npm run dev -- --host"
+
+volumes:
+  cynex_postgres_data:
+  cynex_redis_data:

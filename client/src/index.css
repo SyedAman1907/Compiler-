@@ -1,0 +1,108 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* CYNEX CodeArena - Style 5: Step-by-Step Registration (White Mode) */
+    /* 60% white / neutral backgrounds, 30% beige & espresso, 10% orange accents */
+    --background: 247 246 243;      /* Main background #F7F6F3 */
+    --foreground: 78 65 59;         /* Dark espresso #4E413B - primary text */
+    --card: 255 255 255;            /* Form surface #FFFFFF */
+    --card-foreground: 78 65 59;    /* Dark espresso #4E413B */
+    --popover: 255 255 255;
+    --popover-foreground: 78 65 59;
+    --primary: 78 65 59;            /* Dark espresso #4E413B */
+    --primary-foreground: 255 255 255;
+    --secondary: 226 222 211;       /* Warm beige #E2DED3 */
+    --secondary-foreground: 78 65 59;
+    --muted: 226 222 211;           /* Warm beige #E2DED3 */
+    --muted-foreground: 133 118 113; /* Warm grey #857671 - secondary readable text */
+    --accent: 255 109 36;           /* Orange accent #FF6D24 */
+    --accent-foreground: 36 24 16;  /* Near-black text on orange */
+    --destructive: 180 35 24;
+    --destructive-foreground: 255 255 255;
+    --border: 216 210 200;          /* Thin border #D8D2C8 */
+    --input: 216 210 200;           /* Input border #D8D2C8 */
+    --ring: 255 109 36;             /* Orange ring #FF6D24 */
+    --radius: 0.375rem;             /* 6px border radius (4-6px range) */
+    --success: 78 65 59;
+    --success-foreground: 255 255 255;
+    --warning: 255 109 36;
+    --warning-foreground: 36 24 16;
+  }
+
+  .dark {
+    /* Dark mode preserved separately - accessible, no espresso text on dark */
+    --background: 25 23 21;         /* Page background #191715 */
+    --foreground: 247 246 243;      /* Primary text #F7F6F3 */
+    --card: 37 33 30;               /* Form background #25211E */
+    --card-foreground: 247 246 243;
+    --popover: 37 33 30;
+    --popover-foreground: 247 246 243;
+    --primary: 247 246 243;
+    --primary-foreground: 25 23 21;
+    --secondary: 133 118 113;       /* Warm grey #857671 */
+    --secondary-foreground: 247 246 243;
+    --muted: 133 118 113;
+    --muted-foreground: 196 184 176; /* Secondary text #C4B8B0 */
+    --accent: 255 109 36;           /* Accent #FF6D24 */
+    --accent-foreground: 36 24 16;  /* Accent text #241810 */
+    --destructive: 180 35 24;
+    --destructive-foreground: 255 255 255;
+    --border: 81 71 64;             /* Border #514740 */
+    --input: 45 40 37;              /* Input background #2D2825 */
+    --ring: 255 109 36;
+    --radius: 0.375rem;
+    --success: 148 180 166;
+    --success-foreground: 25 23 21;
+    --warning: 255 109 36;
+    --warning-foreground: 36 24 16;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  html {
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+  .no-animation {
+    animation: none !important;
+    transition: none !important;
+  }
+  /* Warm accent utilities */
+  .bg-warm-accent {
+    background-color: #FF6D24;
+  }
+  .text-warm-accent {
+    color: #FF6D24;
+  }
+  .border-warm-accent {
+    border-color: #FF6D24;
+  }
+  .bg-warm-beige {
+    background-color: #E2DED3;
+  }
+  .text-dark-espresso {
+    color: #4E413B;
+  }
+  .bg-dark-espresso {
+    background-color: #4E413B;
+  }
+  .text-warm-grey {
+    color: #857671;
+  }
+}

@@ -1,0 +1,2782 @@
+// CYNEX CodeArena - Prisma Schema
+// PostgreSQL | All timestamps stored in UTC
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// ENUMS
+// =============================================================================
+enum UserRole {
+  ADMIN
+  FACULTY
+  STUDENT
+  // Legacy roles (kept for backward compatibility)
+  SUPER_ADMIN
+  CLUB_MEMBER
+  CONTEST_LEAD
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+  INACTIVE
+}
+
+enum ContestStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REGISTRATION_OPEN
+  UPCOMING
+  LIVE
+  COMPLETED
+  RESULTS_PUBLISHED
+  REJECTED
+  CANCELLED
+}
+
+enum ContestType {
+  INDIVIDUAL
+  TEAM
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum SubmissionStatus {
+  QUEUED
+  PROCESSING
+  ACCEPTED
+  WRONG_ANSWER
+  COMPILATION_ERROR
+  RUNTIME_ERROR
+  TIME_LIMIT_EXCEEDED
+  MEMORY_LIMIT_EXCEEDED
+  SYSTEM_ERROR
+}
+
+enum Language {
+  C
+  CPP
+  JAVA
+  PYTHON
+  JAVASCRIPT
+}
+
+enum AchievementType {
+  FIRST_ACCEPTED
+  SEVEN_DAY_STREAK
+  PROBLEM_SOLVER
+  ALGORITHM_MASTER
+  CONTEST_CHAMPION
+  CONTEST_ORGANIZER
+  TECHNICAL_LEADER
+  CYNEX_ELITE_CODER
+}
+
+enum CertificateType {
+  PARTICIPATION
+  FIRST_PLACE
+  SECOND_PLACE
+  THIRD_PLACE
+  ORGANIZATION
+  LEADERSHIP
+}
+
+enum ProposalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  MODIFICATIONS_REQUESTED
+}
+
+enum IntegritySeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum NotificationType {
+  INFO
+  WARNING
+  SUCCESS
+  ERROR
+}
+
+// =============================================================================
+// CORE MODELS
+// =============================================================================
+
+model User {
+  id               String   @id @default(uuid()) @db.Uuid
+  email            String   @unique
+  passwordHash     String
+  registrationNumber String? @unique
+  fullName         String
+  role             UserRole  @default(STUDENT)
+  status           UserStatus @default(PENDING_VERIFICATION)
+  emailVerified    Boolean   @default(false)
+  department       String?
+  year             Int?
+  semester         Int?
+  section          String?
+  collegeName      String?
+  isSuspended      Boolean   @default(false)
+  suspensionReason String?
+  suspendedAt      DateTime?
+  suspendedBy      String?   @db.Uuid
+  lastLoginAt      DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime? // soft delete
+
+  // Relations
+  studentProfile   StudentProfile?
+  clubMemberships           ClubMembership[]
+  contestProposals          ContestProposal[]
+  reviewedProposals         ContestProposal[] @relation("ProposalReviewer")
+  contestRegistrations      ContestRegistration[]
+  contestsManaged           Contest[] @relation("ContestLead")
+  organizedContests         Contest[] @relation("ContestOrganizer")
+  questionSets              QuestionSet[]
+  facultyProfile            FacultyProfile?
+  announcements             ContestAnnouncement[]
+  feedback                  ContestFeedback[]
+  integrityEvents           IntegrityEvent[]
+  submissions      Submission[]
+  leaderboardEntries LeaderboardEntry[]
+  userAchievements UserAchievement[]
+  codingStreaks    CodingStreak[]
+  leadershipActivities LeadershipActivity[]
+  certificates     Certificate[]
+  notifications    Notification[]
+  notificationPreference NotificationPreference?
+  refreshTokens    RefreshToken[]
+  codeDrafts       CodeDraft[]
+  auditLogs        AuditLog[]
+
+  // V2 relations (opposite sides of named relations)
+  createdBattles     CodingBattle[] @relation("BattleCreator")
+  opponentBattles    CodingBattle[] @relation("BattleOpponent")
+  wonBattles         CodingBattle[] @relation("BattleWinner")
+  interviewsAsInterviewer MockInterview[] @relation("MockInterviewInterviewer")
+  authoredReviews    CodeReview[] @relation("CodeReviewAuthor")
+  reviewedReviews    CodeReview[] @relation("CodeReviewReviewer")
+  mentorshipsAsMentor Mentorship[] @relation("MentorshipMentor")
+  mentorshipsAsMentee Mentorship[] @relation("MentorshipMentee")
+  authoredClarifications ContestClarification[] @relation("ClarificationAuthor")
+  answeredClarifications ContestClarification[] @relation("ClarificationAnswerer")
+  authoredDisputes   ContestDispute[] @relation("DisputeAuthor")
+  resolvedDisputes   ContestDispute[] @relation("DisputeResolver")
+  integrityReviews   IntegrityReview[] @relation("IntegrityReviewedUser")
+  reviewsByUser      IntegrityReview[] @relation("IntegrityReviewer")
+  authoredAppeals    IntegrityAppeal[] @relation("AppealAuthor")
+  reviewedAppeals    IntegrityAppeal[] @relation("AppealReviewer")
+  rejudgeJobs        RejudgeJob[]
+  createdTemplates   ContestTemplate[]
+  codeSnapshots      CodeSnapshot[]
+  waitlists          ContestWaitlist[]
+  discussionVotes    DiscussionVote[]
+  ownedRooms         CollaborativeRoom[]
+  roomMemberships    CollaborativeRoomUser[]
+  skillAssessments   SkillAssessment[]
+  userRating         UserRating?
+  roadmaps           LearningRoadmap[]
+  mockInterviews     MockInterview[]
+  discussions        Discussion[]
+  comments           DiscussionComment[]
+  ratingHistories    RatingHistory[]
+  teamMemberships    TeamMember[]
+  matchmakingQueues  MatchmakingQueue[]
+  captainedTeams     Team[]
+  battleParticipants BattleParticipant[]
+
+  @@index([email])
+  @@index([registrationNumber])
+  @@index([role])
+  @@index([status])
+  @@index([deletedAt])
+}
+
+model StudentProfile {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @unique @db.Uuid
+  registrationNumber String? @unique
+  departmentId    String?  @db.Uuid
+  sectionId       String?  @db.Uuid
+  semesterId      String?  @db.Uuid
+  academicYearId  String?  @db.Uuid
+  rollNumber      String?
+  batch           String?
+  totalXp         Int      @default(0)
+  level           Int      @default(1)
+  problemsSolved  Int      @default(0)
+  totalSubmissions Int     @default(0)
+  acceptedSubmissions Int   @default(0)
+  currentStreak   Int      @default(0)
+  longestStreak   Int      @default(0)
+  lastSolvedAt    DateTime?
+  totalScore      Int      @default(0)
+  leadershipPoints Int      @default(0)
+  bio             String?
+  profileImageUrl String?
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  user            User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department      Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  section         Section? @relation(fields: [sectionId], references: [id], onDelete: SetNull)
+  semester        Semester? @relation(fields: [semesterId], references: [id], onDelete: SetNull)
+  academicYear    AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  contestParticipants ContestParticipant[]
+  feedbackResponses FeedbackResponse[]
+  practiceProgress PracticeProgress[]
+  violations Violation[]
+  suspensions Suspension[]
+  labScores LabScore[]
+  attendance Attendance[]
+  labParticipants LabParticipant[]
+
+  @@index([userId])
+  @@index([registrationNumber])
+  @@index([departmentId])
+  @@index([sectionId])
+  @@index([isActive])
+}
+
+model Club {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  bannerUrl   String?
+  collegeName String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members          ClubMembership[]
+  contests         Contest[]
+  proposals        ContestProposal[]
+
+  @@index([slug])
+  @@index([isActive])
+}
+
+model ClubMembership {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  clubId    String   @db.Uuid
+  role      String   @default("MEMBER") // MEMBER, LEAD, FOUNDER
+  joinedAt  DateTime @default(now())
+  isActive  Boolean  @default(true)
+
+  user    User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  club    Club @relation(fields: [clubId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, clubId])
+  @@index([clubId])
+  @@index([userId])
+}
+
+// =============================================================================
+// CONTESTS
+// =============================================================================
+
+model Contest {
+  id                  String      @id @default(uuid()) @db.Uuid
+  title               String
+  slug                String      @unique
+  description         String?
+  bannerUrl           String?
+  organizerClubId     String?     @db.Uuid
+  contestLeadId       String?     @db.Uuid // exactly one lead
+  organizerId         String?     @db.Uuid // faculty or admin (academic)
+  departmentId        String?     @db.Uuid // academic department
+  academicYearId      String?     @db.Uuid // academic year
+  semesterId          String?     @db.Uuid // academic semester
+  type                ContestType @default(INDIVIDUAL)
+  difficulty          Difficulty  @default(MEDIUM)
+  status              ContestStatus @default(DRAFT)
+  proposalId          String?     @unique @db.Uuid
+  marks               Int         @default(100) // academic marks
+  permittedLanguages  String[]    @default([]) // academic: permitted languages
+  isArchived          Boolean     @default(false) // academic: archived contests
+
+  // Schedule (all UTC)
+  registrationStartAt DateTime?
+  registrationEndAt   DateTime?
+  contestStartAt      DateTime?
+  contestEndAt        DateTime?
+  durationMinutes     Int?
+  maxParticipants     Int?
+  eligibleDepartments String[]    // departments allowed
+  eligibleYears       Int[]       // years allowed
+  eligibleSections    String[]    // sections allowed
+  timezone            String      @default("Asia/Kolkata")
+
+  // Rules
+  submissionLimitPerProblem Int   @default(50)
+  wrongSubmissionPenalty    Int   @default(0)
+  scoringMethod           String  @default("marks") // marks, time, hybrid
+  leaderboardVisibility   Boolean @default(true)
+  antiCheatingEnabled     Boolean @default(false)
+  certificateEligible     Boolean @default(true)
+  individualParticipation Boolean @default(true)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime? // soft delete
+
+  organizerClub   Club?   @relation(fields: [organizerClubId], references: [id])
+  contestLead     User?   @relation("ContestLead", fields: [contestLeadId], references: [id])
+  organizer       User?   @relation("ContestOrganizer", fields: [organizerId], references: [id])
+  department      Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  academicYear    AcademicYear? @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
+  semester        Semester? @relation(fields: [semesterId], references: [id], onDelete: SetNull)
+  contestParticipants ContestParticipant[]
+  contestQuestions  ContestQuestion[]
+  problems        ContestProblem[]
+  registrations   ContestRegistration[]
+  announcements   ContestAnnouncement[]
+  submissions     Submission[]
+  leaderboard     LeaderboardEntry[]
+  feedback        ContestFeedback[]
+  leadershipActivities LeadershipActivity[]
+  certificates    Certificate[]
+  integrityEvents IntegrityEvent[]
+  integrityReviews IntegrityReview[]
+  clarifications ContestClarification[]
+  disputes ContestDispute[]
+  waitlists ContestWaitlist[]
+  discussions Discussion[]
+  ratingHistories RatingHistory[]
+
+  @@index([slug])
+  @@index([status])
+  @@index([contestLeadId])
+  @@index([organizerClubId])
+  @@index([contestStartAt])
+  @@index([contestEndAt])
+  @@index([deletedAt])
+  @@index([status, contestStartAt])
+}
+
+model ContestProposal {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  clubId      String?  @db.Uuid
+  title       String
+  objective   String?
+  expectedParticipants Int?
+  proposedSchedule Json?
+  problemTopics String[]
+  reason      String?
+  status      ProposalStatus @default(PENDING)
+  adminNotes  String?
+  reviewedBy  String?  @db.Uuid
+  reviewedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user     User    @relation(fields: [userId], references: [id])
+  club     Club?   @relation(fields: [clubId], references: [id])
+  reviewer User? @relation("ProposalReviewer", fields: [reviewedBy], references: [id])
+
+  @@index([status])
+  @@index([userId])
+  @@index([clubId])
+}
+
+// =============================================================================
+// CONTEST REGISTRATION & PROBLEMS
+// =============================================================================
+
+model ContestRegistration {
+  id         String   @id @default(uuid()) @db.Uuid
+  contestId  String   @db.Uuid
+  userId     String   @db.Uuid
+  registeredAt DateTime @default(now())
+  isAttended Boolean  @default(false)
+  score      Int      @default(0)
+  rank       Int?
+  problemsSolved Int   @default(0)
+  totalPenalty Int    @default(0)
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, userId]) // prevent duplicate registration
+  @@index([contestId])
+  @@index([userId])
+  @@index([rank])
+}
+
+model ContestProblem {
+  id           String   @id @default(uuid()) @db.Uuid
+  contestId    String   @db.Uuid
+  problemId    String   @db.Uuid
+  orderIndex   Int      @default(0)
+  marks        Int      @default(0)
+  difficulty   Difficulty?
+  submissionLimit Int   @default(50)
+  isHidden     Boolean  @default(false)
+  createdAt    DateTime @default(now())
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, problemId])
+  @@index([contestId])
+  @@index([orderIndex])
+}
+
+// =============================================================================
+// PROBLEMS
+// =============================================================================
+
+model Problem {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  slug        String   @unique
+  description String   @db.Text
+  difficulty  Difficulty @default(MEDIUM)
+  inputFormat String?  @db.Text
+  outputFormat String? @db.Text
+  constraints String?  @db.Text
+  maxTimeLimit Int      @default(2000) // ms
+  maxMemoryLimit Int    @default(256) // MB
+  marks       Int      @default(100)
+  isPublished Boolean  @default(false)
+  isApproved  Boolean  @default(false)
+  createdBy   String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime? // soft delete
+
+  problemTagRelations ProblemTagRelation[]
+  testCases           TestCase[]
+  starterCode LanguageStarterCode[]
+  contestProblems ContestProblem[]
+  submissions Submission[]
+  codeDrafts CodeDraft[]
+  codeSnapshots CodeSnapshot[]
+  discussions Discussion[]
+  battles CodingBattle[]
+
+  @@index([slug])
+  @@index([difficulty])
+  @@index([isPublished])
+  @@index([isApproved])
+  @@index([createdBy])
+  @@index([deletedAt])
+}
+
+model ProblemTag {
+  id      String @id @default(uuid()) @db.Uuid
+  name    String @unique
+  slug    String @unique
+  problems ProblemTagRelation[]
+
+  @@index([slug])
+}
+
+model ProblemTagRelation {
+  id      String @id @default(uuid()) @db.Uuid
+  problemId String @db.Uuid
+  tagId   String @db.Uuid
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  tag     ProblemTag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([problemId, tagId])
+}
+
+model LanguageStarterCode {
+  id      String   @id @default(uuid()) @db.Uuid
+  problemId String @db.Uuid
+  language Language
+  code    String   @db.Text
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([problemId, language])
+}
+
+model TestCase {
+  id          String @id @default(uuid()) @db.Uuid
+  problemId   String? @db.Uuid
+  questionId  String? @db.Uuid
+  input       String @db.Text
+  expectedOutput String @db.Text
+  isHidden    Boolean @default(false)
+  isSample    Boolean @default(false)
+  orderIndex  Int   @default(0)
+  scoreWeight Int   @default(100)
+  createdAt   DateTime @default(now())
+
+  problem Problem? @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  question Question? @relation(fields: [questionId], references: [id], onDelete: SetNull)
+  submissionTestResults SubmissionTestResult[]
+
+  @@index([problemId])
+  @@index([questionId])
+  @@index([isHidden])
+  @@index([isSample])
+}
+
+// =============================================================================
+// SUBMISSIONS
+// =============================================================================
+
+model Submission {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @db.Uuid
+  problemId       String?  @db.Uuid
+  questionId      String?  @db.Uuid
+  contestId       String?  @db.Uuid
+  language        Language
+  code            String   @db.Text
+  status          SubmissionStatus @default(QUEUED)
+  score           Int      @default(0)
+  totalTestCases  Int      @default(0)
+  passedTestCases Int      @default(0)
+  executionTime   Int?     // ms
+  memoryUsed      Int?     // KB
+    externalJobId String?  // Judge0 job id
+  submittedAt     DateTime @default(now())
+  processedAt     DateTime?
+
+  user     User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem  Problem? @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  question Question? @relation(fields: [questionId], references: [id], onDelete: SetNull)
+  contest  Contest? @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  labScheduleId String? @db.Uuid
+  labSchedule LabSchedule? @relation(fields: [labScheduleId], references: [id], onDelete: SetNull)
+  labAllocationId String? @db.Uuid // references LabAllocation.id
+  facultyAllocationId String? @db.Uuid // references FacultyMaster.id
+  academicSemesterId String? @db.Uuid // references Semester.id
+  labAllocation LabAllocation? @relation(fields: [labAllocationId], references: [id], onDelete: SetNull)
+  facultyAllocation FacultyMaster? @relation("SubmissionFacultyAllocation", fields: [facultyAllocationId], references: [id], onDelete: SetNull)
+  academicSemester Semester? @relation(fields: [academicSemesterId], references: [id], onDelete: SetNull)
+  testResults SubmissionTestResult[]
+  rejudgeJobs RejudgeJob[]
+  disputes ContestDispute[]
+  battles CodingBattle[]
+
+  @@index([userId])
+  @@index([problemId])
+  @@index([contestId])
+  @@index([labScheduleId])
+  @@index([labAllocationId])
+  @@index([facultyAllocationId])
+  @@index([academicSemesterId])
+  @@index([status])
+  @@index([submittedAt])
+  @@index([contestId, userId])
+  @@index([problemId, userId])
+  @@index([externalJobId])
+}
+
+model SubmissionTestResult {
+  id          String   @id @default(uuid()) @db.Uuid
+  submissionId String  @db.Uuid
+  testCaseId  String   @db.Uuid
+  passed      Boolean  @default(false)
+  status      SubmissionStatus
+  executionTime Int?
+  memoryUsed  Int?
+  output      String?  @db.Text
+  error       String?  @db.Text
+  createdAt   DateTime @default(now())
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  testCase   TestCase @relation(fields: [testCaseId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId])
+  @@index([testCaseId])
+}
+
+// =============================================================================
+// LEADERBOARD
+// =============================================================================
+
+model LeaderboardEntry {
+  id             String   @id @default(uuid()) @db.Uuid
+  contestId      String   @db.Uuid
+  userId         String   @db.Uuid
+  rank           Int
+  totalScore     Int      @default(0)
+  problemsSolved Int      @default(0)
+  submissionCount Int     @default(0)
+  penaltyTime    Int      @default(0)
+  lastAcceptedAt DateTime?
+  calculatedAt   DateTime @default(now())
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, userId])
+  @@index([contestId])
+  @@index([rank])
+  @@index([totalScore])
+}
+
+// =============================================================================
+// ANNOUNCEMENTS & NOTIFICATIONS
+// =============================================================================
+
+model ContestAnnouncement {
+  id          String   @id @default(uuid()) @db.Uuid
+  contestId   String   @db.Uuid
+  title       String
+  content     String   @db.Text
+  authorId    String   @db.Uuid
+  isPinned    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  author    User   @relation(fields: [authorId], references: [id])
+
+  @@index([contestId])
+  @@index([createdAt])
+}
+
+model Notification {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  type        NotificationType @default(INFO)
+  title       String
+  content     String   @db.Text
+  isRead      Boolean  @default(false)
+  link        String?
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+// =============================================================================
+// GAMIFICATION & ACHIEVEMENTS
+// =============================================================================
+
+model Achievement {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  type        AchievementType
+  xpReward    Int      @default(0)
+  badgeImage  String?
+  criteria    Json?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  userAchievements UserAchievement[]
+
+  @@index([slug])
+  @@index([type])
+  @@index([isActive])
+}
+
+model UserAchievement {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  achievementId String @db.Uuid
+  earnedAt   DateTime @default(now())
+
+  user          User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement   Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId]) // prevent duplicate rewards
+  @@index([userId])
+  @@index([achievementId])
+}
+
+model CodingStreak {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @unique @db.Uuid
+  currentStreak Int   @default(0)
+  longestStreak Int   @default(0)
+  lastSolvedDate DateTime?
+  updatedAt  DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// =============================================================================
+// LEADERSHIP
+// =============================================================================
+
+model LeadershipActivity {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  contestId   String?  @db.Uuid
+  title       String
+  description String?
+  points      Int      @default(0)
+  activityDate DateTime @default(now())
+
+  user  User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest Contest? @relation(fields: [contestId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([contestId])
+  @@index([activityDate])
+}
+
+model ContestFeedback {
+  id          String   @id @default(uuid()) @db.Uuid
+  contestId   String   @db.Uuid
+  userId      String   @db.Uuid
+  rating      Int      // 1-5
+  comment     String?
+  createdAt   DateTime @default(now())
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, userId])
+  @@index([contestId])
+}
+
+// =============================================================================
+// CERTIFICATES
+// =============================================================================
+
+model Certificate {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @db.Uuid
+  contestId      String?  @db.Uuid
+  type           CertificateType
+  certificateId  String   @unique // unique certificate ID
+  qrCodeData     String?  // QR verification payload
+  pdfUrl         String?
+  issuedAt       DateTime @default(now())
+  isRevoked      Boolean  @default(false)
+
+  user  User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  contest Contest? @relation(fields: [contestId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, contestId, type]) // prevent duplicate certificates
+  @@index([certificateId])
+  @@index([userId])
+  @@index([contestId])
+}
+
+// =============================================================================
+// SECURITY & AUDIT
+// =============================================================================
+
+model RefreshToken {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  token     String   @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([token])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorId     String?  @db.Uuid
+  action      String
+  resource    String
+  resourceId  String?
+  details     Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id])
+
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+  @@index([resource])
+}
+
+model IntegrityEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  contestId   String   @db.Uuid
+  userId      String   @db.Uuid
+  type        String   // tab_switch, window_blur, copy_paste, excessive_submission, etc.
+  severity    IntegritySeverity @default(LOW)
+  description String?
+  createdAt   DateTime @default(now())
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user    User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  integrityReview IntegrityReview?
+
+  @@index([contestId])
+  @@index([userId])
+  @@index([type])
+  @@index([severity])
+  @@index([createdAt])
+}
+
+// =============================================================================
+// MISC
+// =============================================================================
+
+model CodeDraft {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  problemId String   @db.Uuid
+  language  Language
+  code      String   @db.Text
+  updatedAt DateTime @updatedAt
+
+  user    User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, problemId])
+  @@index([userId])
+}
+
+model PlatformSettings {
+  id          String @id @default(uuid()) @db.Uuid
+  key         String @unique
+  value       Json
+  description String?
+  updatedAt   DateTime @updatedAt
+  updatedBy   String? @db.Uuid
+
+  @@index([key])
+}
+
+// =============================================================================
+// CYNEX CODEARENA 2.0 - ADVANCED EXTENSIONS
+// =============================================================================
+
+// --- Competitive Programming: Battles & Matchmaking ---
+
+enum BattleStatus {
+  WAITING
+  MATCHING
+  ACCEPTED
+  STARTED
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum BattleType {
+  DUEL_1V1
+  MULTIPLAYER
+  TEAM
+  DEBUGGING
+  OPTIMIZATION
+  BLIND
+  REVERSE
+  GOLF
+  SQL
+  SYSTEM_DESIGN
+}
+
+enum MatchmakingStatus {
+  QUEUED
+  MATCHED
+  CANCELLED
+  EXPIRED
+}
+
+enum RatingDivision {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+  EXPERT
+  MASTER
+  GRANDMASTER
+}
+
+model CodingBattle {
+  id          String       @id @default(uuid()) @db.Uuid
+  title       String
+  slug        String       @unique
+  description String?
+  type        BattleType   @default(DUEL_1V1)
+  status      BattleStatus @default(WAITING)
+  creatorId   String       @db.Uuid
+  opponentId  String?      @db.Uuid
+  winnerId    String?      @db.Uuid
+  problemId   String?      @db.Uuid
+  teamId      String?      @db.Uuid
+  timeLimitMinutes Int     @default(30)
+  maxParticipants Int      @default(2)
+  isPrivate   Boolean      @default(false)
+  invitationCode String?   @unique
+  eloChange   Int?         // rating points exchanged
+  startedAt   DateTime?
+  endedAt     DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  creator   User   @relation("BattleCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  opponent  User?  @relation("BattleOpponent", fields: [opponentId], references: [id], onDelete: SetNull)
+  winner    User?  @relation("BattleWinner", fields: [winnerId], references: [id], onDelete: SetNull)
+  problem   Problem? @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  participants BattleParticipant[]
+  submissions Submission[] // battle submissions linked via contestId or battleId? use problemId filter
+  matchmaking MatchmakingQueue?
+  ratingHistories RatingHistory[]
+  team Team? @relation(fields: [teamId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([type])
+  @@index([creatorId])
+  @@index([slug])
+  @@index([createdAt])
+  @@index([winnerId])
+}
+
+model BattleParticipant {
+  id        String   @id @default(uuid()) @db.Uuid
+  battleId  String   @db.Uuid
+  userId    String   @db.Uuid
+  score     Int      @default(0)
+  problemsSolved Int   @default(0)
+  totalPenalty Int    @default(0)
+  joinedAt  DateTime @default(now())
+  isWinner  Boolean  @default(false)
+
+  battle  CodingBattle @relation(fields: [battleId], references: [id], onDelete: Cascade)
+  user    User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([battleId, userId])
+  @@index([battleId])
+  @@index([userId])
+}
+
+model MatchmakingQueue {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  battleType  BattleType @default(DUEL_1V1)
+  status      MatchmakingStatus @default(QUEUED)
+  minElo      Int?
+  maxElo      Int?
+  currentElo  Int?
+  joinedAt    DateTime @default(now())
+  matchedAt   DateTime?
+  battleId    String?  @unique @db.Uuid
+
+  user    User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  battle CodingBattle? @relation(fields: [battleId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@index([battleType])
+  @@index([userId])
+  @@index([joinedAt])
+}
+
+// --- Teams ---
+
+enum TeamRole {
+  LEADER
+  MEMBER
+}
+
+model Team {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  captainId   String   @db.Uuid
+  maxMembers  Int      @default(5)
+  isPublic    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  captain   User @relation(fields: [captainId], references: [id], onDelete: Cascade)
+  members   TeamMember[]
+  battles   CodingBattle[] // team battles
+
+  @@index([slug])
+  @@index([captainId])
+  @@index([isPublic])
+}
+
+model TeamMember {
+  id        String   @id @default(uuid()) @db.Uuid
+  teamId    String   @db.Uuid
+  userId    String   @db.Uuid
+  role      TeamRole @default(MEMBER)
+  joinedAt  DateTime @default(now())
+
+  team  Team @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user  User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamId, userId])
+  @@index([teamId])
+  @@index([userId])
+}
+
+// --- Rating System ---
+
+model RatingHistory {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  battleId    String?  @db.Uuid
+  contestId   String?  @db.Uuid
+  oldRating   Int
+  newRating   Int
+  ratingChange Int
+  division    RatingDivision
+  divisionChanged Boolean @default(false)
+  reason      String   // battle, contest, placement, decay
+  createdAt   DateTime @default(now())
+
+  user    User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  battle CodingBattle? @relation(fields: [battleId], references: [id], onDelete: SetNull)
+  contest Contest? @relation(fields: [contestId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([battleId])
+  @@index([contestId])
+  @@index([createdAt])
+  @@index([division])
+}
+
+model UserRating {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  currentRating Int   @default(1200)
+  gamesPlayed Int    @default(0)
+  gamesWon    Int    @default(0)
+  gamesLost   Int    @default(0)
+  gamesDrawn  Int    @default(0)
+  currentDivision RatingDivision @default(BEGINNER)
+  maxRating   Int    @default(1200)
+  maxDivision RatingDivision @default(BEGINNER)
+  lastRatingUpdate DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([currentRating])
+  @@index([currentDivision])
+}
+
+// --- Skill Assessment ---
+
+enum SkillCategory {
+  DSA
+  ALGORITHMS
+  DATABASE
+  OPERATING_SYSTEMS
+  COMPUTER_NETWORKS
+  OOP
+  SYSTEM_DESIGN
+  APTITUDE
+}
+
+model SkillAssessment {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  category    SkillCategory
+  score       Int      // 0-100
+  level       String   // beginner, intermediate, advanced, expert
+  assessedAt  DateTime @default(now())
+  details     Json?    // topic-wise breakdown
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([category])
+  @@index([assessedAt])
+  @@unique([userId, category])
+}
+
+// --- Learning Roadmap ---
+
+enum RoadmapStatus {
+  ACTIVE
+  COMPLETED
+  PAUSED
+}
+
+model LearningRoadmap {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  title       String
+  description String?
+  targetRole  String?  // SDE, SDE intern, etc.
+  targetCompany String?
+  status      RoadmapStatus @default(ACTIVE)
+  progress    Int      @default(0) // 0-100
+  weeks       Int      @default(12)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  milestones RoadmapMilestone[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+model RoadmapMilestone {
+  id          String   @id @default(uuid()) @db.Uuid
+  roadmapId   String   @db.Uuid
+  weekNumber  Int
+  title       String
+  description String?
+  topics      String[]
+  isCompleted Boolean  @default(false)
+  completedAt DateTime?
+
+  roadmap LearningRoadmap @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
+
+  @@index([roadmapId])
+  @@unique([roadmapId, weekNumber])
+}
+
+// --- Mock Interviews ---
+
+enum InterviewType {
+  TECHNICAL
+  BEHAVIORAL
+  SYSTEM_DESIGN
+  CODING
+  ML_CASE
+}
+
+enum InterviewStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+model MockInterview {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  interviewerId String?  @db.Uuid // null for AI interviews
+  type        InterviewType
+  status      InterviewStatus @default(SCHEDULED)
+  title       String
+  description String?
+  scheduledAt DateTime?
+  durationMinutes Int   @default(30)
+  score       Int?     // 0-100
+  feedback    String?  @db.Text
+  strengths   String[]
+  weaknesses  String[]
+  aiGenerated Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user           User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  interviewer   User? @relation("MockInterviewInterviewer", fields: [interviewerId], references: [id], onDelete: SetNull)
+  questions      InterviewQuestion[]
+  feedbacks      InterviewFeedback[]
+
+  @@index([userId])
+  @@index([status])
+  @@index([type])
+  @@index([scheduledAt])
+}
+
+model InterviewQuestion {
+  id          String   @id @default(uuid()) @db.Uuid
+  interviewId String   @db.Uuid
+  question    String   @db.Text
+  answer      String?  @db.Text
+  aiFeedback  String?  @db.Text
+  score       Int?     // 0-10
+  orderIndex  Int      @default(0)
+  createdAt   DateTime @default(now())
+
+  interview MockInterview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+
+  @@index([interviewId])
+}
+
+model InterviewFeedback {
+  id          String   @id @default(uuid()) @db.Uuid
+  interviewId String   @db.Uuid
+  category    String   // communication, technical, problem-solving
+  rating      Int      // 1-5
+  comment     String?  @db.Text
+  createdAt   DateTime @default(now())
+
+  interview MockInterview @relation(fields: [interviewId], references: [id], onDelete: Cascade)
+
+  @@index([interviewId])
+}
+
+// --- Community ---
+
+enum DiscussionType {
+  QUESTION
+  ANNOUNCEMENT
+  RESOURCE
+  GENERAL
+  CODE_REVIEW
+}
+
+enum DiscussionStatus {
+  OPEN
+  CLOSED
+  PINNED
+  LOCKED
+}
+
+model Discussion {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  content     String   @db.Text
+  type        DiscussionType @default(GENERAL)
+  status      DiscussionStatus @default(OPEN)
+  authorId    String   @db.Uuid
+  contestId   String?  @db.Uuid
+  problemId   String?  @db.Uuid
+  viewCount   Int      @default(0)
+  isPinned    Boolean  @default(false)
+  isLocked    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  author   User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  contest Contest? @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  problem Problem? @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  comments DiscussionComment[]
+  votes    DiscussionVote[]
+
+  @@index([authorId])
+  @@index([contestId])
+  @@index([problemId])
+  @@index([type])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model DiscussionComment {
+  id          String   @id @default(uuid()) @db.Uuid
+  discussionId String  @db.Uuid
+  authorId    String   @db.Uuid
+  content     String   @db.Text
+  parentId    String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  discussion Discussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  author     User @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  parent     DiscussionComment? @relation("DiscussionCommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies    DiscussionComment[] @relation("DiscussionCommentReplies")
+
+  @@index([discussionId])
+  @@index([authorId])
+  @@index([parentId])
+  @@index([createdAt])
+}
+
+model DiscussionVote {
+  id        String   @id @default(uuid()) @db.Uuid
+  discussionId String @db.Uuid
+  userId    String   @db.Uuid
+  value     Int      // 1 or -1
+  createdAt DateTime @default(now())
+
+  discussion Discussion @relation(fields: [discussionId], references: [id], onDelete: Cascade)
+  user      User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([discussionId, userId])
+  @@index([discussionId])
+  @@index([userId])
+}
+
+model CodeReview {
+  id          String   @id @default(uuid()) @db.Uuid
+  authorId    String   @db.Uuid
+  reviewerId  String?  @db.Uuid
+  code        String   @db.Text
+  language    String
+  title       String
+  description String?
+  status      String   @default("PENDING") // PENDING, COMPLETED, REJECTED
+  aiFeedback  String?  @db.Text
+  humanFeedback String? @db.Text
+  score       Int?     // 0-100
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  author   User   @relation("CodeReviewAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  reviewer User?  @relation("CodeReviewReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+
+  @@index([authorId])
+  @@index([reviewerId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model Mentorship {
+  id          String   @id @default(uuid()) @db.Uuid
+  mentorId    String   @db.Uuid
+  menteeId    String   @db.Uuid
+  status      String   @default("PENDING") // PENDING, ACTIVE, COMPLETED, REJECTED
+  startedAt   DateTime?
+  endedAt     DateTime?
+  goals       String[] // @db.Text array?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  mentor  User @relation("MentorshipMentor", fields: [mentorId], references: [id], onDelete: Cascade)
+  mentee User @relation("MentorshipMentee", fields: [menteeId], references: [id], onDelete: Cascade)
+
+  @@index([mentorId])
+  @@index([menteeId])
+  @@index([status])
+}
+
+// --- Collaborative Rooms ---
+
+enum RoomType {
+  CODING
+  DEBUGGING
+  SYSTEM_DESIGN
+}
+
+enum RoomStatus {
+  ACTIVE
+  INACTIVE
+  ARCHIVED
+}
+
+model CollaborativeRoom {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String   @unique
+  type        RoomType @default(CODING)
+  status      RoomStatus @default(ACTIVE)
+  ownerId     String   @db.Uuid
+  password    String?  // optional room password
+  maxUsers    Int      @default(10)
+  yjsDocumentId String? // Yjs document ID for collaborative editing
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner    User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  users    CollaborativeRoomUser[]
+  codeSnapshots CodeSnapshot[]
+
+  @@index([slug])
+  @@index([ownerId])
+  @@index([status])
+  @@index([type])
+}
+
+model CollaborativeRoomUser {
+  id        String   @id @default(uuid()) @db.Uuid
+  roomId    String   @db.Uuid
+  userId    String   @db.Uuid
+  joinedAt  DateTime @default(now())
+  leftAt    DateTime?
+  cursorPosition Json? // cursor position in editor
+  selectionRange Json?
+
+  room   CollaborativeRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([roomId])
+  @@index([userId])
+}
+
+// --- Code Snapshots / Version History ---
+
+model CodeSnapshot {
+  id        String   @id @default(uuid()) @db.Uuid
+  roomId    String?  @db.Uuid
+  userId    String   @db.Uuid
+  problemId String?  @db.Uuid
+  code      String   @db.Text
+  language  String
+  version   Int      @default(1)
+  note      String?  // user-provided note
+  createdAt DateTime @default(now())
+
+  room    CollaborativeRoom? @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  user    User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem? @relation(fields: [problemId], references: [id], onDelete: SetNull)
+
+  @@index([roomId])
+  @@index([userId])
+  @@index([problemId])
+  @@index([createdAt])
+}
+
+// --- Contest Extensions ---
+
+model ContestTemplate {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  description String?
+  createdBy   String   @db.Uuid
+  isPublic    Boolean  @default(false)
+  config      Json     // contest configuration snapshot
+  problemIds  String[] // problem slugs or IDs
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  creator User @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+
+  @@index([createdBy])
+  @@index([isPublic])
+}
+
+model ContestWaitlist {
+  id        String   @id @default(uuid()) @db.Uuid
+  contestId String   @db.Uuid
+  userId    String   @db.Uuid
+  position  Int
+  joinedAt  DateTime @default(now())
+  admitted  Boolean  @default(false)
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user    User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, userId])
+  @@index([contestId])
+  @@index([position])
+}
+
+model ContestClarification {
+  id          String   @id @default(uuid()) @db.Uuid
+  contestId   String   @db.Uuid
+  userId      String   @db.Uuid
+  question    String   @db.Text
+  answer      String?  @db.Text
+  isPublic    Boolean  @default(false)
+  answeredBy  String?  @db.Uuid
+  answeredAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user    User   @relation("ClarificationAuthor", fields: [userId], references: [id], onDelete: Cascade)
+  answerer User? @relation("ClarificationAnswerer", fields: [answeredBy], references: [id], onDelete: SetNull)
+
+  @@index([contestId])
+  @@index([userId])
+  @@index([isPublic])
+  @@index([createdAt])
+}
+
+model ContestDispute {
+  id          String   @id @default(uuid()) @db.Uuid
+  contestId   String   @db.Uuid
+  submissionId String  @db.Uuid
+  userId      String   @db.Uuid
+  reason      String   @db.Text
+  status      String   @default("OPEN") // OPEN, RESOLVED, REJECTED
+  resolution  String?  @db.Text
+  resolvedBy  String?  @db.Uuid
+  resolvedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  contest   Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  user      User   @relation("DisputeAuthor", fields: [userId], references: [id], onDelete: Cascade)
+  resolver  User?  @relation("DisputeResolver", fields: [resolvedBy], references: [id], onDelete: SetNull)
+
+  @@index([contestId])
+  @@index([submissionId])
+  @@index([userId])
+  @@index([status])
+}
+
+model RejudgeJob {
+  id        String   @id @default(uuid()) @db.Uuid
+  submissionId String @db.Uuid
+  reason    String
+  status    String   @default("PENDING") // PENDING, PROCESSING, COMPLETED, FAILED
+  createdBy String   @db.Uuid
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  creator   User @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+
+  @@index([submissionId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// --- Integrity Reviews (Extended) ---
+
+enum ReviewStatus {
+  PENDING
+  REVIEWING
+  CLEARED
+  FLAGGED
+  DISQUALIFIED
+  APPEALED
+}
+
+model IntegrityReview {
+  id          String   @id @default(uuid()) @db.Uuid
+  eventId     String   @db.Uuid // references IntegrityEvent
+  contestId   String   @db.Uuid
+  userId      String   @db.Uuid
+  reviewerId  String?  @db.Uuid
+  status      ReviewStatus @default(PENDING)
+  riskScore   Int      @default(0) // 0-100
+  details     Json?    // tab switches, similarity, etc.
+  decision    String?  @db.Text
+  appealDeadline DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  event     IntegrityEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  contest   Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  user      User   @relation("IntegrityReviewedUser", fields: [userId], references: [id], onDelete: Cascade)
+  reviewer  User?  @relation("IntegrityReviewer", fields: [reviewerId], references: [id], onDelete: SetNull)
+  appeals   IntegrityAppeal[]
+
+  @@unique([eventId])
+  @@index([contestId])
+  @@index([userId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model IntegrityAppeal {
+  id          String   @id @default(uuid()) @db.Uuid
+  reviewId    String   @db.Uuid
+  userId      String   @db.Uuid
+  reason      String   @db.Text
+  status      String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  reviewedBy  String?  @db.Uuid
+  reviewedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  review   IntegrityReview @relation(fields: [reviewId], references: [id], onDelete: Cascade)
+  user     User   @relation("AppealAuthor", fields: [userId], references: [id], onDelete: Cascade)
+  reviewer User?  @relation("AppealReviewer", fields: [reviewedBy], references: [id], onDelete: SetNull)
+
+  @@index([reviewId])
+  @@index([userId])
+  @@index([status])
+}
+
+// --- Feature Flags ---
+
+model FeatureFlag {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique
+  name      String
+  description String?
+  enabled   Boolean  @default(false)
+  rolloutPercentage Int @default(100) // 0-100
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([key])
+  @@index([enabled])
+}
+
+// --- System Health Events ---
+
+enum HealthEventSeverity {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+model SystemHealthEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  service     String
+  eventType   String
+  severity    HealthEventSeverity @default(INFO)
+  message     String   @db.Text
+  details     Json?
+  resolvedAt  DateTime?
+  createdAt   DateTime @default(now())
+
+  @@index([service])
+  @@index([severity])
+  @@index([createdAt])
+}
+
+// --- Placement & Company Content ---
+
+enum PlacementResourceType {
+  ROADMAP
+  QUESTION
+  MCQ
+  CHALLENGE
+  INTERVIEW_EXPERIENCE
+}
+
+enum PlacementDifficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+model PlacementRoadmap {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  targetRole  String   // SDE, SDE-Intern, etc.
+  targetCompany String?
+  weeks       Int
+  isPublic    Boolean  @default(true)
+  createdBy   String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  items PlacementRoadmapItem[]
+
+  @@index([targetRole])
+  @@index([targetCompany])
+  @@index([isPublic])
+}
+
+model PlacementRoadmapItem {
+  id          String   @id @default(uuid()) @db.Uuid
+  roadmapId   String   @db.Uuid
+  weekNumber  Int
+  dayNumber   Int
+  title       String
+  type        PlacementResourceType
+  contentId   String? // reference to question/MCQ/challenge
+  isRequired  Boolean  @default(true)
+  orderIndex  Int      @default(0)
+
+  roadmap PlacementRoadmap @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
+
+  @@index([roadmapId])
+  @@unique([roadmapId, weekNumber, dayNumber, orderIndex])
+}
+
+model PlacementQuestion {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String   @db.Text
+  company     String?
+  role        String?
+  type        PlacementResourceType
+  difficulty  PlacementDifficulty @default(MEDIUM)
+  tags        String[]
+  inputFormat String?
+  outputFormat String?
+  constraints String?
+  testCases   Json?    // public test cases
+  starterCode Json?    // language-specific starter code
+  timeLimitMinutes Int   @default(30)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([company])
+  @@index([type])
+  @@index([difficulty])
+  @@index([isActive])
+}
+
+// --- ACADEMIC RECORDS IMPORT ---
+
+enum ImportSource {
+  PDF
+  CSV
+  EXCEL
+}
+
+enum ImportStatus {
+  PENDING
+  EXTRACTING
+  VALIDATING
+  PREVIEW
+  APPROVED
+  IMPORTED
+  FAILED
+}
+
+enum AllocationGroup {
+  A
+  B
+}
+
+model StudentMaster {
+  id          String   @id @default(uuid()) @db.Uuid
+  registrationNumber String @unique
+  fullName    String
+  email       String?
+  group       AllocationGroup @default(A)
+  section     String? // pending verification if null
+  academicYear String  // e.g. "2024-2025"
+  batch       String  // e.g. "2024"
+  year        Int     // e.g. 3
+  semester    Int     // e.g. 2
+  department  String?
+  isLateralEntry Boolean @default(false)
+  isActive    Boolean @default(true)
+  dobHash     String?
+  dobConfigured Boolean @default(false)
+  mobileNumber String?
+  profileCompleted Boolean @default(false)
+  profileCompletedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  allocations LabAllocation[]
+  importRecords ImportRecord[]
+
+  @@index([registrationNumber])
+  @@index([group])
+  @@index([section])
+  @@index([academicYear])
+  @@index([year])
+  @@index([semester])
+  @@index([dobConfigured])
+}
+
+model FacultyMaster {
+  id          String   @id @default(uuid()) @db.Uuid
+  employeeId  String   @unique
+  fullName    String
+  email       String?
+  designation String?
+  department  String?
+  title       String? // Ms., Mrs., Dr., Mr. - for verification
+  isVerified  Boolean @default(false)
+  isActive    Boolean @default(true)
+  academicYear String?
+  batch       String?
+  year        Int?
+  semester    Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  allocations LabAllocation[]
+  importRecords ImportRecord[]
+  facultyReports FacultyReport[]
+  submissions Submission[] @relation("SubmissionFacultyAllocation")
+
+  @@index([employeeId])
+  @@index([email])
+  @@index([title])
+}
+
+model LabAllocation {
+  id          String   @id @default(uuid()) @db.Uuid
+  studentId   String   @db.Uuid // references StudentMaster.id
+  facultyId   String   @db.Uuid // references FacultyMaster.id
+  subjectCode String   // e.g. "ML", "CNS"
+  subjectName String   // e.g. "Machine Learning Lab"
+  group       AllocationGroup
+  section     String?
+  academicYear String
+  batch       String
+  year        Int
+  semester    Int
+  isActive    Boolean @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  student     StudentMaster @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  faculty     FacultyMaster @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  submissions Submission[]
+
+  @@unique([studentId, subjectCode])
+  @@index([studentId])
+  @@index([facultyId])
+  @@index([subjectCode])
+  @@index([group])
+  @@index([academicYear])
+  @@index([year])
+  @@index([semester])
+}
+
+model SectionMaster {
+  id          String   @id @default(uuid()) @db.Uuid
+  registrationNumber String
+  section     String
+  academicYear String
+  batch       String
+  year        Int
+  semester    Int
+  sourceFile  String?
+  importedAt  DateTime @default(now())
+  importedBy  String? @db.Uuid // User id
+
+  @@unique([registrationNumber, academicYear, batch])
+  @@index([registrationNumber])
+  @@index([section])
+}
+
+model ImportRecord {
+  id          String   @id @default(uuid()) @db.Uuid
+  fileName    String
+  source      ImportSource
+  status      ImportStatus @default(PENDING)
+  totalRows   Int
+  uniqueStudents Int
+  duplicates  Int
+  missingNames Int
+  missingSections Int
+  missingFacultyMappings Int
+  conflictingNames Int
+  conflictingFacultyAssignments Int
+  existingRecordsUpdated Int
+  importLog   Json? // detailed validation results
+  sourceFilePath String?
+  pageReferences Json?
+  importedBy  String? @db.Uuid // User id
+  importedAt  DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  students    StudentMaster[]
+  faculty     FacultyMaster[]
+
+  @@index([source])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// --- REPORT ROUTING ---
+
+enum ReportType {
+  SUBMISSION
+  MARKS
+  ATTENDANCE
+  FEEDBACK
+  VIOLATION
+}
+
+enum ReportStatus {
+  PENDING
+  SENT
+  DELIVERED
+  FAILED
+}
+
+model FacultyReport {
+  id          String   @id @default(uuid()) @db.Uuid
+  facultyId   String   @db.Uuid // references FacultyMaster.id
+  submissionId String? @db.Uuid // references Submission.id
+  reportType  ReportType
+  reportData  Json
+  status      ReportStatus @default(PENDING)
+  sentAt      DateTime?
+  deliveredAt DateTime?
+  errorMessage String?
+  deliveryLog Json?
+  academicYear String
+  batch       String
+  year        Int
+  semester    Int
+  subjectCode String
+  labScheduleId String? @db.Uuid // references LabSchedule.id
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  faculty     FacultyMaster @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+
+  @@index([facultyId])
+  @@index([submissionId])
+  @@index([reportType])
+  @@index([status])
+  @@index([subjectCode])
+  @@index([academicYear])
+  @@index([year])
+  @@index([semester])
+}
+
+// --- NOTIFICATIONS EXTENDED ---
+
+model NotificationPreference {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  emailEnabled Boolean  @default(true)
+  pushEnabled  Boolean  @default(true)
+  contestReminders Boolean @default(true)
+  battleInvites Boolean @default(true)
+  achievementAlerts Boolean @default(true)
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+// =============================================================================
+// ACADEMIC LAB MANAGEMENT
+// =============================================================================
+
+enum LabSessionStatus {
+  SCHEDULED
+  ACTIVE
+  COMPLETED
+  CANCELLED
+  SUSPENDED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  EXCUSED
+  INCOMPLETE
+}
+
+enum ViolationType {
+  TAB_SWITCH
+  COPY_PASTE
+  CONTEXT_MENU
+  FULLSCREEN_EXIT
+  UNAUTHORIZED_NAVIGATION
+  MULTIPLE_SESSIONS
+  NETWORK_INTERRUPTION
+  OTHER
+}
+
+enum ViolationReviewStatus {
+  PENDING
+  CLEARED
+  CONFIRMED
+  DISMISSED
+}
+
+enum QuestionSource {
+  MANUAL
+  BANK
+  IMPORT_EXCEL
+  IMPORT_CSV
+  IMPORT_PDF
+}
+
+model AcademicYear {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique // e.g. "2024-2025"
+  startDate   DateTime
+  endDate     DateTime
+  isActive    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  semesters   Semester[]
+  departments Department[]
+  labSchedules LabSchedule[]
+  facultyAssignments FacultyAssignment[]
+  contests Contest[]
+  students StudentProfile[]
+
+  @@index([isActive])
+  @@index([name])
+}
+
+model Semester {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   // e.g. "Fall", "Spring", "Summer"
+  yearId      String   @db.Uuid
+  startDate   DateTime
+  endDate     DateTime
+  isActive    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  year        AcademicYear @relation(fields: [yearId], references: [id], onDelete: Cascade)
+  departments Department[]
+  sections    Section[]
+  subjects    Subject[]
+  labSchedules LabSchedule[]
+  facultyAssignments FacultyAssignment[]
+  contests Contest[]
+  students StudentProfile[]
+  submissions Submission[]
+
+  @@index([yearId])
+  @@index([isActive])
+  @@index([name, yearId])
+}
+
+model Department {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  code        String   @unique // e.g. "CSE", "ECE"
+  yearId      String   @db.Uuid
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  year        AcademicYear @relation(fields: [yearId], references: [id], onDelete: Cascade)
+  sections    Section[]
+  subjects    Subject[]
+  faculty     FacultyProfile[]
+  students    StudentProfile[]
+  semesters   Semester[]
+  contests    Contest[]
+
+  @@index([yearId])
+  @@index([code])
+  @@index([isActive])
+}
+
+model Section {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   // e.g. "A", "B", "C"
+  code        String   // e.g. "CSE-A"
+  semesterId  String   @db.Uuid
+  departmentId String  @db.Uuid
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  semester    Semester @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+  department  Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  students    StudentProfile[]
+  labSchedules LabSchedule[]
+  facultyAssignments FacultyAssignment[]
+
+  @@index([semesterId])
+  @@index([departmentId])
+  @@index([code])
+  @@index([isActive])
+}
+
+model Subject {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String
+  code        String   // e.g. "CS101"
+  departmentId String  @db.Uuid
+  semesterId  String?  @db.Uuid
+  isLab       Boolean  @default(false)
+  credits     Int      @default(3)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  department  Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  semester    Semester? @relation(fields: [semesterId], references: [id], onDelete: SetNull)
+  facultyAssignments FacultyAssignment[]
+  labSchedules LabSchedule[]
+  questions   Question[]
+  questionSets QuestionSet[]
+
+  @@index([departmentId])
+  @@index([semesterId])
+  @@index([code])
+  @@index([isLab])
+  @@index([isActive])
+}
+
+model FacultyProfile {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @unique @db.Uuid
+  employeeId  String   @unique
+  departmentId String  @db.Uuid
+  designation String?  // e.g. "Assistant Professor"
+  maxLabSessions Int   @default(5) // max concurrent lab sessions
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  department  Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  assignments FacultyAssignment[]
+  labSchedules LabSchedule[]
+
+  @@index([userId])
+  @@index([employeeId])
+  @@index([departmentId])
+  @@index([isActive])
+}
+
+model FacultyAssignment {
+  id          String   @id @default(uuid()) @db.Uuid
+  facultyId   String   @db.Uuid
+  subjectId   String   @db.Uuid
+  sectionId   String   @db.Uuid
+  semesterId  String   @db.Uuid
+  academicYearId String @db.Uuid
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  faculty     FacultyProfile @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  subject     Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  section     Section @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  semester    Semester @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+  academicYear AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+
+  @@unique([facultyId, subjectId, sectionId, semesterId, academicYearId])
+  @@index([facultyId])
+  @@index([subjectId])
+  @@index([sectionId])
+  @@index([semesterId])
+  @@index([isActive])
+}
+
+model QuestionSet {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  subjectId   String   @db.Uuid
+  createdBy   String   @db.Uuid // faculty user id
+  isPublic    Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  subject     Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  creator     User @relation(fields: [createdBy], references: [id], onDelete: Cascade)
+  labQuestions LabQuestion[]
+
+  @@index([subjectId])
+  @@index([createdBy])
+  @@index([isPublic])
+  @@index([isActive])
+}
+
+model Question {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  slug        String   @unique
+  description String   @db.Text
+  inputFormat String?  @db.Text
+  outputFormat String? @db.Text
+  constraints String?  @db.Text
+  difficulty  String   // EASY, MEDIUM, HARD
+  source      QuestionSource @default(MANUAL)
+  subjectId   String?  @db.Uuid
+  marks       Int      @default(100)
+  maxTimeLimit Int      @default(2000) // ms
+  maxMemoryLimit Int    @default(256) // MB
+  isPublished Boolean  @default(false)
+  isApproved  Boolean  @default(false)
+  createdBy   String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  subject     Subject? @relation(fields: [subjectId], references: [id], onDelete: SetNull)
+  testCases   TestCase[]
+  labQuestions LabQuestion[]
+  contestQuestions ContestQuestion[]
+  practiceProgress PracticeProgress[]
+  labScores LabScore[]
+  submissions Submission[]
+
+  @@index([slug])
+  @@index([difficulty])
+  @@index([subjectId])
+  @@index([isPublished])
+  @@index([isApproved])
+  @@index([createdBy])
+}
+
+// Extend existing LabSchedule - add new fields via a separate model since LabSchedule already exists
+// Actually we need to add LabSchedule as a new model. Let me check if it exists...
+// It doesn't exist in the current schema, so we add it here.
+
+model LabSchedule {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  description String?
+  subjectId   String   @db.Uuid
+  sectionId   String   @db.Uuid
+  facultyId   String   @db.Uuid
+  academicYearId String @db.Uuid
+  semesterId  String   @db.Uuid
+
+  // Scheduling (all UTC)
+  scheduledStartAt DateTime
+  scheduledEndAt   DateTime
+  durationMinutes  Int
+  timezone         String   @default("Asia/Kolkata")
+
+  // Configuration
+  maxMarks         Int      @default(100)
+  permittedLanguages String[] // e.g. ["PYTHON", "CPP", "JAVA", "C", "JAVASCRIPT"]
+  allowCustomInput Boolean  @default(true)
+  feedbackRequired Boolean  @default(false)
+  violationSuspensionThreshold Int @default(3) // tab switches before suspension
+  maxSubmissionsPerProblem Int @default(50)
+
+  // Status
+  status           LabSessionStatus @default(SCHEDULED)
+  isActive         Boolean  @default(false)
+  isCompleted      Boolean  @default(false)
+
+  // Timestamps
+  startedAt        DateTime?
+  endedAt          DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  subject          Subject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  section          Section @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  faculty          FacultyProfile @relation(fields: [facultyId], references: [id], onDelete: Cascade)
+  academicYear     AcademicYear @relation(fields: [academicYearId], references: [id], onDelete: Cascade)
+  semester         Semester @relation(fields: [semesterId], references: [id], onDelete: Cascade)
+
+  labQuestions     LabQuestion[]
+  labParticipants  LabParticipant[]
+  submissions      Submission[]
+  attendance       Attendance[]
+  violations       Violation[]
+  suspensions      Suspension[]
+  feedbackForms    FeedbackForm[]
+  labScores        LabScore[]
+
+  @@index([subjectId])
+  @@index([sectionId])
+  @@index([facultyId])
+  @@index([status])
+  @@index([scheduledStartAt])
+  @@index([scheduledEndAt])
+  @@index([isActive])
+}
+
+model LabQuestion {
+  id          String   @id @default(uuid()) @db.Uuid
+  labScheduleId String @db.Uuid
+  questionSetId String? @db.Uuid
+  questionId  String   @db.Uuid
+  orderIndex  Int      @default(0)
+  marks       Int      @default(0)
+  isRequired  Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  labSchedule LabSchedule @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
+  questionSet QuestionSet? @relation(fields: [questionSetId], references: [id], onDelete: SetNull)
+  question    Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([labScheduleId, questionId])
+  @@index([labScheduleId])
+  @@index([orderIndex])
+  @@index([questionSetId])
+}
+
+model LabParticipant {
+  id          String   @id @default(uuid()) @db.Uuid
+  labScheduleId String @db.Uuid
+  studentId   String   @db.Uuid // references StudentProfile.id
+  registrationNumber String // denormalized for quick lookup
+  status      LabSessionStatus @default(SCHEDULED)
+  isSuspended  Boolean  @default(false)
+  suspensionReason String?
+  suspensionAt  DateTime?
+  checkInAt     DateTime?
+  checkOutAt    DateTime?
+  totalScore    Int      @default(0)
+  programsCompleted Int   @default(0)
+  programsTotal   Int      @default(0)
+  submissionCount Int    @default(0)
+  violationCount Int     @default(0)
+  lastActivityAt DateTime?
+  isOnline      Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  labSchedule   LabSchedule @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
+  student       StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([labScheduleId, studentId])
+  @@index([labScheduleId])
+  @@index([studentId])
+  @@index([status])
+  @@index([isSuspended])
+}
+
+model LabScore {
+  id          String   @id @default(uuid()) @db.Uuid
+  labScheduleId String @db.Uuid
+  studentId   String   @db.Uuid
+  programId   String   @db.Uuid // references LabQuestion.id or question id
+  problemId   String   @db.Uuid // references Problem/Question.id
+  bestScore   Int      @default(0)
+  bestExecutionTime Int?
+  submissionCount Int   @default(0)
+  lastSubmittedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  labSchedule LabSchedule @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  problem     Question @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([labScheduleId, studentId, problemId])
+  @@index([labScheduleId])
+  @@index([studentId])
+  @@index([problemId])
+  @@index([bestScore])
+}
+
+model Attendance {
+  id          String   @id @default(uuid()) @db.Uuid
+  labScheduleId String @db.Uuid
+  studentId   String   @db.Uuid
+  status      AttendanceStatus @default(ABSENT)
+  checkInAt   DateTime?
+  checkOutAt  DateTime?
+  markedBy    String?  @db.Uuid // faculty who marked
+  markedAt    DateTime?
+  reason      String?
+  isCorrected Boolean  @default(false)
+  correctionReason String?
+  correctedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  labSchedule LabSchedule @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([labScheduleId, studentId])
+  @@index([labScheduleId])
+  @@index([studentId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model Violation {
+  id          String   @id @default(uuid()) @db.Uuid
+  labScheduleId String @db.Uuid
+  studentId   String   @db.Uuid
+  type        ViolationType
+  description String?
+  severity    String   @default("LOW") // LOW, MEDIUM, HIGH
+  reviewStatus ViolationReviewStatus @default(PENDING)
+  reviewedBy  String?  @db.Uuid // faculty who reviewed
+  reviewedAt  DateTime?
+  reviewNotes String?
+  eventId     String   // unique event id for deduplication
+  timestamp   DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  labSchedule LabSchedule @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId])
+  @@index([labScheduleId])
+  @@index([studentId])
+  @@index([type])
+  @@index([reviewStatus])
+  @@index([timestamp])
+}
+
+model Suspension {
+  id          String   @id @default(uuid()) @db.Uuid
+  labScheduleId String @db.Uuid
+  studentId   String   @db.Uuid
+  reason      String
+  suspendedBy String   @db.Uuid // faculty who suspended
+  suspendedAt DateTime @default(now())
+  reactivatedAt DateTime?
+  reactivatedBy String?  @db.Uuid
+  reactivationReason String?
+  isActive    Boolean  @default(true)
+
+  labSchedule LabSchedule @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([labScheduleId])
+  @@index([studentId])
+  @@index([isActive])
+}
+
+model FeedbackForm {
+  id          String   @id @default(uuid()) @db.Uuid
+  labScheduleId String @db.Uuid
+  title       String
+  description String?
+  isMandatory Boolean  @default(true)
+  isAnonymous Boolean  @default(false)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  labSchedule LabSchedule @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
+  responses   FeedbackResponse[]
+
+  @@index([labScheduleId])
+  @@index([isMandatory])
+  @@index([isActive])
+}
+
+model FeedbackResponse {
+  id          String   @id @default(uuid()) @db.Uuid
+  feedbackFormId String @db.Uuid
+  studentId   String   @db.Uuid
+  ratings     Json?    // { "clarity": 4, "difficulty": 3, ... }
+  comments    String?
+  isAnonymous Boolean  @default(false)
+  submittedAt DateTime @default(now())
+
+  feedbackForm FeedbackForm @relation(fields: [feedbackFormId], references: [id], onDelete: Cascade)
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([feedbackFormId])
+  @@index([studentId])
+  @@index([submittedAt])
+}
+
+model PracticeProgress {
+  id          String   @id @default(uuid()) @db.Uuid
+  studentId   String   @db.Uuid
+  problemId   String   @db.Uuid
+  topic       String
+  difficulty  String
+  status      String   @default("NOT_STARTED") // NOT_STARTED, IN_PROGRESS, COMPLETED
+  bestScore   Int      @default(0)
+  submissionCount Int   @default(0)
+  lastAttemptedAt DateTime?
+  bookmarked  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  problem     Question @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, problemId])
+  @@index([studentId])
+  @@index([topic])
+  @@index([status])
+}
+
+model ContestParticipant {
+  id        String   @id @default(uuid()) @db.Uuid
+  contestId String   @db.Uuid
+  studentId String   @db.Uuid
+  registeredAt DateTime @default(now())
+  score       Int      @default(0)
+  rank        Int?
+  problemsSolved Int   @default(0)
+
+  contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, studentId])
+  @@index([contestId])
+  @@index([rank])
+}
+
+model ContestQuestion {
+  id          String   @id @default(uuid()) @db.Uuid
+  contestId   String   @db.Uuid
+  questionId  String   @db.Uuid
+  orderIndex  Int      @default(0)
+  marks       Int      @default(0)
+
+  contest     Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  question    Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@unique([contestId, questionId])
+  @@index([contestId])
+  @@index([orderIndex])
+}
+
+// =============================================================================
+// FORUM (COMMUNITY DISCUSSIONS)
+// =============================================================================
+
+enum ForumTopicType {
+  ASK_DOUBT
+  SHARE_SOLUTION
+  EXPLAIN_CONCEPT
+  DISCUSS_ALGORITHM
+  DISCUSS_ERROR
+  SHARE_TIP
+  GENERAL
+}
+
+enum ForumTopicStatus {
+  PUBLISHED
+  DRAFT
+  ARCHIVED
+  LOCKED
+  HIDDEN
+}
+
+enum ForumVoteType {
+  UPVOTE
+}
+
+enum ForumReportStatus {
+  PENDING
+  REVIEWED
+  RESOLVED
+  DISMISSED
+}
+
+enum ForumNotificationType {
+  TOPIC_ANSWER
+  COMMENT_REPLY
+  MENTION
+  ANSWER_ACCEPTED
+  ANSWER_VERIFIED
+  VERIFICATION_REVOKED
+  TOPIC_PINNED
+  MODERATION_ACTION
+}
+
+model ForumCategory {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  slug        String   @unique
+  description String?
+  color       String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  topics ForumTopic[]
+
+  @@index([isActive])
+  @@index([sortOrder])
+}
+
+model ForumTopic {
+  id                    String   @id @default(uuid()) @db.Uuid
+  title                 String
+  slug                  String   @unique
+  content               String
+  excerpt               String?
+  type                  ForumTopicType @default(GENERAL)
+  status                ForumTopicStatus @default(PUBLISHED)
+  authorId              String
+  authorType            String // STUDENT, FACULTY, ADMIN
+  authorRegistrationNumber String?
+  authorName            String?
+  problemId             String?
+  programmingLanguage   String?
+  timeComplexity        String?
+  spaceComplexity       String?
+  isPinned              Boolean  @default(false)
+  isLocked              Boolean  @default(false)
+  isHidden              Boolean  @default(false)
+  viewCount             Int      @default(0)
+  upvoteCount           Int      @default(0)
+  answerCount           Int      @default(0)
+  acceptedAnswerId      String?
+  categoryId            String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  lastActivityAt        DateTime @default(now())
+
+  category   ForumCategory? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  tags       ForumTag[]      @relation("_ForumTopicToForumTag")
+  attachments ForumAttachment[]
+  answers    ForumAnswer[]
+  comments   ForumComment[]
+  bookmarks  ForumBookmark[]
+
+  @@index([status])
+  @@index([categoryId])
+  @@index([authorId])
+  @@index([isPinned])
+  @@index([lastActivityAt])
+  @@index([slug])
+}
+
+model ForumTag {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        String   @unique
+  slug        String   @unique
+  createdAt   DateTime @default(now())
+
+  topics ForumTopic[] @relation("_ForumTopicToForumTag")
+
+  @@index([slug])
+}
+
+model ForumAttachment {
+  id          String   @id @default(uuid()) @db.Uuid
+  topicId     String   @db.Uuid
+  fileName    String
+  fileUrl     String
+  fileType    String
+  fileSize    Int
+  createdAt   DateTime @default(now())
+
+  topic ForumTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@index([topicId])
+}
+
+model ForumAnswer {
+  id            String   @id @default(uuid()) @db.Uuid
+  content       String
+  topicId       String   @db.Uuid
+  authorId      String
+  authorType    String
+  authorRegistrationNumber String?
+  authorName    String?
+  isAccepted    Boolean  @default(false)
+  isVerified    Boolean  @default(false)
+  verifiedBy    String?
+  verifiedAt    DateTime?
+  verifiedByName String?
+  upvoteCount   Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  topic   ForumTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  comments ForumComment[]
+
+  @@index([topicId])
+  @@index([authorId])
+  @@index([isAccepted])
+  @@index([isVerified])
+}
+
+model ForumComment {
+  id            String   @id @default(uuid()) @db.Uuid
+  content       String
+  topicId       String?  @db.Uuid
+  answerId      String?  @db.Uuid
+  parentId      String?  @db.Uuid
+  authorId      String
+  authorType    String
+  authorRegistrationNumber String?
+  authorName    String?
+  upvoteCount   Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  topic   ForumTopic? @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  answer  ForumAnswer? @relation(fields: [answerId], references: [id], onDelete: Cascade)
+  parent  ForumComment? @relation("ForumCommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies ForumComment[] @relation("ForumCommentReplies")
+
+  @@index([topicId])
+  @@index([answerId])
+  @@index([parentId])
+  @@index([authorId])
+}
+
+model ForumVote {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String
+  targetType String // TOPIC, ANSWER, COMMENT
+  targetId  String
+  type      ForumVoteType @default(UPVOTE)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, targetType, targetId])
+  @@index([targetType, targetId])
+}
+
+model ForumBookmark {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String
+  topicId   String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  topic ForumTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, topicId])
+  @@index([userId])
+}
+
+model ForumReport {
+  id          String   @id @default(uuid()) @db.Uuid
+  reporterId  String
+  reporterType String
+  targetType  String
+  targetId    String
+  reason      String
+  description String?
+  status      ForumReportStatus @default(PENDING)
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  decision    String?
+  createdAt   DateTime @default(now())
+
+  @@index([status])
+  @@index([targetType, targetId])
+}
+
+model CommunityPointsLedger {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String
+  userType    String
+  action      String
+  points      Int
+  referenceType String?
+  referenceId String?
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+}
+
+model ForumNotification {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String
+  type        ForumNotificationType @default(TOPIC_ANSWER)
+  title       String
+  content     String?
+  link        String?
+  isRead      Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@index([isRead])
+}
+
+model CredentialImport {
+  id          String   @id @default(uuid()) @db.Uuid
+  fileName    String
+  status      String
+  totalRows   Int      @default(0)
+  validRows   Int      @default(0)
+  invalidRows Int      @default(0)
+  duplicateRows Int    @default(0)
+  matchedRows Int      @default(0)
+  unmatchedRows Int    @default(0)
+  importedRows Int      @default(0)
+  importLog   Json?
+  importedBy  String?
+  importedAt  DateTime @default(now())
+
+  errors CredentialImportError[]
+
+  @@index([status])
+  @@index([importedBy])
+}
+
+model CredentialImportError {
+  id             String   @id @default(uuid()) @db.Uuid
+  importId       String   @db.Uuid
+  rowNumber      Int
+  registrationNumber String?
+  dob            String?
+  error          String
+  createdAt      DateTime @default(now())
+
+  import CredentialImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  @@index([importId])
+}
