@@ -59,6 +59,7 @@ export interface AppWithIO {
 
 export function createApp(): AppWithIO {
   const app = express();
+  app.set("trust proxy", 1);
   const server = http.createServer(app);
 
   // ---- Socket.IO with optional Redis adapter for multi-instance deployment ----

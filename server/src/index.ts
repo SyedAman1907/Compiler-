@@ -7,11 +7,40 @@ import { contestScheduler } from "./schedulers/contestScheduler";
 import { startSubmissionWorker } from "./workers/submission.worker";
 import { startCompilerWorker } from "./workers/compiler.worker";
 import { shutdownQueues } from "./queues/connection";
+import bcrypt from "bcryptjs";
+
+async function ensureAdminSeeded() {
+  const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_PASSWORD;
+  if (!email || !password) return;
+  try {
+    const existing = await prisma.user.findFirst({ where: { email } });
+    if (!existing) {
+      const passwordHash = await bcrypt.hash(password, 12);
+      await prisma.user.create({
+        data: {
+          email,
+          fullName: process.env.ADMIN_NAME || "CYNEX Administrator",
+          role: "ADMIN",
+          status: "ACTIVE",
+          emailVerified: true,
+          passwordHash,
+        },
+      });
+      logger.info(`[CYNEX] Initialized administrator account (${email})`);
+    }
+  } catch (err) {
+    logger.warn("[CYNEX] Admin bootstrap skipped", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
 
 let server: any = null;
 
 async function bootstrap() {
   validateRequiredSecrets();
+  await ensureAdminSeeded();
 
   const { io, server: httpServer } = createApp();
   server = httpServer;
