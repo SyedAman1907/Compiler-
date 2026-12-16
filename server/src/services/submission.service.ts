@@ -79,9 +79,9 @@ export async function runCode(input: RunCodeInput) {
   if (!problem.isPublished) throw new ApiError("Problem is not published", 400);
 
   const provider = getExecutionProvider();
-  if (!provider.isConfigured()) {
+  if (!provider.isConfigured() || process.env.COMPILER_EXECUTION_ENABLED !== "true") {
     throw new ApiError(
-      "No code execution engine configured. Set RAILWAY_TOKEN or PISTON_API_URL.",
+      "Compiler execution is temporarily unavailable. Please try again later.",
       503
     );
   }

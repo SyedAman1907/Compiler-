@@ -133,12 +133,14 @@ export function CompilerWorkspacePage() {
       } catch (err: any) {
         return {
           healthy: false,
-          provider: "railway-sandbox",
-          message: err?.response?.data?.error || "Compiler service offline",
+          provider: "docker",
+          executionEnabled: false,
+          statusLabel: "Compiler Offline",
+          message: err?.response?.data?.error || "Docker compiler engine unreachable",
         };
       }
     },
-    refetchInterval: 60000,
+    refetchInterval: 10000,
   });
 
   const { data: problem, isLoading: problemLoading } = useQuery({
@@ -271,7 +273,7 @@ export function CompilerWorkspacePage() {
       setExecState("Execution Failed");
       setExecError(
         err?.response?.data?.error ||
-          "Execution service unavailable. Verify Railway Sandbox or Piston configuration."
+          "Compiler execution is temporarily unavailable. Please try again later."
       );
     } finally {
       setRunning(false);
@@ -338,9 +340,22 @@ export function CompilerWorkspacePage() {
     return <CompilerSkeleton />;
   }
 
-  const compilerOnline = healthData?.healthy === true;
-  const providerLabel =
-    healthData?.provider === "piston" ? "Piston" : "Railway Sandbox";
+  const statusLabel: string =
+    healthData?.statusLabel ||
+    (!healthData?.healthy
+      ? "Compiler Offline"
+      : healthData?.paused
+      ? "Compiler Paused"
+      : !healthData?.executionEnabled
+      ? "Compiler Disabled"
+      : "Docker Compiler Online");
+  const canExecute = statusLabel === "Docker Compiler Online" || statusLabel === "Compiler Busy";
+  const statusVariant =
+    statusLabel === "Docker Compiler Online"
+      ? "success"
+      : statusLabel === "Compiler Offline"
+      ? "danger"
+      : "warning";
   const regNo = student?.registrationNumber || user?.registrationNumber || "";
 
   return (
@@ -388,12 +403,12 @@ export function CompilerWorkspacePage() {
         </Alert>
       )}
 
-      {!compilerOnline && (
-        <Alert variant="warning" title="Compiler Offline">
+      {!canExecute && (
+        <Alert variant="warning" title={statusLabel}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
               {healthData?.message ||
-                "Code execution sandbox is offline. You can still write, edit, and autosave code."}
+                "Compiler execution is temporarily unavailable. You can still write, edit, and autosave code."}
             </span>
             <Button type="button" size="sm" variant="outline" onClick={() => refetchHealth()}>
               Retry Check
@@ -469,8 +484,8 @@ export function CompilerWorkspacePage() {
               </select>
 
               <StatusBadge
-                label={compilerOnline ? `Compiler Online (${providerLabel})` : "Compiler Offline"}
-                variant={compilerOnline ? "success" : "warning"}
+                label={statusLabel}
+                variant={statusVariant}
                 dot
               />
 
@@ -489,7 +504,7 @@ export function CompilerWorkspacePage() {
                 variant="secondary"
                 size="sm"
                 onClick={handleRun}
-                disabled={running || submitting || isSuspended}
+                disabled={running || submitting || isSuspended || !canExecute}
               >
                 <Play className="h-3.5 w-3.5 mr-1" />
                 {running ? "Running..." : "Run Code"}
@@ -500,7 +515,7 @@ export function CompilerWorkspacePage() {
                   variant="orange"
                   size="sm"
                   onClick={handleSubmit}
-                  disabled={running || submitting || isSuspended}
+                  disabled={running || submitting || isSuspended || !canExecute}
                 >
                   <Send className="h-3.5 w-3.5 mr-1" />
                   {submitting ? "Submitting..." : "Submit"}
@@ -591,12 +606,26 @@ export function CompilerWorkspacePage() {
                   <span>{execError}</span>
                 </div>
               ) : execResult ? (
-                <pre className="text-xs font-mono whitespace-pre-wrap bg-muted/30 p-3 rounded-xl max-h-36 overflow-y-auto">
-                  {execResult.compileOutput ||
-                    execResult.stderr ||
-                    execResult.stdout ||
-                    "Program exited with no output."}
-                </pre>
+                <div className="space-y-2">
+                  <pre className="text-xs font-mono whitespace-pre-wrap bg-muted/30 p-3 rounded-xl max-h-36 overflow-y-auto">
+                    {execResult.compileOutput ||
+                      execResult.stderr ||
+                      execResult.stdout ||
+                      "Program exited with no output."}
+                  </pre>
+                  {Array.isArray(execResult.artifacts) && execResult.artifacts.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {execResult.artifacts.map((art: any, i: number) => (
+                        <img
+                          key={i}
+                          src={`data:${art.mimeType || "image/png"};base64,${art.base64}`}
+                          alt={art.filename || `Graph ${i + 1}`}
+                          className="max-h-48 rounded-xl border border-border bg-white p-1"
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <p className="text-xs text-muted-foreground py-4">
                   Click Run Code to execute in an isolated sandbox.

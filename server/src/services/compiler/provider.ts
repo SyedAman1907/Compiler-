@@ -37,6 +37,10 @@ export interface ProviderHealth {
   dockerConnected?: boolean;
   availableImages?: string[];
   executionEnabled?: boolean;
+  paused?: boolean;
+  activeContainers?: number;
+  maxConcurrentContainers?: number;
+  statusLabel?: string;
 }
 
 export interface CodeExecutionProvider {

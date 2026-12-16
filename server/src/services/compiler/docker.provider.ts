@@ -64,19 +64,44 @@ export class DockerCompilerProvider implements CodeExecutionProvider {
 
       const json = (await res.json()) as { data?: any };
       const data = json?.data || {};
-      const healthy = Boolean(data.healthy && data.dockerConnected);
+      const engineHealthy = Boolean(data.healthy && data.dockerConnected);
+      const envEnabled = isKillSwitchEnabled();
+      const paused = Boolean(data.paused);
+      const activeContainers = Number(data.activeContainers ?? 0);
+      const maxConcurrentContainers = Number(data.maxConcurrentContainers ?? 2);
+      const executionEnabled = Boolean(data.executionEnabled && envEnabled && !paused);
+
+      let statusLabel = "Compiler Offline";
+      let message = data.error || "Docker daemon or runtime images unavailable";
+      if (engineHealthy) {
+        if (!envEnabled) {
+          statusLabel = "Compiler Disabled";
+          message = "Compiler execution is disabled by configuration.";
+        } else if (paused) {
+          statusLabel = "Compiler Paused";
+          message = "Compiler execution is temporarily paused by administrator.";
+        } else if (activeContainers >= maxConcurrentContainers) {
+          statusLabel = "Compiler Busy";
+          message = `All ${maxConcurrentContainers} execution containers are currently busy.`;
+        } else {
+          statusLabel = "Docker Compiler Online";
+          message = "Docker compiler engine connected";
+        }
+      }
 
       return {
-        healthy,
+        healthy: engineHealthy,
         provider: this.name,
         configured: true,
-        languages: healthy ? SUPPORTED_LANGUAGES : [],
+        languages: engineHealthy ? SUPPORTED_LANGUAGES : [],
         dockerConnected: Boolean(data.dockerConnected),
         availableImages: Array.isArray(data.availableImages) ? data.availableImages : [],
-        executionEnabled: Boolean(data.executionEnabled && isKillSwitchEnabled()),
-        message: healthy
-          ? "Docker compiler engine connected"
-          : data.error || "Docker daemon or runtime images unavailable",
+        executionEnabled,
+        paused,
+        activeContainers,
+        maxConcurrentContainers,
+        statusLabel,
+        message,
       };
     } catch (err: any) {
       return {

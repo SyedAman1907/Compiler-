@@ -119,7 +119,7 @@ export function createApp(): AppWithIO {
   app.use(rateLimiter);
 
   // ---- Health & readiness endpoints ----
-  const compilerBreaker = getCircuitBreaker("piston");
+  const compilerBreaker = getCircuitBreaker("compiler");
 
   app.get("/health", (_req, res) => {
     res.json({
@@ -174,9 +174,9 @@ export function createApp(): AppWithIO {
         configured: Boolean(process.env.GEMINI_API_KEY || process.env.GROQ_API_KEY),
       },
       compiler: {
-        provider: process.env.COMPILER_PROVIDER || "piston",
-        pistonUrl: process.env.PISTON_API_URL,
-        configured: Boolean(process.env.PISTON_API_URL),
+        provider: process.env.COMPILER_PROVIDER || "docker",
+        configured: Boolean(process.env.COMPILER_ENGINE_URL && process.env.COMPILER_ENGINE_API_KEY),
+        executionEnabled: process.env.COMPILER_EXECUTION_ENABLED === "true",
         circuitBreaker: compilerBreaker.getState(),
       },
     });
