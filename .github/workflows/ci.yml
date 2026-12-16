@@ -155,6 +155,6 @@ jobs:
           for lang in c cpp java python javascript ml; do
             docker tag "cynex-compiler-${lang}:latest" "ghcr.io/syedaman1907/cynex-compiler-${lang}:${{ github.sha }}"
             docker tag "cynex-compiler-${lang}:latest" "ghcr.io/syedaman1907/cynex-compiler-${lang}:latest"
-            docker push "ghcr.io/syedaman1907/cynex-compiler-${lang}:${{ github.sha }}"
-            docker push "ghcr.io/syedaman1907/cynex-compiler-${lang}:latest"
+            docker push "ghcr.io/syedaman1907/cynex-compiler-${lang}:${{ github.sha }}" || docker push "ghcr.io/syedaman1907/cynex-compiler-${lang}:${{ github.sha }}"
+            docker push "ghcr.io/syedaman1907/cynex-compiler-${lang}:latest" || docker push "ghcr.io/syedaman1907/cynex-compiler-${lang}:latest"
           done
