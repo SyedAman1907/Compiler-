@@ -6,6 +6,7 @@ class EngineMetricsService {
   private completedExecutions = 0;
   private failedExecutions = 0;
   private totalExecTimeMs = 0;
+  private lastSuccessfulExecutionAt: string | null = null;
   private languageCounts: Record<string, number> = {
     C: 0,
     CPP: 0,
@@ -39,8 +40,12 @@ class EngineMetricsService {
   }
 
   recordExecution(language: string, success: boolean, executionTimeMs: number): void {
-    if (success) this.completedExecutions++;
-    else this.failedExecutions++;
+    if (success) {
+      this.completedExecutions++;
+      this.lastSuccessfulExecutionAt = new Date().toISOString();
+    } else {
+      this.failedExecutions++;
+    }
     this.totalExecTimeMs += Math.max(0, executionTimeMs);
     this.languageCounts[language] = (this.languageCounts[language] || 0) + 1;
   }
@@ -55,6 +60,7 @@ class EngineMetricsService {
       completedExecutions: this.completedExecutions,
       failedExecutions: this.failedExecutions,
       averageExecutionTimeMs: total > 0 ? Math.round(this.totalExecTimeMs / total) : 0,
+      lastSuccessfulExecutionAt: this.lastSuccessfulExecutionAt,
       languageCounts: { ...this.languageCounts },
     };
   }

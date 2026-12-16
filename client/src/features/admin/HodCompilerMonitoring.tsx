@@ -39,8 +39,8 @@ export function HodCompilerMonitoringPage() {
         <div>
           <h1 className="text-xl font-semibold text-foreground">Compiler Infrastructure Monitor</h1>
           <p className="text-xs text-muted-foreground">
-            Provider: <strong>Docker</strong> · Connection:{" "}
-            <strong>{data.connectionType || "Local Docker Engine"}</strong> · Environment:{" "}
+            Provider: <strong>Docker</strong> · Active Tunnel:{" "}
+            <strong>{data.activeTunnelProvider || data.connectionType || "Local Docker Engine"}</strong> · Environment:{" "}
             <strong>{data.environmentMode || "Development"}</strong>
           </p>
         </div>
@@ -119,6 +119,53 @@ export function HodCompilerMonitoringPage() {
           </div>
           <p className="mt-2 text-sm text-foreground">
             Queued: <strong>{queue.waiting ?? 0}</strong> · Active: <strong>{queue.active ?? 0}</strong>
+          </p>
+        </Card>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card className="p-4">
+          <span className="text-xs text-muted-foreground">Cloudflare Tunnel</span>
+          <div className="mt-2">
+            <StatusBadge
+              variant={data.cloudflareStatus === "Connected" ? "success" : "warning"}
+              label={data.cloudflareStatus || "Inactive"}
+            />
+          </div>
+        </Card>
+        <Card className="p-4">
+          <span className="text-xs text-muted-foreground">SSH Fallback (localhost.run)</span>
+          <div className="mt-2">
+            <StatusBadge
+              variant={data.sshFallbackStatus === "Connected" ? "success" : "neutral"}
+              label={data.sshFallbackStatus || "Standby"}
+            />
+          </div>
+        </Card>
+        <Card className="p-4">
+          <span className="text-xs text-muted-foreground">Compiler Availability</span>
+          <div className="mt-2">
+            <StatusBadge
+              variant={data.compilerAvailable ? "success" : "danger"}
+              label={data.compilerAvailable ? "Available" : "Unavailable (503)"}
+            />
+          </div>
+        </Card>
+        <Card className="p-4">
+          <span className="text-xs text-muted-foreground">Last Execution / Check</span>
+          <p className="mt-2 text-xs text-foreground">
+            Exec:{" "}
+            <strong>
+              {engine.lastSuccessfulExecutionAt
+                ? new Date(engine.lastSuccessfulExecutionAt).toLocaleTimeString()
+                : "None yet"}
+            </strong>
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            Check:{" "}
+            {data.lastConnectivityCheckAt
+              ? new Date(data.lastConnectivityCheckAt).toLocaleTimeString()
+              : "—"}
           </p>
         </Card>
       </div>

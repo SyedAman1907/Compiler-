@@ -1,3 +1,7 @@
+param(
+  [switch]$PreferSshFallback
+)
+
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
@@ -5,7 +9,32 @@ Set-Location $root
 $env:Path = "E:\Cloudflare;E:\Docker\Desktop\resources\bin;" + $env:Path
 $logDir = Join-Path $root "logs"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-$tunnelLog = Join-Path $logDir "cloudflared-tunnel.log"
+$cfLog = Join-Path $logDir "cloudflared-tunnel.log"
+$sshLog = Join-Path $logDir "localhost-run-tunnel.log"
+$stateFile = Join-Path $logDir "tunnel-state.json"
+
+function Stop-TunnelProcesses {
+  Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Get-CimInstance Win32_Process -Filter "Name = 'ssh.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -match "localhost\.run" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+
+function Test-TunnelEndpoint([string]$Url) {
+  try {
+    $uri = [Uri]$Url
+    $doh = Invoke-RestMethod -Uri "https://cloudflare-dns.com/dns-query?name=$($uri.Host)&type=A" -Headers @{ accept = "application/dns-json" } -TimeoutSec 6
+    if ($doh.Status -ne 0) { return $false }
+  } catch {
+    # Fallback to local DNS check via HTTP request below
+  }
+  try {
+    $pubHealth = Invoke-RestMethod -Uri "$Url/health" -TimeoutSec 10
+    return [bool]$pubHealth.data.healthy
+  } catch {
+    return $false
+  }
+}
 
 # 1. Verify Docker Desktop / Engine
 docker info 2>$null | Out-Null
@@ -41,43 +70,90 @@ if (-not $listening4000) {
   }
 }
 
-# 4. Prevent duplicate cloudflared quick tunnel
-$existingCf = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
-if ($existingCf) {
-  Write-Host "Stopping existing cloudflared process(es)..."
-  $existingCf | Stop-Process -Force
-  Start-Sleep -Seconds 1
-}
-
-if (Test-Path $tunnelLog) { Remove-Item $tunnelLog -Force }
-Write-Host "Starting Cloudflare Quick Tunnel -> http://127.0.0.1:4000..."
-Start-Process -FilePath "cloudflared.exe" -ArgumentList "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:4000", "--logfile", $tunnelLog -WindowStyle Hidden
+# 4. Prevent duplicate tunnel processes
+Stop-TunnelProcesses
+Start-Sleep -Seconds 1
 
 $tunnelUrl = $null
-for ($i = 0; $i -lt 30; $i++) {
-  Start-Sleep -Seconds 1
-  if (Test-Path $tunnelLog) {
-    $m = Select-String -Path $tunnelLog -Pattern "https://[a-z0-9-]+\.trycloudflare\.com" | Select-Object -First 1
-    if ($m) {
-      $tunnelUrl = $m.Matches[0].Value
-      break
+$activeProvider = $null
+
+# 5. Primary: Cloudflare Quick Tunnel
+if (-not $PreferSshFallback -and (Get-Command "cloudflared.exe" -ErrorAction SilentlyContinue)) {
+  if (Test-Path $cfLog) { Remove-Item $cfLog -Force }
+  Write-Host "[Primary] Starting Cloudflare Quick Tunnel -> http://127.0.0.1:4000..."
+  Start-Process -FilePath "cloudflared.exe" -ArgumentList "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:4000", "--logfile", $cfLog -WindowStyle Hidden
+
+  $cfUrl = $null
+  for ($i = 0; $i -lt 20; $i++) {
+    Start-Sleep -Seconds 1
+    if (Test-Path $cfLog) {
+      $m = Select-String -Path $cfLog -Pattern "https://[a-z0-9-]+\.trycloudflare\.com" | Select-Object -First 1
+      if ($m) { $cfUrl = $m.Matches[0].Value; break }
     }
   }
+
+  if ($cfUrl) {
+    Write-Host "[Primary] Verifying DNS & HTTPS for $cfUrl..."
+    for ($i = 0; $i -lt 4; $i++) {
+      if (Test-TunnelEndpoint $cfUrl) {
+        $tunnelUrl = $cfUrl
+        $activeProvider = "cloudflare"
+        break
+      }
+      Start-Sleep -Seconds 4
+    }
+  }
+
+  if (-not $tunnelUrl) {
+    Write-Warning "[Primary] Cloudflare Quick Tunnel DNS/HTTPS unavailable. Failing over to localhost.run SSH..."
+    Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  }
 }
-if (-not $tunnelUrl) { throw "Timed out waiting for Cloudflare Quick Tunnel URL." }
 
-# 5. Verify tunnel HTTPS endpoint
-$pubHealth = Invoke-RestMethod -Uri "$tunnelUrl/health" -TimeoutSec 10
-if (-not $pubHealth.data.healthy) { throw "Tunnel health check failed at $tunnelUrl/health" }
+# 6. Secondary: localhost.run SSH Tunnel
+if (-not $tunnelUrl) {
+  if (Test-Path $sshLog) { Remove-Item $sshLog -Force }
+  Write-Host "[Secondary] Starting localhost.run SSH Tunnel -> http://127.0.0.1:4000..."
+  $sshArgs = "-T -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -R 80:127.0.0.1:4000 nokey@localhost.run"
+  Start-Process -FilePath "ssh.exe" -ArgumentList $sshArgs -RedirectStandardOutput $sshLog -RedirectStandardError (Join-Path $logDir "localhost-run-err.log") -WindowStyle Hidden
 
-# 6. Update Railway COMPILER_ENGINE_URL if changed
+  $sshUrl = $null
+  for ($i = 0; $i -lt 25; $i++) {
+    Start-Sleep -Seconds 1
+    if (Test-Path $sshLog) {
+      $m = Select-String -Path $sshLog -Pattern "https://[a-z0-9.-]+\.(lhr\.life|localhost\.run)" | Select-Object -First 1
+      if ($m) { $sshUrl = $m.Matches[0].Value; break }
+    }
+  }
+
+  if ($sshUrl -and (Test-TunnelEndpoint $sshUrl)) {
+    $tunnelUrl = $sshUrl
+    $activeProvider = "localhost.run"
+  } else {
+    Write-Warning "[Secondary] localhost.run SSH tunnel failed verification."
+    Stop-TunnelProcesses
+  }
+}
+
+# 7. Final fallback: Disable Railway execution (HTTP 503) if no tunnel is available
+if (-not $tunnelUrl) {
+  Write-Warning "[Fallback] No secure tunnel available. Disabling Railway compiler execution (HTTP 503)."
+  railway variables --set "COMPILER_EXECUTION_ENABLED=false" | Out-Null
+  @{ provider = "none"; url = $null; healthy = $false; updatedAt = (Get-Date).ToString("o") } | ConvertTo-Json | Set-Content $stateFile
+  throw "All tunnel providers failed. Railway compiler execution safely disabled."
+}
+
+@{ provider = $activeProvider; url = $tunnelUrl; healthy = $true; updatedAt = (Get-Date).ToString("o") } | ConvertTo-Json | Set-Content $stateFile
+
+# 8. Sync Railway COMPILER_ENGINE_URL only if changed
 $rv = railway variables --json | ConvertFrom-Json
 if ($rv.COMPILER_ENGINE_URL -ne $tunnelUrl) {
   $apiKey = (Select-String -Path "compiler-engine\.env" -Pattern "^COMPILER_ENGINE_API_KEY=(.+)$").Matches.Groups[1].Value.Trim()
-  railway variables --set "COMPILER_PROVIDER=docker" --set "COMPILER_ENGINE_URL=$tunnelUrl" --set "COMPILER_ENGINE_API_KEY=$apiKey" --set "COMPILER_MAX_CONCURRENT_CONTAINERS=2" | Out-Null
-  Write-Host "Updated Railway COMPILER_ENGINE_URL -> $tunnelUrl"
+  $allowlist = if ($rv.COMPILER_DEMO_ALLOWLIST) { $rv.COMPILER_DEMO_ALLOWLIST } else { "24091A0501,admin@rgmcet.edu.in,EMP1001,faculty.test@rgmcet.edu.in" }
+  railway variables --set "COMPILER_PROVIDER=docker" --set "COMPILER_ENGINE_URL=$tunnelUrl" --set "COMPILER_ENGINE_API_KEY=$apiKey" --set "COMPILER_MAX_CONCURRENT_CONTAINERS=2" --set "COMPILER_DEMO_ALLOWLIST=$allowlist" | Out-Null
+  Write-Host "Updated Railway COMPILER_ENGINE_URL -> $tunnelUrl (provider=$activeProvider)"
 } else {
   Write-Host "Railway COMPILER_ENGINE_URL already matches $tunnelUrl"
 }
 
-Write-Host "Tunnel Online: $tunnelUrl -> http://127.0.0.1:4000"
+Write-Host "Tunnel Online [$activeProvider]: $tunnelUrl -> http://127.0.0.1:4000"

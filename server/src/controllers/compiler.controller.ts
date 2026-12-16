@@ -407,13 +407,45 @@ export async function monitoringHandler(_req: Request, res: Response, next: Next
     }
     const totalMem = os.totalmem();
     const freeMem = os.freemem();
+    const engineUrl = process.env.COMPILER_ENGINE_URL || "";
+    const isCloudflare = engineUrl.includes("trycloudflare.com");
+    const isSshFallback = engineUrl.includes("lhr.life") || engineUrl.includes("localhost.run");
+    const isHttps = engineUrl.startsWith("https://");
+    const reachable = Boolean(engineMetrics);
+    const compilerAvailable = Boolean(
+      reachable &&
+        engineMetrics?.executionEnabled &&
+        process.env.COMPILER_EXECUTION_ENABLED === "true"
+    );
+
     res.json({
       success: true,
       data: {
         provider: "docker",
-        connectionType: (process.env.COMPILER_ENGINE_URL || "").includes("trycloudflare.com")
+        activeTunnelProvider: isCloudflare
+          ? "Cloudflare Quick Tunnel"
+          : isSshFallback
+          ? "localhost.run SSH Fallback"
+          : isHttps
+          ? "HTTPS Remote Engine"
+          : "Local Docker Engine",
+        cloudflareStatus: isCloudflare
+          ? reachable
+            ? "Connected"
+            : "Unreachable"
+          : isSshFallback
+          ? "Degraded / Fallback Active"
+          : "Inactive",
+        sshFallbackStatus: isSshFallback
+          ? reachable
+            ? "Connected"
+            : "Unreachable"
+          : "Standby",
+        connectionType: isCloudflare
           ? "Cloudflare Tunnel"
-          : (process.env.COMPILER_ENGINE_URL || "").startsWith("https://")
+          : isSshFallback
+          ? "localhost.run SSH Tunnel"
+          : isHttps
           ? "HTTPS Remote Engine"
           : "Local Docker Engine",
         environmentMode: process.env.COMPILER_DEMO_ALLOWLIST?.trim()
@@ -421,7 +453,9 @@ export async function monitoringHandler(_req: Request, res: Response, next: Next
           : process.env.NODE_ENV === "production"
           ? "Production"
           : "Development",
-        engineReachable: Boolean(engineMetrics),
+        compilerAvailable,
+        lastConnectivityCheckAt: new Date().toISOString(),
+        engineReachable: reachable,
         engine: engineMetrics,
         redisQueue: queueStats,
         host: {

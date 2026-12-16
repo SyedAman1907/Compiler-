@@ -6,16 +6,19 @@ docker info 2>$null | Out-Null
 Write-Host "Docker Engine: $(if ($LASTEXITCODE -eq 0) { 'Running' } else { 'Offline' })"
 
 $cf = Get-Process -Name "cloudflared" -ErrorAction SilentlyContinue
-Write-Host "cloudflared Process: $(if ($cf) { 'Running (PID ' + ($cf.Id -join ',') + ')' } else { 'Stopped' })"
+$sshProcs = Get-CimInstance Win32_Process -Filter "Name = 'ssh.exe'" -ErrorAction SilentlyContinue |
+  Where-Object { $_.CommandLine -match "localhost\.run" }
 
-$log = Join-Path $root "logs\cloudflared-tunnel.log"
-if (Test-Path $log) {
-  $m = Select-String -Path $log -Pattern "https://[a-z0-9-]+\.trycloudflare\.com" | Select-Object -First 1
-  if ($m) {
-    $url = $m.Matches[0].Value
-    Write-Host "Tunnel URL: $url"
+Write-Host "Cloudflare Tunnel: $(if ($cf) { 'Running (PID ' + ($cf.Id -join ',') + ')' } else { 'Stopped' })"
+Write-Host "SSH Fallback (localhost.run): $(if ($sshProcs) { 'Running (PID ' + ($sshProcs.ProcessId -join ',') + ')' } else { 'Stopped' })"
+
+$stateFile = Join-Path $root "logs\tunnel-state.json"
+if (Test-Path $stateFile) {
+  $st = Get-Content $stateFile -Raw | ConvertFrom-Json
+  if ($st.url) {
+    Write-Host "Active Provider: $($st.provider) | URL: $($st.url)"
     try {
-      $h = Invoke-RestMethod -Uri "$url/health" -TimeoutSec 5
+      $h = Invoke-RestMethod -Uri "$($st.url)/health" -TimeoutSec 6
       Write-Host "Tunnel Health: $($h.data.healthy)"
     } catch {
       Write-Host "Tunnel Health: Unreachable"
