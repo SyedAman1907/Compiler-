@@ -244,11 +244,11 @@ export class DockerExecutionProvider {
 
       stream.on("end", () => {
         clearTimeout(timer);
-        resolve();
+        setImmediate(resolve);
       });
       stream.on("error", () => {
         clearTimeout(timer);
-        resolve();
+        setImmediate(resolve);
       });
     });
 

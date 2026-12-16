@@ -7,7 +7,7 @@ dotenv.config({ path: resolve(__dirname, "../../.env") });
 
 const envSchema = z.object({
   NODE_ENV: z.string().default("development"),
-  PORT: z.string().transform((v) => parseInt(v, 10) || 5000),
+  PORT: z.string().default("5000").transform((v) => parseInt(v, 10) || 5000),
   CLIENT_URL: z.string().url().optional(),
   DATABASE_URL: z.string().url("DATABASE_URL must be a valid PostgreSQL connection string"),
   REDIS_URL: z.string().url().optional(),
