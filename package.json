@@ -30,6 +30,8 @@
     "docker:start": "pwsh -File .\\scripts\\docker-start.ps1",
     "docker:stop": "pwsh -File .\\scripts\\docker-stop.ps1",
     "docker:health": "pwsh -File .\\scripts\\docker-health.ps1",
+    "start:local": "pwsh -File .\\scripts\\start-local.ps1",
+    "stop:local": "pwsh -File .\\scripts\\stop-local.ps1",
     "worker": "npm run --prefix server start"
   },
   "devDependencies": {
