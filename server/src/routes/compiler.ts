@@ -15,6 +15,7 @@ router.use(authenticate, requireAuth);
 
 router.post("/run", compilerController.runCode);
 router.post("/submit", compilerController.submitCode);
+router.delete("/jobs/:jobId", compilerController.cancelMyQueuedJob);
 router.get("/submissions/:submissionId", compilerController.getSubmission);
 router.get(
   "/queue/status",

@@ -1,73 +1,85 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import Editor from "@monaco-editor/react";
 import {
-  AlertTriangle,
   Bot,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
+  Download,
   Maximize2,
-  MessageSquare,
   Minimize2,
+  Moon,
   Play,
+  RefreshCw,
   RotateCcw,
+  Save,
   Send,
+  Settings2,
   ShieldAlert,
-  Sparkles,
+  Square,
+  Sun,
+  Terminal,
   Trash2,
-  X,
 } from "lucide-react";
 import { api } from "@/services/api";
 import { useThemeStore } from "@/stores/themeStore";
 import { useAuthStore } from "@/stores/authStore";
 import { toast } from "@/components/ui/sonner";
-import { Button } from "@/components/ui/button";
-import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { Textarea } from "@/components/ui/textarea";
-import { CompilerSkeleton } from "@/components/skeletons/Skeletons";
+import { CodeEditorPane } from "./compiler/CodeEditorPane";
+import { useCompilerStatus } from "./compiler/useCompilerStatus";
+import type { ExecutionHistoryEntry } from "./compiler/ExecutionHistoryPanel";
+
+const AiAssistantDrawer = lazy(() =>
+  import("./compiler/AiAssistantDrawer").then((m) => ({ default: m.AiAssistantDrawer }))
+);
+const ExecutionHistoryPanel = lazy(() =>
+  import("./compiler/ExecutionHistoryPanel").then((m) => ({ default: m.ExecutionHistoryPanel }))
+);
+
+type ExecTab = "output" | "input" | "tests" | "problems" | "history" | "graphs";
+
+const LANGUAGES = [
+  { id: "PYTHON", label: "Python 3", ext: "py", apiLang: "PYTHON" },
+  { id: "PYTHON_ML", label: "Python ML", ext: "py", apiLang: "PYTHON" },
+  { id: "C", label: "C (GCC)", ext: "c", apiLang: "C" },
+  { id: "CPP", label: "C++ 17", ext: "cpp", apiLang: "CPP" },
+  { id: "JAVA", label: "Java 21", ext: "java", apiLang: "JAVA" },
+  { id: "JAVASCRIPT", label: "JavaScript", ext: "js", apiLang: "JAVASCRIPT" },
+] as const;
 
 const STARTER_CODE: Record<string, string> = {
   PYTHON: `# CYNEX CodeArena - Python 3\ndef main():\n    print("Hello, CYNEX CodeArena!")\n\nif __name__ == "__main__":\n    main()\n`,
+  PYTHON_ML: `# CYNEX CodeArena - Python Machine Learning (NumPy, Pandas, Matplotlib)\nimport numpy as np\nimport pandas as pd\nimport matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\n\nx = np.array([1, 2, 3, 4, 5])\ndf = pd.DataFrame({"x": x, "y": x ** 2})\nprint(df.to_string(index=False))\n\nplt.figure(figsize=(5, 3))\nplt.plot(df["x"], df["y"], marker="o")\nplt.title("y = x^2")\nplt.tight_layout()\nplt.savefig("plot.png")\n`,
   CPP: `// CYNEX CodeArena - C++17\n#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello, CYNEX CodeArena!" << endl;\n    return 0;\n}\n`,
   C: `// CYNEX CodeArena - C\n#include <stdio.h>\n\nint main() {\n    printf("Hello, CYNEX CodeArena!\\n");\n    return 0;\n}\n`,
-  JAVA: `// CYNEX CodeArena - Java\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello, CYNEX CodeArena!");\n    }\n}\n`,
+  JAVA: `// CYNEX CodeArena - Java 21\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello, CYNEX CodeArena!");\n    }\n}\n`,
   JAVASCRIPT: `// CYNEX CodeArena - JavaScript (Node.js)\nconsole.log("Hello, CYNEX CodeArena!");\n`,
 };
 
-const MONACO_LANG_MAP: Record<string, string> = {
-  PYTHON: "python",
-  CPP: "cpp",
-  C: "c",
-  JAVA: "java",
-  JAVASCRIPT: "javascript",
-};
+const LAYOUT_PREF_KEY = "cynex-compiler-layout-v1";
 
-const AI_QUICK_ACTIONS = [
-  { label: "Explain My Code", prompt: "Explain what this code does concisely." },
-  { label: "Find the Bug", prompt: "Identify any bugs or edge cases in this code." },
-  { label: "Suggest an Approach", prompt: "Suggest a clean algorithmic approach." },
-  { label: "Time Complexity", prompt: "Analyze the time complexity concisely." },
-  { label: "Space Complexity", prompt: "Analyze the space complexity concisely." },
-  { label: "Improve Code", prompt: "Suggest cleaner, more idiomatic improvements." },
-  { label: "Explain Execution Error", prompt: "Explain why this code produced an error and how to fix it." },
-];
-
-interface AiMessage {
-  role: "user" | "assistant";
-  text: string;
+function loadLayoutPrefs() {
+  try {
+    const raw = localStorage.getItem(LAYOUT_PREF_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return {};
 }
 
-function formatStatusLabel(status?: string): string {
+function mapExecStateLabel(status?: string): string {
   switch (status) {
     case "QUEUED":
       return "Queued";
+    case "COMPILING":
+      return "Compiling";
     case "PROCESSING":
       return "Running";
     case "ACCEPTED":
-      return "Execution Successful";
+      return "Completed";
     case "COMPILATION_ERROR":
       return "Compilation Error";
     case "RUNTIME_ERROR":
@@ -78,6 +90,8 @@ function formatStatusLabel(status?: string): string {
       return "Memory Limit Exceeded";
     case "WRONG_ANSWER":
       return "Wrong Answer";
+    case "CANCELLED":
+      return "Cancelled";
     default:
       return status || "Ready";
   }
@@ -86,75 +100,69 @@ function formatStatusLabel(status?: string): string {
 export function CompilerWorkspacePage() {
   const [searchParams] = useSearchParams();
   const problemId = searchParams.get("problemId");
-  const { theme } = useThemeStore();
+  const { theme, toggleTheme } = useThemeStore();
   const { student, user } = useAuthStore();
+  const themeMode: "light" | "dark" = theme === "dark" ? "dark" : "light";
 
-  const [language, setLanguage] = useState<string>("PYTHON");
-  const [code, setCode] = useState<string>(STARTER_CODE.PYTHON);
+  const initialPrefs = useRef(loadLayoutPrefs()).current;
+
+  const [language, setLanguage] = useState<string>(initialPrefs.language || "PYTHON");
+  const [code, setCode] = useState<string>(() => {
+    const key = `cynex-code-${problemId || "sandbox"}-${initialPrefs.language || "PYTHON"}`;
+    return localStorage.getItem(key) ?? STARTER_CODE[initialPrefs.language || "PYTHON"] ?? "";
+  });
   const [stdin, setStdin] = useState<string>("");
-  const [fontSize, setFontSize] = useState<number>(14);
+  const [fontSize, setFontSize] = useState<number>(Number(initialPrefs.fontSize) || 14);
+  const [wordWrap, setWordWrap] = useState<boolean>(Boolean(initialPrefs.wordWrap));
+  const [panelWidthPct, setPanelWidthPct] = useState<number>(Number(initialPrefs.panelWidthPct) || 40);
+  const [activeTab, setActiveTab] = useState<ExecTab>(initialPrefs.activeTab || "output");
+  const [bottomBarOpen, setBottomBarOpen] = useState<boolean>(initialPrefs.bottomBarOpen !== false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
+  const [savedAt, setSavedAt] = useState<string | null>(null);
 
   // Execution state
-  const [execState, setExecState] = useState<string | null>(null);
+  const [execState, setExecState] = useState<string>("Ready");
   const [running, setRunning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [execResult, setExecResult] = useState<any>(null);
   const [execError, setExecError] = useState<string | null>(null);
+  const [history, setHistory] = useState<ExecutionHistoryEntry[]>([]);
+  const [copiedOutput, setCopiedOutput] = useState(false);
 
-  // Collapsible AI Assistant state (Practice Mode only)
-  const [aiOpen, setAiOpen] = useState(false);
-  const [aiInput, setAiInput] = useState("");
-  const [aiMessages, setAiMessages] = useState<AiMessage[]>([]);
-  const [aiLoading, setAiLoading] = useState(false);
-  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const runAbortRef = useRef<AbortController | null>(null);
+  const activeJobIdRef = useRef<string | null>(null);
+  const autosaveTimerRef = useRef<number | null>(null);
+  const splitContainerRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+
+  // Centralized compiler status manager (independent of editor mounting)
+  const compilerStatus = useCompilerStatus();
+
+  const { data: policy } = useQuery({
+    queryKey: ["assessment-policy"],
+    queryFn: async () => (await api.get("/portal/assessment/policy")).data?.data,
+    refetchInterval: 30000,
+    retry: 1,
+  });
+
+  const { data: problem } = useQuery({
+    queryKey: ["problem-detail", problemId],
+    queryFn: async () => (await api.get(`/problems/${problemId}`)).data?.data,
+    enabled: Boolean(problemId),
+    retry: 1,
+  });
+
+  const mode: "PRACTICE" | "LAB" | "CONTEST" = policy?.mode || "PRACTICE";
+  const isRestricted = mode === "LAB" || mode === "CONTEST";
+  const allowAi = !isRestricted && policy?.allowAi !== false;
 
   // Assessment security state (LAB / CONTEST only)
   const [violationCount, setViolationCount] = useState(0);
   const [isSuspended, setIsSuspended] = useState(false);
   const [violationBanner, setViolationBanner] = useState<string | null>(null);
   const lastViolationTsRef = useRef<number>(0);
-
-  const { data: policy } = useQuery({
-    queryKey: ["assessment-policy"],
-    queryFn: async () => {
-      const res = await api.get("/portal/assessment/policy");
-      return res.data?.data;
-    },
-    refetchInterval: 30000,
-  });
-
-  const { data: healthData, refetch: refetchHealth } = useQuery({
-    queryKey: ["compiler-health"],
-    queryFn: async () => {
-      try {
-        const res = await api.get("/compiler/health");
-        return res.data?.data || res.data;
-      } catch (err: any) {
-        return {
-          healthy: false,
-          provider: "docker",
-          executionEnabled: false,
-          statusLabel: "Compiler Offline",
-          message: err?.response?.data?.error || "Docker compiler engine unreachable",
-        };
-      }
-    },
-    refetchInterval: 10000,
-  });
-
-  const { data: problem, isLoading: problemLoading } = useQuery({
-    queryKey: ["problem-detail", problemId],
-    queryFn: async () => {
-      const res = await api.get(`/problems/${problemId}`);
-      return res.data?.data;
-    },
-    enabled: Boolean(problemId),
-  });
-
-  const mode: "PRACTICE" | "LAB" | "CONTEST" = policy?.mode || "PRACTICE";
-  const isRestricted = mode === "LAB" || mode === "CONTEST";
-  const allowAi = !isRestricted && policy?.allowAi !== false;
 
   useEffect(() => {
     if (policy) {
@@ -163,20 +171,27 @@ export function CompilerWorkspacePage() {
     }
   }, [policy]);
 
-  // Ensure AI panel is closed if assessment becomes restricted
   useEffect(() => {
-    if (!allowAi && aiOpen) {
-      setAiOpen(false);
-    }
+    if (!allowAi && aiOpen) setAiOpen(false);
   }, [allowAi, aiOpen]);
 
-  // Anti-cheating listeners ONLY active in restricted LAB/CONTEST mode
+  // Persist layout preferences
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        LAYOUT_PREF_KEY,
+        JSON.stringify({ language, fontSize, wordWrap, panelWidthPct, activeTab, bottomBarOpen })
+      );
+    } catch {}
+  }, [language, fontSize, wordWrap, panelWidthPct, activeTab, bottomBarOpen]);
+
+  // Anti-cheating listeners ONLY in restricted LAB/CONTEST mode
   useEffect(() => {
     if (!isRestricted || !policy?.antiCheatingEnabled || isSuspended) return;
 
     const reportViolation = async (type: string, description: string) => {
       const now = Date.now();
-      if (now - lastViolationTsRef.current < 3000) return; // client-side dedupe
+      if (now - lastViolationTsRef.current < 3000) return;
       lastViolationTsRef.current = now;
       try {
         const res = await api.post("/portal/assessment/violation", {
@@ -196,17 +211,14 @@ export function CompilerWorkspacePage() {
             setViolationBanner("Warning (1/3): Tab switching is restricted during this assessment.");
           }
         }
-      } catch {
-        // Never treat network errors as cheating
-      }
+      } catch {}
     };
 
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
-        reportViolation("TAB_SWITCH", "Switched browser tab during restricted assessment");
+        void reportViolation("TAB_SWITCH", "Switched browser tab during restricted assessment");
       }
     };
-
     const onClipboard = (e: ClipboardEvent) => {
       if (!policy.allowClipboard) {
         e.preventDefault();
@@ -218,7 +230,6 @@ export function CompilerWorkspacePage() {
     document.addEventListener("copy", onClipboard);
     document.addEventListener("paste", onClipboard);
     document.addEventListener("cut", onClipboard);
-
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("copy", onClipboard);
@@ -227,22 +238,32 @@ export function CompilerWorkspacePage() {
     };
   }, [isRestricted, policy, isSuspended]);
 
-  // Code autosave in localStorage
+  // Load saved code when switching language or problem
   const storageKey = `cynex-code-${problemId || "sandbox"}-${language}`;
   useEffect(() => {
     const saved = localStorage.getItem(storageKey);
-    if (saved !== null) {
-      setCode(saved);
-    } else {
-      setCode(STARTER_CODE[language] || "");
-    }
+    setCode(saved !== null ? saved : STARTER_CODE[language] || "");
   }, [storageKey, language]);
 
-  function handleCodeChange(val: string | undefined) {
-    const next = val ?? "";
-    setCode(next);
-    localStorage.setItem(storageKey, next);
-  }
+  // Debounced autosave
+  const handleCodeChange = useCallback(
+    (next: string) => {
+      setCode(next);
+      if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+      autosaveTimerRef.current = window.setTimeout(() => {
+        localStorage.setItem(storageKey, next);
+        setSavedAt(new Date().toLocaleTimeString());
+      }, 400);
+    },
+    [storageKey]
+  );
+
+  const handleManualSave = useCallback(() => {
+    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
+    localStorage.setItem(storageKey, code);
+    setSavedAt(new Date().toLocaleTimeString());
+    toast.success("Code saved locally");
+  }, [storageKey, code]);
 
   function handleReset() {
     const starter = STARTER_CODE[language] || "";
@@ -250,516 +271,771 @@ export function CompilerWorkspacePage() {
     localStorage.setItem(storageKey, starter);
     setExecResult(null);
     setExecError(null);
-    setExecState(null);
+    setExecState("Ready");
   }
 
-  async function handleRun() {
-    if (isSuspended) return;
+  function handleDownload() {
+    if (isRestricted) return;
+    const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
+    const blob = new Blob([code], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `solution.${langMeta.ext}`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  // Resizable split drag handlers
+  useEffect(() => {
+    const onMove = (e: MouseEvent) => {
+      if (!draggingRef.current || !splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      const rightPct = ((rect.right - e.clientX) / rect.width) * 100;
+      setPanelWidthPct(Math.max(25, Math.min(60, Math.round(rightPct))));
+    };
+    const onUp = () => {
+      draggingRef.current = false;
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+  }, []);
+
+  const handleRun = useCallback(async () => {
+    if (running || submitting || isSuspended || !compilerStatus.canExecute) return;
+    const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
+    const controller = new AbortController();
+    runAbortRef.current = controller;
+
     setRunning(true);
     setExecState("Running");
     setExecError(null);
     setExecResult(null);
+    setActiveTab("output");
+
     try {
-      const res = await api.post("/compiler/run", {
-        ...(problemId ? { problemId } : {}),
-        language,
-        code,
-        stdin,
-      });
+      const res = await api.post(
+        "/compiler/run",
+        {
+          ...(problemId ? { problemId } : {}),
+          language: langMeta.apiLang,
+          code,
+          stdin,
+        },
+        { signal: controller.signal }
+      );
       const out = res.data?.data || res.data;
       setExecResult(out);
-      setExecState(formatStatusLabel(out?.status));
+      const mapped = mapExecStateLabel(out?.status);
+      setExecState(mapped);
+      if (Array.isArray(out?.artifacts) && out.artifacts.length > 0) {
+        setActiveTab("graphs");
+      }
+      setHistory((prev) => [
+        {
+          id: `${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          language: langMeta.label,
+          status: mapped,
+          executionTimeMs: out?.executionTimeMs,
+          stdoutPreview: (out?.stdout || out?.stderr || "").trim().slice(0, 100),
+        },
+        ...prev.slice(0, 19),
+      ]);
     } catch (err: any) {
-      setExecState("Execution Failed");
-      setExecError(
-        err?.response?.data?.error ||
-          "Compiler execution is temporarily unavailable. Please try again later."
-      );
+      if (controller.signal.aborted) {
+        setExecState("Cancelled");
+        setExecError("Execution cancelled by user.");
+      } else if (err?.response?.status === 503) {
+        setExecState("Compiler Unavailable");
+        setExecError("Compiler execution is temporarily unavailable. Please try again later.");
+      } else {
+        setExecState("Execution Failed");
+        setExecError(
+          err?.response?.data?.message ||
+            err?.response?.data?.error ||
+            "Compiler execution failed."
+        );
+      }
     } finally {
+      if (runAbortRef.current === controller) runAbortRef.current = null;
       setRunning(false);
     }
-  }
+  }, [running, submitting, isSuspended, compilerStatus.canExecute, language, problemId, code, stdin]);
+
+  const handleStop = useCallback(async () => {
+    if (runAbortRef.current) {
+      runAbortRef.current.abort();
+      runAbortRef.current = null;
+    }
+    if (activeJobIdRef.current) {
+      const jobId = activeJobIdRef.current;
+      activeJobIdRef.current = null;
+      try {
+        await api.delete(`/compiler/jobs/${jobId}`);
+      } catch {}
+    }
+    setRunning(false);
+    setSubmitting(false);
+    setExecState("Cancelled");
+  }, []);
 
   async function handleSubmit() {
     if (!problemId || isSuspended) {
       await handleRun();
       return;
     }
+    if (running || submitting || !compilerStatus.canExecute) return;
+    const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
     setSubmitting(true);
     setExecState("Queued");
     setExecError(null);
     setExecResult(null);
+    setActiveTab("output");
     try {
       const res = await api.post("/compiler/submit", {
         problemId,
-        language,
+        language: langMeta.apiLang,
         code,
       });
       const out = res.data?.data || res.data;
+      activeJobIdRef.current = out?.jobId || out?.id || null;
       setExecResult(out);
-      setExecState(formatStatusLabel(out?.status || "QUEUED"));
+      setExecState(mapExecStateLabel(out?.status || "QUEUED"));
       toast.success("Submission queued for evaluation");
     } catch (err: any) {
       setExecState("Submission Failed");
-      setExecError(err?.response?.data?.error || "Submission failed.");
+      setExecError(err?.response?.data?.message || err?.response?.data?.error || "Submission failed.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  async function sendAiPrompt(promptText: string) {
-    if (!allowAi || !promptText.trim() || aiLoading) return;
-    const userMsg: AiMessage = { role: "user", text: promptText.trim() };
-    setAiMessages((prev) => [...prev.slice(-6), userMsg]);
-    setAiInput("");
-    setAiLoading(true);
-    try {
-      const errContext = execError || execResult?.stderr || execResult?.compileOutput || "";
-      const fullQuestion = errContext
-        ? `${promptText.trim()}\n\nExecution error:\n${String(errContext).slice(0, 600)}`
-        : promptText.trim();
-      const res = await api.post("/ai/explain", {
-        question: fullQuestion,
-        code,
-        language,
-      });
-      const reply =
-        res.data?.data?.explanation ||
-        res.data?.data?.review ||
-        "No explanation returned.";
-      setAiMessages((prev) => [...prev, { role: "assistant", text: String(reply) }]);
-    } catch (err: any) {
-      const msg = err?.response?.data?.error || "AI assistant is temporarily unavailable.";
-      setAiMessages((prev) => [...prev, { role: "assistant", text: `Error: ${msg}` }]);
-    } finally {
-      setAiLoading(false);
-    }
-  }
+  // Color system tokens
+  const palette =
+    themeMode === "dark"
+      ? {
+          appBg: "#141414",
+          editorBg: "#1C1C1C",
+          surface: "#242424",
+          border: "#333333",
+          text: "#F5F5F5",
+          muted: "#A3A3A3",
+          accent: "#FF6D24",
+          success: "#22C55E",
+          error: "#EF4444",
+        }
+      : {
+          appBg: "#F7F6F3",
+          editorBg: "#FFFFFF",
+          surface: "#F0EFEB",
+          border: "#E2DED3",
+          text: "#292524",
+          muted: "#857671",
+          accent: "#FF6D24",
+          success: "#15803D",
+          error: "#DC2626",
+        };
 
-  if (problemId && problemLoading) {
-    return <CompilerSkeleton />;
-  }
+  const statusColor =
+    compilerStatus.state === "Online"
+      ? palette.success
+      : compilerStatus.state === "Offline" || compilerStatus.state === "Unauthorized"
+      ? palette.error
+      : palette.accent;
 
-  const statusLabel: string =
-    healthData?.statusLabel ||
-    (!healthData?.healthy
-      ? "Compiler Offline"
-      : healthData?.paused
-      ? "Compiler Paused"
-      : !healthData?.executionEnabled
-      ? "Compiler Disabled"
-      : "Docker Compiler Online");
-  const canExecute = statusLabel === "Docker Compiler Online" || statusLabel === "Compiler Busy";
-  const statusVariant =
-    statusLabel === "Docker Compiler Online"
-      ? "success"
-      : statusLabel === "Compiler Offline"
-      ? "danger"
-      : "warning";
   const regNo = student?.registrationNumber || user?.registrationNumber || "";
+  const artifacts: any[] = Array.isArray(execResult?.artifacts) ? execResult.artifacts : [];
 
   return (
-    <div className="space-y-3 relative">
-      {/* Registration Number Watermark ONLY in restricted LAB / CONTEST mode */}
+    <div
+      className={
+        fullscreen
+          ? "fixed inset-0 z-50 flex flex-col overflow-hidden"
+          : "flex h-[calc(100vh-4.5rem)] min-h-[560px] flex-col overflow-hidden border"
+      }
+      style={{
+        backgroundColor: palette.appBg,
+        borderColor: palette.border,
+        color: palette.text,
+      }}
+    >
+      {/* Watermark in restricted LAB/CONTEST mode */}
       {isRestricted && policy?.showWatermark && regNo && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-10 overflow-hidden select-none opacity-[0.06] flex flex-wrap items-center justify-around gap-24"
+          className="pointer-events-none fixed inset-0 z-10 flex flex-wrap items-center justify-around gap-24 overflow-hidden select-none opacity-[0.05]"
         >
           {Array.from({ length: 12 }).map((_, i) => (
-            <span key={i} className="text-2xl font-bold -rotate-45 tracking-widest">
+            <span key={i} className="text-2xl font-bold tracking-widest -rotate-45">
               {regNo}
             </span>
           ))}
         </div>
       )}
 
-      {/* Restricted Assessment Header */}
+      {/* Restricted Assessment Banner */}
       {isRestricted && (
-        <div className="rounded-2xl border border-accent/50 bg-card px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-3">
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+          style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+        >
+          <div className="flex items-center gap-2">
             <StatusBadge label={`${mode} ASSESSMENT`} variant="accent" dot />
             <span className="font-semibold">{policy?.title || "Active Assessment"}</span>
-            {regNo && <span className="font-mono text-muted-foreground">{regNo}</span>}
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
             {typeof policy?.remainingSeconds === "number" && (
               <span className="flex items-center gap-1 font-mono font-semibold">
-                <Clock className="h-3.5 w-3.5 text-accent" />
+                <Clock className="h-3.5 w-3.5 text-[#FF6D24]" />
                 {Math.floor(policy.remainingSeconds / 60)}m {policy.remainingSeconds % 60}s
               </span>
             )}
-            <StatusBadge
-              label={`Violations: ${violationCount} / ${policy?.maxViolations || 3}`}
-              variant={violationCount >= 2 ? "danger" : violationCount === 1 ? "warning" : "neutral"}
-            />
+            <span>
+              Violations: <strong>{violationCount}</strong> / {policy?.maxViolations || 3}
+            </span>
           </div>
         </div>
       )}
 
       {violationBanner && (
-        <Alert variant={isSuspended ? "destructive" : "warning"} title="Assessment Integrity Notice">
-          {violationBanner}
-        </Alert>
+        <div
+          className="flex items-center gap-2 border-b px-3 py-1.5 text-xs"
+          style={{ borderColor: palette.error, color: palette.error, backgroundColor: palette.surface }}
+        >
+          <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+          <span>{violationBanner}</span>
+        </div>
       )}
 
-      {!canExecute && (
-        <Alert variant="warning" title={statusLabel}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              {healthData?.message ||
-                "Compiler execution is temporarily unavailable. You can still write, edit, and autosave code."}
-            </span>
-            <Button type="button" size="sm" variant="outline" onClick={() => refetchHealth()}>
-              Retry Check
-            </Button>
-          </div>
-        </Alert>
-      )}
-
-      {/* Main Workspace */}
+      {/* Compact IDE Toolbar */}
       <div
-        className={
-          fullscreen
-            ? "fixed inset-0 z-50 bg-background p-4 flex flex-col gap-3"
-            : "flex flex-col lg:flex-row gap-4 min-h-[calc(100vh-11rem)]"
-        }
+        className="relative flex flex-wrap items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs"
+        style={{ borderColor: palette.border, backgroundColor: palette.surface }}
       >
-        {/* Left Problem Panel (ONLY when problemId is present; removed in standalone compiler!) */}
-        {!fullscreen && problemId && problem && (
-          <div className="lg:w-[38%] shrink-0 rounded-2xl border border-border bg-card p-5 overflow-y-auto space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h1 className="text-base font-bold">{problem.title}</h1>
-              <StatusBadge label={problem.difficulty || "MEDIUM"} variant="accent" />
-            </div>
-            <div className="text-sm text-foreground/90 whitespace-pre-wrap leading-relaxed">
-              {problem.description}
-            </div>
-            {problem.constraints && (
-              <div className="rounded-xl border border-border bg-muted/30 p-3 text-xs">
-                <p className="font-semibold mb-1">Constraints</p>
-                <pre className="whitespace-pre-wrap font-mono">{problem.constraints}</pre>
-              </div>
-            )}
-            {!isRestricted && (
-              <div className="pt-2 border-t border-border">
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/discussions">
-                    <MessageSquare className="h-3.5 w-3.5 mr-1.5" />
-                    Open Discussions
-                  </Link>
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Programming language"
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            className="rounded border px-2 py-1 text-xs font-medium outline-none focus:border-[#FF6D24]"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg, color: palette.text }}
+          >
+            {LANGUAGES.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.label}
+              </option>
+            ))}
+          </select>
 
-        {/* Center / Full-Width Editor + Input/Output */}
-        <div className="flex-1 min-w-0 flex flex-col gap-3">
-          {/* Toolbar */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-card px-3.5 py-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={language}
-                onChange={(e) => setLanguage(e.target.value)}
-                aria-label="Programming language"
-                className="h-9 rounded-xl border border-input bg-background px-3 text-xs font-medium"
-              >
-                <option value="PYTHON">Python 3 (ML Ready)</option>
-                <option value="CPP">C++17 (GCC)</option>
-                <option value="C">C (GCC)</option>
-                <option value="JAVA">Java (JDK)</option>
-                <option value="JAVASCRIPT">JavaScript (Node.js)</option>
-              </select>
-
-              <select
-                value={fontSize}
-                onChange={(e) => setFontSize(Number(e.target.value))}
-                aria-label="Editor font size"
-                className="h-9 rounded-xl border border-input bg-background px-2.5 text-xs"
-              >
-                <option value={12}>12px</option>
-                <option value={14}>14px</option>
-                <option value={16}>16px</option>
-              </select>
-
-              <StatusBadge
-                label={statusLabel}
-                variant={statusVariant}
-                dot
-              />
-
-              {mode === "PRACTICE" && (
-                <StatusBadge label="Practice Mode" variant="info" />
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" size="sm" onClick={handleReset}>
-                <RotateCcw className="h-3.5 w-3.5 mr-1" />
-                Reset
-              </Button>
-              <Button
+          <div
+            className="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+            title={compilerStatus.message}
+          >
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusColor }} />
+            <span>{compilerStatus.state}</span>
+            {(compilerStatus.state === "Offline" || compilerStatus.state === "Reconnecting") && (
+              <button
                 type="button"
-                variant="secondary"
-                size="sm"
-                onClick={handleRun}
-                disabled={running || submitting || isSuspended || !canExecute}
+                onClick={compilerStatus.retryNow}
+                className="ml-1 hover:text-[#FF6D24]"
+                aria-label="Retry compiler health check"
               >
-                <Play className="h-3.5 w-3.5 mr-1" />
-                {running ? "Running..." : "Run Code"}
-              </Button>
-              {problemId && (
-                <Button
-                  type="button"
-                  variant="orange"
-                  size="sm"
-                  onClick={handleSubmit}
-                  disabled={running || submitting || isSuspended || !canExecute}
-                >
-                  <Send className="h-3.5 w-3.5 mr-1" />
-                  {submitting ? "Submitting..." : "Submit"}
-                </Button>
-              )}
-              {allowAi && (
-                <Button
-                  type="button"
-                  variant={aiOpen ? "orange" : "outline"}
-                  size="sm"
-                  onClick={() => setAiOpen((v) => !v)}
-                >
-                  <Sparkles className="h-3.5 w-3.5 mr-1" />
-                  AI Assistant
-                </Button>
-              )}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                className="h-9 w-9"
-                onClick={() => setFullscreen((f) => !f)}
-                aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen editor"}
-              >
-                {fullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-              </Button>
-            </div>
+                <RefreshCw className="h-3 w-3" />
+              </button>
+            )}
           </div>
 
-          {/* Monaco Editor */}
-          <div className="flex-1 min-h-[360px] rounded-2xl border border-border overflow-hidden bg-card">
-            <Editor
-              height="100%"
-              language={MONACO_LANG_MAP[language] || "python"}
-              value={code}
-              onChange={handleCodeChange}
-              theme={theme === "dark" ? "vs-dark" : "light"}
-              options={{
-                minimap: { enabled: false },
-                fontSize,
-                scrollBeyondLastLine: false,
-                automaticLayout: true,
-                tabSize: 4,
-                readOnly: isSuspended,
-              }}
-            />
-          </div>
+          <span
+            className="rounded border px-2 py-1 text-[11px] font-semibold uppercase tracking-wide"
+            style={{ borderColor: palette.border, color: palette.muted }}
+          >
+            {mode}
+          </span>
 
-          {/* Stdin & Execution Output */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="rounded-2xl border border-border bg-card p-3.5 space-y-1.5">
-              <p className="text-xs font-semibold text-muted-foreground">Custom Input (stdin)</p>
-              <Textarea
-                value={stdin}
-                onChange={(e) => setStdin(e.target.value)}
-                placeholder="Enter standard input..."
-                rows={4}
-                className="font-mono text-xs rounded-xl"
-              />
-            </div>
-
-            <div className="rounded-2xl border border-border bg-card p-3.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-muted-foreground">Execution Output</p>
-                <div className="flex items-center gap-2">
-                  {typeof execResult?.executionTime === "number" && (
-                    <span className="text-[11px] font-mono text-muted-foreground">
-                      {execResult.executionTime} ms
-                    </span>
-                  )}
-                  {execState && (
-                    <StatusBadge
-                      label={execState}
-                      variant={
-                        execState === "Execution Successful" || execState === "Accepted"
-                          ? "success"
-                          : execState.includes("Error") || execState.includes("Failed")
-                          ? "danger"
-                          : "info"
-                      }
-                    />
-                  )}
-                </div>
-              </div>
-              {execError ? (
-                <div className="flex items-start gap-2 text-xs text-destructive bg-destructive/10 p-3 rounded-xl">
-                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{execError}</span>
-                </div>
-              ) : execResult ? (
-                <div className="space-y-2">
-                  <pre className="text-xs font-mono whitespace-pre-wrap bg-muted/30 p-3 rounded-xl max-h-36 overflow-y-auto">
-                    {execResult.compileOutput ||
-                      execResult.stderr ||
-                      execResult.stdout ||
-                      "Program exited with no output."}
-                  </pre>
-                  {Array.isArray(execResult.artifacts) && execResult.artifacts.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-1">
-                      {execResult.artifacts.map((art: any, i: number) => (
-                        <img
-                          key={i}
-                          src={`data:${art.mimeType || "image/png"};base64,${art.base64}`}
-                          alt={art.filename || `Graph ${i + 1}`}
-                          className="max-h-48 rounded-xl border border-border bg-white p-1"
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <p className="text-xs text-muted-foreground py-4">
-                  Click Run Code to execute in an isolated sandbox.
-                </p>
-              )}
-            </div>
-          </div>
+          <select
+            aria-label="Font size"
+            value={fontSize}
+            onChange={(e) => setFontSize(Number(e.target.value))}
+            className="hidden sm:inline-block rounded border px-1.5 py-1 text-xs outline-none"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg, color: palette.text }}
+          >
+            {[12, 13, 14, 15, 16, 18, 20].map((s) => (
+              <option key={s} value={s}>
+                {s}px
+              </option>
+            ))}
+          </select>
         </div>
 
-        {/* Collapsible AI Assistant Drawer (ONLY in authorized PRACTICE mode, 0px when closed) */}
-        {allowAi && aiOpen && !fullscreen && (
-          <aside className="lg:w-[340px] shrink-0 rounded-2xl border border-border bg-card flex flex-col overflow-hidden">
-            <div className="flex items-center justify-between border-b border-border px-4 py-3">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <Bot className="h-4 w-4 text-accent" />
-                Practice AI Assistant
-              </div>
-              <div className="flex items-center gap-1">
-                {aiMessages.length > 0 && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7"
-                    onClick={() => setAiMessages([])}
-                    title="Clear conversation"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  className="h-7 w-7"
-                  onClick={() => setAiOpen(false)}
-                  aria-label="Close AI Assistant"
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleManualSave}
+            className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+            title="Save locally (Ctrl+S)"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Save</span>
+          </button>
 
-            <div className="p-3 border-b border-border flex flex-wrap gap-1.5">
-              {AI_QUICK_ACTIONS.map((qa) => (
+          {!isRestricted && (
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
+              style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+              title="Download source file"
+            >
+              <Download className="h-3.5 w-3.5" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleReset}
+            className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+            title="Reset to template"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleRun()}
+            disabled={!compilerStatus.canExecute || running || submitting || isSuspended}
+            className="inline-flex items-center gap-1 rounded bg-[#FF6D24] px-3 py-1 text-xs font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            title="Run Code (Ctrl+Enter)"
+          >
+            <Play className="h-3.5 w-3.5" />
+            {running ? "Running..." : "Run Code"}
+          </button>
+
+          {(running || submitting) && (
+            <button
+              type="button"
+              onClick={() => void handleStop()}
+              className="inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-semibold"
+              style={{ borderColor: palette.error, color: palette.error, backgroundColor: palette.editorBg }}
+            >
+              <Square className="h-3 w-3 fill-current" />
+              Stop
+            </button>
+          )}
+
+          {problemId && (
+            <button
+              type="button"
+              onClick={() => void handleSubmit()}
+              disabled={!compilerStatus.canExecute || running || submitting || isSuspended}
+              className="inline-flex items-center gap-1 rounded px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
+              style={{ backgroundColor: palette.success }}
+            >
+              <Send className="h-3.5 w-3.5" />
+              Submit
+            </button>
+          )}
+
+          {allowAi && (
+            <button
+              type="button"
+              onClick={() => setAiOpen((o) => !o)}
+              className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
+              style={{
+                borderColor: aiOpen ? palette.accent : palette.border,
+                backgroundColor: palette.editorBg,
+              }}
+            >
+              <Bot className="h-3.5 w-3.5 text-[#FF6D24]" />
+              <span className="hidden lg:inline">AI</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="inline-flex items-center rounded border p-1.5 hover:border-[#FF6D24]"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+            aria-label="Toggle light/dark theme"
+          >
+            {themeMode === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((o) => !o)}
+            className="inline-flex items-center rounded border p-1.5 hover:border-[#FF6D24]"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+            aria-label="Editor settings"
+          >
+            <Settings2 className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFullscreen((f) => !f)}
+            className="inline-flex items-center rounded border p-1.5 hover:border-[#FF6D24]"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+            aria-label="Toggle fullscreen"
+          >
+            {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          </button>
+        </div>
+
+        {settingsOpen && (
+          <div
+            className="absolute right-2 top-10 z-30 w-56 space-y-2 rounded border p-3 text-xs shadow-lg"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+          >
+            <label className="flex items-center justify-between cursor-pointer">
+              <span>Word Wrap</span>
+              <input
+                type="checkbox"
+                checked={wordWrap}
+                onChange={(e) => setWordWrap(e.target.checked)}
+              />
+            </label>
+            <label className="flex items-center justify-between cursor-pointer">
+              <span>Status Bar</span>
+              <input
+                type="checkbox"
+                checked={bottomBarOpen}
+                onChange={(e) => setBottomBarOpen(e.target.checked)}
+              />
+            </label>
+          </div>
+        )}
+      </div>
+
+      {/* Non-blocking compiler status notice when unavailable */}
+      {!compilerStatus.canExecute && compilerStatus.state !== "Checking" && (
+        <div
+          className="flex items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
+          style={{ borderColor: palette.border, backgroundColor: palette.surface, color: palette.muted }}
+        >
+          <span>{compilerStatus.message}</span>
+          <button
+            type="button"
+            onClick={compilerStatus.retryNow}
+            className="font-semibold text-[#FF6D24] hover:underline"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Main Split Workspace */}
+      <div
+        ref={splitContainerRef}
+        className="flex flex-1 flex-col overflow-hidden lg:flex-row"
+      >
+        {/* Editor Pane */}
+        <div className="min-h-[260px] flex-1 overflow-hidden">
+          <CodeEditorPane
+            language={language}
+            value={code}
+            onChange={handleCodeChange}
+            themeMode={themeMode}
+            fontSize={fontSize}
+            wordWrap={wordWrap}
+            readOnly={isSuspended}
+            allowClipboard={!isRestricted || policy?.allowClipboard !== false}
+            onRunShortcut={() => void handleRun()}
+            onSaveShortcut={handleManualSave}
+          />
+        </div>
+
+        {/* Desktop Drag Handle */}
+        <div
+          onMouseDown={() => {
+            draggingRef.current = true;
+          }}
+          className="hidden w-1 cursor-col-resize transition hover:bg-[#FF6D24] lg:block"
+          style={{ backgroundColor: palette.border }}
+          aria-hidden="true"
+        />
+
+        {/* Execution Panel */}
+        <div
+          className="flex h-[42%] flex-col border-t lg:h-auto lg:border-t-0"
+          style={{
+            borderColor: palette.border,
+            backgroundColor: palette.editorBg,
+            width: typeof window !== "undefined" && window.innerWidth >= 1024 ? `${panelWidthPct}%` : "100%",
+          }}
+        >
+          {/* Execution Tabs */}
+          <div
+            className="flex items-center justify-between border-b px-2"
+            style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+          >
+            <div className="flex overflow-x-auto text-xs">
+              {(
+                [
+                  { id: "output", label: "Output" },
+                  { id: "input", label: "Custom Input" },
+                  { id: "tests", label: "Test Cases" },
+                  { id: "problems", label: "Problems" },
+                  { id: "history", label: "History" },
+                  { id: "graphs", label: `Graphs${artifacts.length ? ` (${artifacts.length})` : ""}` },
+                ] as { id: ExecTab; label: string }[]
+              ).map((tab) => (
                 <button
-                  key={qa.label}
+                  key={tab.id}
                   type="button"
-                  disabled={aiLoading}
-                  onClick={() => sendAiPrompt(qa.prompt)}
-                  className="rounded-xl border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-secondary/70 transition-colors"
+                  onClick={() => setActiveTab(tab.id)}
+                  className="whitespace-nowrap border-b-2 px-2.5 py-2 text-[11px] font-medium transition"
+                  style={{
+                    borderColor: activeTab === tab.id ? palette.accent : "transparent",
+                    color: activeTab === tab.id ? palette.text : palette.muted,
+                  }}
                 >
-                  {qa.label}
+                  {tab.label}
                 </button>
               ))}
             </div>
 
-            <div className="flex-1 overflow-y-auto p-3 space-y-2.5 min-h-[200px] max-h-[420px]">
-              {aiMessages.length === 0 ? (
-                <p className="text-xs text-muted-foreground text-center py-8">
-                  Use a quick action above or ask a programming question below.
-                </p>
-              ) : (
-                aiMessages.map((m, idx) => (
-                  <div
-                    key={idx}
-                    className={`rounded-xl p-3 text-xs whitespace-pre-wrap ${
-                      m.role === "user"
-                        ? "bg-accent/15 text-foreground ml-6"
-                        : "bg-muted/40 border border-border mr-2"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="font-semibold text-[10px] uppercase tracking-wider text-muted-foreground">
-                        {m.role === "user" ? "You" : "AI Tutor"}
-                      </span>
-                      {m.role === "assistant" && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard.writeText(m.text);
-                            setCopiedIdx(idx);
-                            setTimeout(() => setCopiedIdx(null), 1500);
-                          }}
-                          className="text-muted-foreground hover:text-foreground"
-                          title="Copy response"
-                        >
-                          {copiedIdx === idx ? (
-                            <Check className="h-3 w-3 text-emerald-600" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
-                          )}
-                        </button>
-                      )}
-                    </div>
-                    {m.text}
-                  </div>
-                ))
-              )}
-              {aiLoading && (
-                <p className="text-xs text-muted-foreground animate-pulse">Generating response...</p>
-              )}
-            </div>
+            {activeTab === "output" && (
+              <div className="flex items-center gap-1 pl-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const textToCopy = [execResult?.stdout, execResult?.stderr, execResult?.compileOutput, execError]
+                      .filter(Boolean)
+                      .join("\n");
+                    if (!textToCopy) return;
+                    void navigator.clipboard.writeText(textToCopy);
+                    setCopiedOutput(true);
+                    window.setTimeout(() => setCopiedOutput(false), 1200);
+                  }}
+                  className="rounded p-1 hover:text-[#FF6D24]"
+                  aria-label="Copy output"
+                >
+                  {copiedOutput ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExecResult(null);
+                    setExecError(null);
+                    setExecState("Ready");
+                  }}
+                  className="rounded p-1 hover:text-[#FF6D24]"
+                  aria-label="Clear terminal"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                sendAiPrompt(aiInput);
-              }}
-              className="border-t border-border p-3 flex gap-2"
-            >
-              <Textarea
-                value={aiInput}
-                onChange={(e) => setAiInput(e.target.value)}
-                placeholder="Ask about your code or error..."
-                rows={2}
-                className="text-xs rounded-xl resize-none"
+          {/* Tab Body */}
+          <div className="flex-1 overflow-y-auto p-3 text-xs">
+            {activeTab === "output" && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2" style={{ borderColor: palette.border }}>
+                  <span className="font-semibold" style={{ color: execError ? palette.error : palette.text }}>
+                    {execState}
+                  </span>
+                  <div className="flex items-center gap-3 font-mono text-[11px]" style={{ color: palette.muted }}>
+                    {typeof execResult?.executionTimeMs === "number" && <span>{execResult.executionTimeMs} ms</span>}
+                    {typeof execResult?.memoryUsedKb === "number" && execResult.memoryUsedKb > 0 && (
+                      <span>{execResult.memoryUsedKb} KB</span>
+                    )}
+                    {typeof execResult?.exitCode === "number" && <span>exit {execResult.exitCode}</span>}
+                    {typeof execResult?.queuePosition === "number" && <span>queue #{execResult.queuePosition}</span>}
+                  </div>
+                </div>
+
+                {execError && (
+                  <pre className="whitespace-pre-wrap rounded border p-2.5 font-mono text-xs" style={{ borderColor: palette.error, color: palette.error }}>
+                    {execError}
+                  </pre>
+                )}
+
+                {execResult?.compileOutput && (
+                  <div>
+                    <div className="mb-1 text-[11px] font-semibold" style={{ color: palette.error }}>
+                      Compilation Output
+                    </div>
+                    <pre className="whitespace-pre-wrap rounded border p-2.5 font-mono text-xs" style={{ borderColor: palette.border, backgroundColor: palette.surface }}>
+                      {execResult.compileOutput}
+                    </pre>
+                  </div>
+                )}
+
+                {execResult?.stdout && (
+                  <div>
+                    <div className="mb-1 text-[11px] font-semibold" style={{ color: palette.muted }}>
+                      Standard Output
+                    </div>
+                    <pre className="whitespace-pre-wrap rounded border p-2.5 font-mono text-xs" style={{ borderColor: palette.border, backgroundColor: palette.surface }}>
+                      {execResult.stdout}
+                    </pre>
+                  </div>
+                )}
+
+                {execResult?.stderr && (
+                  <div>
+                    <div className="mb-1 text-[11px] font-semibold" style={{ color: palette.error }}>
+                      Standard Error
+                    </div>
+                    <pre className="whitespace-pre-wrap rounded border p-2.5 font-mono text-xs" style={{ borderColor: palette.error, backgroundColor: palette.surface }}>
+                      {execResult.stderr}
+                    </pre>
+                  </div>
+                )}
+
+                {!execResult && !execError && (
+                  <p style={{ color: palette.muted }}>
+                    Press <strong>Run Code</strong> or <kbd className="rounded border px-1 py-0.5 text-[10px]">Ctrl+Enter</kbd> to execute.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {activeTab === "input" && (
+              <div className="space-y-2">
+                <label className="block text-[11px] font-medium" style={{ color: palette.muted }}>
+                  Standard Input (stdin)
+                </label>
+                <textarea
+                  value={stdin}
+                  onChange={(e) => setStdin(e.target.value)}
+                  rows={8}
+                  placeholder="Enter custom input passed to stdin..."
+                  className="w-full rounded border p-2.5 font-mono text-xs outline-none focus:border-[#FF6D24]"
+                  style={{ borderColor: palette.border, backgroundColor: palette.surface, color: palette.text }}
+                />
+              </div>
+            )}
+
+            {activeTab === "tests" && (
+              <div className="space-y-2">
+                {Array.isArray(execResult?.testResults) && execResult.testResults.length > 0 ? (
+                  execResult.testResults.map((tr: any, i: number) => (
+                    <div key={i} className="rounded border p-2.5" style={{ borderColor: palette.border, backgroundColor: palette.surface }}>
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold">Test Case #{i + 1}</span>
+                        <span style={{ color: tr.passed ? palette.success : palette.error }}>
+                          {tr.passed ? "Passed" : tr.status || "Failed"}
+                        </span>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <p style={{ color: palette.muted }}>
+                    {problemId
+                      ? "Submit your solution to evaluate sample and hidden test cases."
+                      : "Open a practice or lab problem to run structured test cases."}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {activeTab === "problems" && (
+              <div className="space-y-2">
+                {problem ? (
+                  <>
+                    <h3 className="text-sm font-semibold">{problem.title}</h3>
+                    <p className="whitespace-pre-wrap leading-relaxed" style={{ color: palette.muted }}>
+                      {problem.description}
+                    </p>
+                  </>
+                ) : (
+                  <div className="space-y-2">
+                    <p style={{ color: palette.muted }}>
+                      You are in free Practice Sandbox mode.
+                    </p>
+                    <Link
+                      to="/student/practice"
+                      className="inline-block font-semibold text-[#FF6D24] hover:underline"
+                    >
+                      Browse Practice Problems →
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {activeTab === "history" && (
+              <Suspense fallback={<p style={{ color: palette.muted }}>Loading history...</p>}>
+                <ExecutionHistoryPanel entries={history} themeMode={themeMode} />
+              </Suspense>
+            )}
+
+            {activeTab === "graphs" && (
+              <div className="space-y-3">
+                {artifacts.length === 0 ? (
+                  <p style={{ color: palette.muted }}>
+                    Save a plot using <code>plt.savefig("plot.png")</code> in Python ML to render graphs here.
+                  </p>
+                ) : (
+                  artifacts.map((art, i) => (
+                    <div key={i} className="rounded border p-2" style={{ borderColor: palette.border, backgroundColor: "#FFFFFF" }}>
+                      <img
+                        src={`data:${art.mimeType || "image/png"};base64,${art.base64}`}
+                        alt={art.filename || `Graph ${i + 1}`}
+                        className="max-h-72 w-full object-contain"
+                      />
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Lazy AI Assistant Drawer */}
+        {allowAi && aiOpen && (
+          <div className="h-[40%] w-full lg:h-auto lg:w-80">
+            <Suspense fallback={<div className="p-3 text-xs">Loading AI Assistant...</div>}>
+              <AiAssistantDrawer
+                language={language}
+                code={code}
+                errorContext={execError || execResult?.stderr || execResult?.compileOutput || ""}
+                themeMode={themeMode}
+                onClose={() => setAiOpen(false)}
               />
-              <Button type="submit" variant="orange" size="sm" disabled={aiLoading || !aiInput.trim()}>
-                Ask
-              </Button>
-            </form>
-          </aside>
+            </Suspense>
+          </div>
         )}
       </div>
 
-      {isSuspended && (
-        <div className="rounded-2xl border border-destructive/40 bg-destructive/10 p-4 flex items-center gap-3 text-xs text-destructive">
-          <ShieldAlert className="h-5 w-5 shrink-0" />
-          <span>
-            This assessment session is suspended due to repeated integrity violations. Only authorized Faculty or HOD can reactivate your session.
-          </span>
+      {/* Collapsible Bottom Terminal / Status Strip */}
+      <div
+        className="flex items-center justify-between border-t px-3 py-1 text-[11px]"
+        style={{ borderColor: palette.border, backgroundColor: palette.surface, color: palette.muted }}
+      >
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setBottomBarOpen((o) => !o)}
+            className="inline-flex items-center gap-1 font-medium hover:text-[#FF6D24]"
+          >
+            <Terminal className="h-3 w-3" />
+            <span>{execState}</span>
+            {bottomBarOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
+          </button>
+          {bottomBarOpen && savedAt && <span>Autosaved {savedAt}</span>}
         </div>
-      )}
+        {bottomBarOpen && (
+          <div className="flex items-center gap-3 font-mono">
+            <span>
+              Containers: {compilerStatus.activeContainers}/{compilerStatus.maxConcurrentContainers}
+            </span>
+            <span>Ctrl+Enter: Run</span>
+            <span>Ctrl+S: Save</span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

@@ -93,7 +93,17 @@ export function createApp(): AppWithIO {
   app.set("io", io);
 
   // ---- Middleware ----
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+          "worker-src": ["'self'", "blob:"],
+          "img-src": ["'self'", "data:", "blob:"],
+        },
+      },
+    })
+  );
   app.use(compression());
   // Allow the configured CORS_ORIGIN plus any http://localhost:* origin
   // (Vite dev server may pick a different port if 5173 is occupied).
@@ -243,8 +253,17 @@ forumRoutes.forEach(({ method, path, handler }) => {
   // ---- Frontend (built Vite SPA served from the same origin) ----
   const clientDist = path.resolve(__dirname, "../../client/dist");
   if (fs.existsSync(path.join(clientDist, "index.html"))) {
+    app.use(
+      "/assets",
+      express.static(path.join(clientDist, "assets"), {
+        index: false,
+        maxAge: "1y",
+        immutable: true,
+      })
+    );
     app.use(express.static(clientDist, { index: false, maxAge: "1h" }));
     app.get(/^\/(?!api\/|api-docs|socket\.io|health|ready).*/, (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
       res.sendFile(path.join(clientDist, "index.html"));
     });
   }

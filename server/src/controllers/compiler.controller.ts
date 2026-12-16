@@ -16,6 +16,8 @@ import { getExecutionProvider } from "@/services/compiler/execution-router";
 import { enqueueSubmissionProcessing } from "@/services/submission.service";
 import { getSubmissionQueue } from "@/queues/connection";
 import { AuthRequest } from "@/middleware/auth";
+import jwt from "jsonwebtoken";
+import { env } from "@/config/env";
 
 const runCodeSchema = z.object({
   problemId: z.string().uuid("Invalid problem ID").optional(),
@@ -42,13 +44,50 @@ const getSubmissionSchema = z.object({
 // Prevent duplicate identical submissions within 5 seconds
 const recentRuns = new Map<string, number>();
 
-export async function compilerHealth(_req: Request, res: Response, next: NextFunction) {
+export async function compilerHealth(req: Request, res: Response, next: NextFunction) {
   try {
     const provider = getExecutionProvider();
     const health = await provider.healthCheck();
+
+    let authorizedForUser = true;
+    const rawAllowlist = process.env.COMPILER_DEMO_ALLOWLIST?.trim();
+    if (rawAllowlist) {
+      const token = req.cookies?.accessToken || req.headers.authorization?.split(" ")[1];
+      if (token) {
+        try {
+          const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as {
+            userId: string;
+            email: string;
+            role: string;
+          };
+          if (decoded.role !== "ADMIN" && decoded.role !== "SUPER_ADMIN") {
+            const allowed = rawAllowlist
+              .split(",")
+              .map((s) => s.trim().toUpperCase())
+              .filter(Boolean);
+            const dbUser = await prisma.user.findUnique({
+              where: { id: decoded.userId },
+              select: { email: true, registrationNumber: true },
+            });
+            const candidates = [
+              decoded.email?.toUpperCase(),
+              dbUser?.email?.toUpperCase(),
+              dbUser?.registrationNumber?.toUpperCase(),
+            ].filter(Boolean) as string[];
+            authorizedForUser = candidates.some((c) => allowed.includes(c));
+          }
+        } catch {
+          // Ignore invalid/expired token on public health endpoint
+        }
+      }
+    }
+
     res.json({
       success: true,
-      data: health,
+      data: {
+        ...health,
+        authorizedForUser,
+      },
     });
   } catch (err) {
     next(err);
@@ -515,6 +554,25 @@ export async function cancelQueuedJobHandler(req: Request, res: Response, next: 
   }
 }
 
+export async function cancelMyQueuedJobHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as AuthRequest;
+    const userId = authReq.user?.id;
+    if (!userId) throw new ApiError("Authentication required", 401);
+    const queue = await getSubmissionQueue();
+    if (!queue) throw new ApiError("Queue unavailable", 503);
+    const job = await queue.getJob(req.params.jobId);
+    if (!job) throw new ApiError("Job not found", 404);
+    if (job.data?.userId !== userId && authReq.user?.role !== "ADMIN" && authReq.user?.role !== "SUPER_ADMIN") {
+      throw new ApiError("Not authorized to cancel this job", 403);
+    }
+    await job.remove();
+    res.json({ success: true, data: { cancelled: req.params.jobId } });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export const compilerController = {
   compilerHealth,
   listLanguages,
@@ -526,4 +584,5 @@ export const compilerController = {
   pauseExecution: pauseExecutionHandler,
   resumeExecution: resumeExecutionHandler,
   cancelQueuedJob: cancelQueuedJobHandler,
+  cancelMyQueuedJob: cancelMyQueuedJobHandler,
 };
