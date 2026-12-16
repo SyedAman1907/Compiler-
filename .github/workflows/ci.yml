@@ -5,6 +5,7 @@ on:
     branches: [main, fix/deploy-build]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 jobs:
   test-and-build:
@@ -129,7 +130,10 @@ jobs:
       - name: Build all 6 Docker compiler runtime images
         run: |
           for lang in c cpp java python javascript ml; do
-            docker build -t "cynex-compiler-${lang}:latest" "./compiler-engine/runtimes/${lang}"
+            docker build \
+              --label "org.opencontainers.image.source=https://github.com/SyedAman1907/Compiler-" \
+              -t "cynex-compiler-${lang}:latest" \
+              "./compiler-engine/runtimes/${lang}"
           done
           docker images "cynex-compiler-*"
 
@@ -138,7 +142,7 @@ jobs:
         run: npx tsx tests/docker.integration.test.ts
 
       - name: Log in to GitHub Container Registry (main branch only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -146,7 +150,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push versioned runtime images to GHCR (main branch only)
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         run: |
           for lang in c cpp java python javascript ml; do
             docker tag "cynex-compiler-${lang}:latest" "ghcr.io/syedaman1907/cynex-compiler-${lang}:${{ github.sha }}"
