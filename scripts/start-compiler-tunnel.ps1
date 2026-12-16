@@ -37,6 +37,7 @@ function Test-TunnelEndpoint([string]$Url) {
 }
 
 # 1. Verify Docker Desktop / Engine
+$ErrorActionPreference = "Continue"
 docker info 2>$null | Out-Null
 if ($LASTEXITCODE -ne 0) {
   $dockerExe = if (Test-Path "E:\Docker\Desktop\Docker Desktop.exe") { "E:\Docker\Desktop\Docker Desktop.exe" } else { "C:\Program Files\Docker\Docker\Docker Desktop.exe" }
@@ -49,6 +50,7 @@ if ($LASTEXITCODE -ne 0) {
   }
   if ($LASTEXITCODE -ne 0) { throw "Docker Engine failed to become ready." }
 }
+$ErrorActionPreference = "Stop"
 
 # 2. Verify 6 compiler runtime images
 $imgs = docker images "cynex-compiler-*" --format "{{.Repository}}"

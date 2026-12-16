@@ -53,7 +53,7 @@ An institutional academic coding, laboratory management, and collaborative learn
 ## Architecture Overview
 
 ```text
-Student → Railway Frontend → Railway Backend → Cloudflare Tunnel → Local Docker Compiler → Execution Result
+Student → Railway Frontend → Railway Backend → Cloudflare Tunnel (or localhost.run SSH Fallback) → Local Docker Compiler → Execution Result
 ```
 
 ```text

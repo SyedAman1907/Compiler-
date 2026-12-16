@@ -79,7 +79,7 @@ export async function listLanguages(_req: Request, res: Response, next: NextFunc
  * POST /api/compiler/run
  * Run code without saving (dry run).
  */
-function assertDemoAllowlisted(authReq: AuthRequest) {
+async function assertDemoAllowlisted(authReq: AuthRequest) {
   const raw = process.env.COMPILER_DEMO_ALLOWLIST?.trim();
   if (!raw) return;
   const role = authReq.user?.role;
@@ -88,9 +88,23 @@ function assertDemoAllowlisted(authReq: AuthRequest) {
     .split(",")
     .map((s) => s.trim().toUpperCase())
     .filter(Boolean);
+
+  let regNo = authReq.user?.registrationNumber || null;
+  let email = authReq.user?.email || null;
+  if (!regNo && authReq.user?.id) {
+    const dbUser = await prisma.user.findUnique({
+      where: { id: authReq.user.id },
+      select: { email: true, registrationNumber: true },
+    });
+    if (dbUser) {
+      email = dbUser.email || email;
+      regNo = dbUser.registrationNumber || regNo;
+    }
+  }
+
   const idCandidates = [
-    authReq.user?.email?.toUpperCase(),
-    authReq.user?.registrationNumber?.toUpperCase(),
+    email?.toUpperCase(),
+    regNo?.toUpperCase(),
   ].filter(Boolean) as string[];
   if (!idCandidates.some((c) => allowed.includes(c))) {
     throw new ApiError(
@@ -109,7 +123,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
     if (!userId) {
       throw new ApiError("Authentication required", 401);
     }
-    assertDemoAllowlisted(authReq);
+    await assertDemoAllowlisted(authReq);
 
     const dedupeKey = crypto
       .createHash("sha256")
@@ -252,7 +266,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
 export async function submitCodeHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const authReq = req as AuthRequest;
-    assertDemoAllowlisted(authReq);
+    await assertDemoAllowlisted(authReq);
     const data = submitCodeSchema.parse(req.body);
     const userId = authReq.user?.id;
 
