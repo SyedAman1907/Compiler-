@@ -11,10 +11,6 @@ import { z } from "zod";
 import { SubmissionStatus, Language } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/middleware/error";
-import {
-  runCode,
-  submitCode,
-} from "@/services/compiler/compiler.service";
 import crypto from "crypto";
 import { getExecutionProvider } from "@/services/compiler/execution-router";
 import { enqueueSubmissionProcessing } from "@/services/submission.service";
@@ -110,7 +106,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
     const provider = getExecutionProvider();
     if (!provider.isConfigured()) {
       throw new ApiError(
-        "Compiler service is not configured. Set RAILWAY_TOKEN to enable Railway Sandboxes.",
+        "Docker compiler engine is not configured. Set COMPILER_ENGINE_URL and COMPILER_ENGINE_API_KEY.",
         503
       );
     }
@@ -128,6 +124,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
         success: true,
         data: {
           provider: outcome.provider,
+          image: outcome.image,
           status: outcome.status,
           stdout: outcome.stdout,
           stderr: outcome.stderr,
@@ -135,6 +132,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
           executionTime: outcome.executionTimeMs,
           memoryUsed: outcome.memoryUsedKb,
           timedOut: outcome.timedOut,
+          artifacts: outcome.artifacts || [],
         },
       });
       return;
@@ -365,6 +363,76 @@ export async function queueStatus(req: Request, res: Response, next: NextFunctio
   }
 }
 
+import { dockerCompiler } from "@/services/compiler/docker.provider";
+import os from "os";
+
+export async function monitoringHandler(_req: Request, res: Response, next: NextFunction) {
+  try {
+    const [engineMetrics, queue] = await Promise.all([
+      dockerCompiler.getMetrics(),
+      getSubmissionQueue(),
+    ]);
+    let queueStats = { available: false, waiting: 0, active: 0, completed: 0, failed: 0 };
+    if (queue) {
+      const [waiting, active, completed, failed] = await Promise.all([
+        queue.getWaitingCount(),
+        queue.getActiveCount(),
+        queue.getCompletedCount(),
+        queue.getFailedCount(),
+      ]);
+      queueStats = { available: true, waiting, active, completed, failed };
+    }
+    const totalMem = os.totalmem();
+    const freeMem = os.freemem();
+    res.json({
+      success: true,
+      data: {
+        engineReachable: Boolean(engineMetrics),
+        engine: engineMetrics,
+        redisQueue: queueStats,
+        host: {
+          cpuCount: os.cpus().length,
+          loadAvg1m: Number(os.loadavg()[0].toFixed(2)),
+          memoryUsedPercent: Math.round(((totalMem - freeMem) / totalMem) * 100),
+        },
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function pauseExecutionHandler(_req: Request, res: Response, next: NextFunction) {
+  try {
+    const data = await dockerCompiler.setPaused(true);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resumeExecutionHandler(_req: Request, res: Response, next: NextFunction) {
+  try {
+    const data = await dockerCompiler.setPaused(false);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function cancelQueuedJobHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const queue = await getSubmissionQueue();
+    if (!queue) throw new ApiError("Queue unavailable", 503);
+    const job = await queue.getJob(req.params.jobId);
+    if (!job) throw new ApiError("Job not found", 404);
+    await job.remove();
+    res.json({ success: true, data: { cancelled: req.params.jobId } });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export const compilerController = {
   compilerHealth,
   listLanguages,
@@ -372,4 +440,8 @@ export const compilerController = {
   submitCode: submitCodeHandler,
   getSubmission,
   queueStatus,
+  monitoring: monitoringHandler,
+  pauseExecution: pauseExecutionHandler,
+  resumeExecution: resumeExecutionHandler,
+  cancelQueuedJob: cancelQueuedJobHandler,
 };

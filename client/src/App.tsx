@@ -35,6 +35,12 @@ const MyProfile = lazy(() =>
   import("@/pages/student/MyProfile").then((m) => ({ default: m.MyProfile }))
 );
 
+const HodCompilerMonitoringPage = lazy(() =>
+  import("@/features/admin/HodCompilerMonitoring").then((m) => ({
+    default: m.HodCompilerMonitoringPage,
+  }))
+);
+
 // Lazy-loaded Discussions & Shared pages
 const DiscussionFeed = lazy(() =>
   import("@/pages/discussions/Feed").then((m) => ({ default: m.DiscussionFeed }))
@@ -215,6 +221,7 @@ const router = createBrowserRouter([
               { path: "/admin/academic", element: <AdminImport /> },
               { path: "/admin/student-allocations", element: <HodAllocationsPage /> },
               { path: "/admin/live-labs", element: <AdminLiveLabs /> },
+              { path: "/admin/compiler-monitoring", element: <HodCompilerMonitoringPage /> },
               { path: "/admin/lab-records", element: <HodLabRecordsPage /> },
               { path: "/admin/questions", element: <AdminQuestionBank /> },
               { path: "/admin/contests", element: <AdminContests /> },

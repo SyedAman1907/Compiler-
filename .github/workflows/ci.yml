@@ -40,7 +40,9 @@ jobs:
       DOB_PEPPER: test-dob-pepper-at-least-16-chars
       CLIENT_URL: http://localhost:5173
       APP_TIMEZONE: Asia/Kolkata
-      COMPILER_PROVIDER: railway-sandbox
+      COMPILER_PROVIDER: docker
+      COMPILER_ENGINE_URL: http://127.0.0.1:4000
+      COMPILER_ENGINE_API_KEY: ci-test-internal-compiler-key-32chars
       COMPILER_EXECUTION_ENABLED: "false"
 
     steps:
@@ -58,6 +60,9 @@ jobs:
 
       - name: Generate Prisma Client
         run: npm run db:generate
+
+      - name: Validate Prisma schema
+        run: npx prisma validate --schema=server/prisma/schema.prisma
 
       - name: Push Prisma schema (isolated CI database)
         run: npx prisma db push --schema=server/prisma/schema.prisma --skip-generate
@@ -87,3 +92,61 @@ jobs:
           done
           curl -fsS http://127.0.0.1:5055/health | grep -q '"status":"ok"'
           curl -fsS http://127.0.0.1:5055/ | grep -qi '<!doctype html'
+
+  docker-compiler-engine:
+    runs-on: ubuntu-latest
+    env:
+      COMPILER_ENGINE_API_KEY: ci-test-internal-compiler-key-32chars
+      COMPILER_EXECUTION_ENABLED: "false"
+      COMPILER_MAX_CONCURRENT_CONTAINERS: "2"
+      COMPILER_RUN_TIMEOUT_MS: "5000"
+      COMPILER_COMPILE_TIMEOUT_MS: "15000"
+      COMPILER_MEMORY_LIMIT_MB: "256"
+      COMPILER_ML_MEMORY_LIMIT_MB: "512"
+      COMPILER_MAX_OUTPUT_BYTES: "65536"
+      COMPILER_MAX_PROCESSES: "64"
+      COMPILER_NETWORK_DISABLED: "true"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install & build compiler-engine
+        working-directory: ./compiler-engine
+        run: |
+          npm install
+          npm run typecheck
+          npm run build
+
+      - name: Build all 6 Docker compiler runtime images
+        run: |
+          for lang in c cpp java python javascript ml; do
+            docker build -t "cynex-compiler-${lang}:latest" "./compiler-engine/runtimes/${lang}"
+          done
+          docker images "cynex-compiler-*"
+
+      - name: Run Docker compiler execution & security isolation tests
+        working-directory: ./compiler-engine
+        run: npx tsx tests/docker.integration.test.ts
+
+      - name: Log in to GitHub Container Registry (main branch only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push versioned runtime images to GHCR (main branch only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          for lang in c cpp java python javascript ml; do
+            docker tag "cynex-compiler-${lang}:latest" "ghcr.io/syedaman1907/cynex-compiler-${lang}:${{ github.sha }}"
+            docker tag "cynex-compiler-${lang}:latest" "ghcr.io/syedaman1907/cynex-compiler-${lang}:latest"
+            docker push "ghcr.io/syedaman1907/cynex-compiler-${lang}:${{ github.sha }}"
+            docker push "ghcr.io/syedaman1907/cynex-compiler-${lang}:latest"
+          done

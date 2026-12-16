@@ -8,8 +8,15 @@ export interface ExecutionRequest {
   memoryLimitMb?: number;
 }
 
+export interface ExecutionArtifact {
+  filename: string;
+  mimeType: string;
+  base64: string;
+}
+
 export interface ExecutionOutcome {
-  provider: "railway-sandbox" | "piston";
+  provider: "docker";
+  image?: string;
   status: SubmissionStatus;
   stdout: string;
   stderr: string;
@@ -18,18 +25,22 @@ export interface ExecutionOutcome {
   timedOut: boolean;
   executionTimeMs: number;
   memoryUsedKb: number;
+  artifacts?: ExecutionArtifact[];
 }
 
 export interface ProviderHealth {
   healthy: boolean;
-  provider: "railway-sandbox" | "piston";
+  provider: "docker";
   configured: boolean;
   languages: string[];
   message?: string;
+  dockerConnected?: boolean;
+  availableImages?: string[];
+  executionEnabled?: boolean;
 }
 
 export interface CodeExecutionProvider {
-  readonly name: "railway-sandbox" | "piston";
+  readonly name: "docker";
   isConfigured(): boolean;
   healthCheck(): Promise<ProviderHealth>;
   execute(req: ExecutionRequest): Promise<ExecutionOutcome>;
