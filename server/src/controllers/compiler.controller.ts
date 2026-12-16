@@ -106,7 +106,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
     const provider = getExecutionProvider();
     if (!provider.isConfigured()) {
       throw new ApiError(
-        "Docker compiler engine is not configured. Set COMPILER_ENGINE_URL and COMPILER_ENGINE_API_KEY.",
+        "Compiler execution is temporarily unavailable. Please try again later.",
         503
       );
     }

@@ -1,4 +1,5 @@
 import { SubmissionStatus } from "@prisma/client";
+import { ApiError } from "../../middleware/error";
 import type {
   CodeExecutionProvider,
   ExecutionOutcome,
@@ -93,10 +94,10 @@ export class DockerCompilerProvider implements CodeExecutionProvider {
 
   async execute(req: ExecutionRequest): Promise<ExecutionOutcome> {
     if (!this.isConfigured()) {
-      throw new Error("Docker compiler engine is not configured.");
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
     }
     if (!isKillSwitchEnabled()) {
-      throw new Error("Code execution is disabled (COMPILER_EXECUTION_ENABLED is false).");
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
     }
 
     const res = await fetch(`${getEngineUrl()}/execute`, {
@@ -107,6 +108,10 @@ export class DockerCompilerProvider implements CodeExecutionProvider {
       },
       body: JSON.stringify(req),
     });
+
+    if (res.status === 503) {
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
+    }
 
     const json = (await res.json()) as { success?: boolean; data?: any; error?: string };
     if (!res.ok || !json?.success || !json?.data) {

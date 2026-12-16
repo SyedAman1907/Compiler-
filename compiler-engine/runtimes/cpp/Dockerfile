@@ -1,6 +1,7 @@
-FROM gcc:14-bookworm
+FROM alpine:3.21
 
-RUN groupadd -g 10001 runner && useradd -u 10001 -g 10001 -m -s /bin/sh runner \
+RUN apk add --no-cache g++ musl-dev \
+    && addgroup -g 10001 runner && adduser -D -u 10001 -G runner runner \
     && mkdir -p /workspace && chown runner:runner /workspace
 
 WORKDIR /workspace
