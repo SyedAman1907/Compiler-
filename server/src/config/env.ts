@@ -7,7 +7,7 @@ dotenv.config({ path: resolve(__dirname, "../../.env") });
 
 const envSchema = z.object({
   NODE_ENV: z.string().default("development"),
-  PORT: z.string().transform((v) => parseInt(v, 10) || 5000),
+  PORT: z.string().default("5000").transform((v) => parseInt(v, 10) || 5000),
   CLIENT_URL: z.string().url().optional(),
   DATABASE_URL: z.string().url("DATABASE_URL must be a valid PostgreSQL connection string"),
   REDIS_URL: z.string().url().optional(),
@@ -30,18 +30,22 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   COOKIE_SECURE: z.string().default("false").transform((v) => v === "true"),
 
-  // --- Compiler (Railway Sandboxes / optional Piston) ---
-  COMPILER_PROVIDER: z.string().default("railway-sandbox"),
-  RAILWAY_TOKEN: z.string().optional(),
-  RAILWAY_API_TOKEN: z.string().optional(),
-  RAILWAY_ENVIRONMENT_ID: z.string().optional(),
-  PISTON_API_URL: z.string().url().optional(),
+  // --- Compiler (Independent Docker Execution Engine) ---
+  COMPILER_PROVIDER: z.string().default("docker"),
+  COMPILER_ENGINE_URL: z.string().url().default("http://localhost:4000"),
+  COMPILER_ENGINE_API_KEY: z.string().optional(),
+  COMPILER_EXECUTION_ENABLED: z.string().default("false").transform((v) => v === "true"),
+  COMPILER_MAX_CONCURRENT_CONTAINERS: z.string().default("2").transform((v) => parseInt(v, 10) || 2),
   COMPILER_TIMEOUT_MS: z.string().default("20000").transform((v) => parseInt(v, 10) || 20000),
   COMPILER_WORKER_CONCURRENCY: z.string().default("2").transform((v) => parseInt(v, 10) || 2),
   COMPILER_MAX_SOURCE_BYTES: z.string().default("65536").transform((v) => parseInt(v, 10) || 65536),
-  COMPILER_RUN_TIMEOUT_MS: z.string().default("3000").transform((v) => parseInt(v, 10) || 3000),
-  COMPILER_COMPILE_TIMEOUT_MS: z.string().default("10000").transform((v) => parseInt(v, 10) || 10000),
+  COMPILER_RUN_TIMEOUT_MS: z.string().default("5000").transform((v) => parseInt(v, 10) || 5000),
+  COMPILER_COMPILE_TIMEOUT_MS: z.string().default("15000").transform((v) => parseInt(v, 10) || 15000),
   COMPILER_MEMORY_LIMIT_MB: z.string().default("256").transform((v) => parseInt(v, 10) || 256),
+  COMPILER_ML_MEMORY_LIMIT_MB: z.string().default("512").transform((v) => parseInt(v, 10) || 512),
+  COMPILER_MAX_OUTPUT_BYTES: z.string().default("65536").transform((v) => parseInt(v, 10) || 65536),
+  COMPILER_MAX_PROCESSES: z.string().default("64").transform((v) => parseInt(v, 10) || 64),
+  COMPILER_NETWORK_DISABLED: z.string().default("true").transform((v) => v !== "false"),
 });
 
 export const env = envSchema.parse(process.env);
@@ -60,9 +64,9 @@ export function validateRequiredSecrets() {
       `Missing required environment variables: ${missing.join(", ")}. Copy .env.example to .env and fill in the values.`
     );
   }
-  if (!env.RAILWAY_TOKEN && !env.RAILWAY_API_TOKEN && !env.PISTON_API_URL) {
+  if (!env.COMPILER_ENGINE_API_KEY) {
     console.warn(
-      "[WARN] Neither RAILWAY_TOKEN nor PISTON_API_URL is set. Code execution will be unavailable."
+      "[WARN] COMPILER_ENGINE_API_KEY is not set. Docker compiler execution will be unavailable."
     );
   }
   if (!env.GEMINI_API_KEY && !env.GROQ_API_KEY) {

@@ -1,0 +1,179 @@
+import { SubmissionStatus } from "@prisma/client";
+import { ApiError } from "../../middleware/error";
+import type {
+  CodeExecutionProvider,
+  ExecutionOutcome,
+  ExecutionRequest,
+  ProviderHealth,
+} from "./provider";
+
+const SUPPORTED_LANGUAGES = ["c", "c++", "java", "python", "javascript"];
+
+function getEngineUrl(): string {
+  return (process.env.COMPILER_ENGINE_URL || "http://localhost:4000").replace(/\/$/, "");
+}
+
+function getApiKey(): string {
+  return process.env.COMPILER_ENGINE_API_KEY || "";
+}
+
+function isKillSwitchEnabled(): boolean {
+  return process.env.COMPILER_EXECUTION_ENABLED === "true";
+}
+
+export class DockerCompilerProvider implements CodeExecutionProvider {
+  readonly name = "docker" as const;
+
+  isConfigured(): boolean {
+    return Boolean(getEngineUrl() && getApiKey());
+  }
+
+  async healthCheck(): Promise<ProviderHealth> {
+    if (!this.isConfigured()) {
+      return {
+        healthy: false,
+        provider: this.name,
+        configured: false,
+        languages: [],
+        message: "COMPILER_ENGINE_URL or COMPILER_ENGINE_API_KEY is not configured.",
+        dockerConnected: false,
+        availableImages: [],
+        executionEnabled: false,
+      };
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4000);
+      const res = await fetch(`${getEngineUrl()}/health`, {
+        signal: controller.signal,
+      }).finally(() => clearTimeout(timer));
+
+      if (!res.ok) {
+        return {
+          healthy: false,
+          provider: this.name,
+          configured: true,
+          languages: [],
+          message: `Compiler engine health check failed (${res.status})`,
+          dockerConnected: false,
+          availableImages: [],
+          executionEnabled: false,
+        };
+      }
+
+      const json = (await res.json()) as { data?: any };
+      const data = json?.data || {};
+      const healthy = Boolean(data.healthy && data.dockerConnected);
+
+      return {
+        healthy,
+        provider: this.name,
+        configured: true,
+        languages: healthy ? SUPPORTED_LANGUAGES : [],
+        dockerConnected: Boolean(data.dockerConnected),
+        availableImages: Array.isArray(data.availableImages) ? data.availableImages : [],
+        executionEnabled: Boolean(data.executionEnabled && isKillSwitchEnabled()),
+        message: healthy
+          ? "Docker compiler engine connected"
+          : data.error || "Docker daemon or runtime images unavailable",
+      };
+    } catch (err: any) {
+      return {
+        healthy: false,
+        provider: this.name,
+        configured: true,
+        languages: [],
+        dockerConnected: false,
+        availableImages: [],
+        executionEnabled: false,
+        message: err?.message || "Docker compiler engine unreachable",
+      };
+    }
+  }
+
+  async execute(req: ExecutionRequest): Promise<ExecutionOutcome> {
+    if (!this.isConfigured()) {
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
+    }
+    if (!isKillSwitchEnabled()) {
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
+    }
+
+    const res = await fetch(`${getEngineUrl()}/execute`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-compiler-api-key": getApiKey(),
+      },
+      body: JSON.stringify(req),
+    });
+
+    if (res.status === 503) {
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
+    }
+
+    const json = (await res.json()) as { success?: boolean; data?: any; error?: string };
+    if (!res.ok || !json?.success || !json?.data) {
+      return {
+        provider: this.name,
+        status: SubmissionStatus.SYSTEM_ERROR,
+        stdout: "",
+        stderr: json?.error || `Compiler engine error (${res.status})`,
+        compileOutput: null,
+        exitCode: -1,
+        timedOut: false,
+        executionTimeMs: 0,
+        memoryUsedKb: 0,
+      };
+    }
+
+    const d = json.data;
+    const statusMap: Record<string, SubmissionStatus> = {
+      ACCEPTED: SubmissionStatus.ACCEPTED,
+      WRONG_ANSWER: SubmissionStatus.WRONG_ANSWER,
+      COMPILATION_ERROR: SubmissionStatus.COMPILATION_ERROR,
+      RUNTIME_ERROR: SubmissionStatus.RUNTIME_ERROR,
+      TIME_LIMIT_EXCEEDED: SubmissionStatus.TIME_LIMIT_EXCEEDED,
+      MEMORY_LIMIT_EXCEEDED: SubmissionStatus.MEMORY_LIMIT_EXCEEDED,
+      OUTPUT_LIMIT_EXCEEDED: SubmissionStatus.RUNTIME_ERROR,
+      SYSTEM_ERROR: SubmissionStatus.SYSTEM_ERROR,
+    };
+
+    return {
+      provider: this.name,
+      image: d.image,
+      status: statusMap[d.status] || SubmissionStatus.SYSTEM_ERROR,
+      stdout: d.stdout || "",
+      stderr: d.stderr || "",
+      compileOutput: d.compileOutput || null,
+      exitCode: d.exitCode ?? null,
+      timedOut: Boolean(d.timedOut),
+      executionTimeMs: Number(d.executionTimeMs || 0),
+      memoryUsedKb: Number(d.memoryUsedKb || 0),
+      artifacts: Array.isArray(d.artifacts) ? d.artifacts : undefined,
+    };
+  }
+
+  async getMetrics(): Promise<any> {
+    if (!this.isConfigured()) return null;
+    const res = await fetch(`${getEngineUrl()}/metrics`, {
+      headers: { "x-compiler-api-key": getApiKey() },
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { data?: any };
+    return json?.data || null;
+  }
+
+  async setPaused(paused: boolean): Promise<any> {
+    if (!this.isConfigured()) throw new Error("Docker compiler engine is not configured.");
+    const res = await fetch(`${getEngineUrl()}/${paused ? "pause" : "resume"}`, {
+      method: "POST",
+      headers: { "x-compiler-api-key": getApiKey() },
+    });
+    const json = (await res.json()) as { data?: any };
+    return json?.data || null;
+  }
+}
+
+export const dockerCompiler = new DockerCompilerProvider();

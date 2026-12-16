@@ -10,6 +10,7 @@ build/
 
 # Environment files
 .env
+**/.env
 .env.*
 !.env.example
 .env.local
@@ -44,13 +45,19 @@ coverage/
 # OS
 Thumbs.db
 
-# Sensitive Data, Student Uploads, Backups & Generated PDFs
+# Sensitive Data, Student Uploads, Backups, Keys, Docker Disks & Generated PDFs
 *.xlsx
 *.xls
 *.csv
 *.pdf
 *.dump
 *.bak
+*.vhdx
+*.exe
+*.key
+*.pem
+*.pub
+id_rsa*
 backups/
 storage/
 uploads/

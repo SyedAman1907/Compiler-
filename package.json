@@ -22,10 +22,14 @@
     "typecheck": "npm run --prefix server typecheck && npm run --prefix client typecheck",
     "start:server": "npm run --prefix server start",
     "start:client": "npm run --prefix client preview",
-    "compiler:start": "pwsh -Command \".\\compiler-engine\\scripts\\start-piston.ps1\"",
-    "compiler:stop": "pwsh -Command \".\\compiler-engine\\scripts\\stop-piston.ps1\"",
-    "compiler:health": "pwsh -Command \".\\compiler-engine\\scripts\\health-piston.ps1\"",
-    "compiler:test": "pwsh -Command \".\\compiler-engine\\scripts\\test-piston.ps1\"",
+    "compiler:start": "pwsh -File .\\scripts\\docker-start.ps1",
+    "compiler:stop": "pwsh -File .\\scripts\\docker-stop.ps1",
+    "compiler:health": "pwsh -File .\\scripts\\docker-health.ps1",
+    "compiler:test": "npm run --prefix compiler-engine test",
+    "docker:build": "pwsh -File .\\scripts\\docker-build.ps1",
+    "docker:start": "pwsh -File .\\scripts\\docker-start.ps1",
+    "docker:stop": "pwsh -File .\\scripts\\docker-stop.ps1",
+    "docker:health": "pwsh -File .\\scripts\\docker-health.ps1",
     "worker": "npm run --prefix server start"
   },
   "devDependencies": {

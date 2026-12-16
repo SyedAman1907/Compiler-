@@ -14,9 +14,18 @@ An institutional academic coding, laboratory management, and collaborative learn
   - Centralized `assessmentPolicy.service.ts` enforces mode rules from the backend session and active schedules.
   - **Practice Mode**: Unrestricted learning (copy/paste, tab switching, AI Assistant, discussions, no violation tracking).
   - **Lab & Contest Modes**: AI Assistant and solution discussions disabled at backend (`403`) and UI levels, registration number watermark, session timer, clipboard/visibility monitoring, 3-second violation deduplication, and 3-strike policy (warning → final warning → session suspension with authorized reactivation).
-- **Redesigned Compiler & Coding Workspace**
+- **Redesigned Compiler & Independent Docker Execution Engine**
   - Full-width standalone practice compiler (Monaco Editor, language selector, font size control, live compiler health badge with retry, collapsible AI Assistant panel), split-screen problem workspace, and focused restricted lab/contest workspace.
-  - Provider-abstracted execution architecture (`CodeExecutionProvider`) with **Railway Sandboxes** (`railway` SDK + `authType: "project-token"`) as the primary isolated execution engine (C, C++, Java 21, Python + NumPy/Pandas/scikit-learn/Matplotlib, JavaScript) and optional Piston fallback via BullMQ workers and Redis.
+  - Independent **Docker Compiler Execution Engine** (`compiler-engine/` on port `4000`, Express + TypeScript + `dockerode`) using 6 hardened, non-root (`UID 10001`), network-isolated (`NetworkMode: "none"`), read-only rootfs (`ReadonlyRootfs: true`) runtime images:
+    - `cynex-compiler-c` (`alpine:3.21` + `gcc musl-dev`, `252MB`)
+    - `cynex-compiler-cpp` (`alpine:3.21` + `g++ musl-dev`, `340MB`)
+    - `cynex-compiler-java` (`eclipse-temurin:21-jdk-jammy`, `675MB`)
+    - `cynex-compiler-python` (`python:3.12-slim-bookworm`, `185MB`)
+    - `cynex-compiler-javascript` (`node:22-alpine`, `239MB`)
+    - `cynex-compiler-ml` (`python:3.12-slim-bookworm` + NumPy, Pandas, Scikit-learn, Matplotlib `Agg`, Seaborn, SciPy, Joblib, OpenPyXL + PNG graph extraction, `822MB`)
+  - Bounded concurrency (`COMPILER_MAX_CONCURRENT_CONTAINERS=2`), `COMPILER_EXECUTION_ENABLED` kill switch (returns HTTP `503` when disabled), BullMQ + Redis queue integration, and guaranteed container cleanup.
+- **HOD Compiler Infrastructure Monitor (`/admin/compiler-monitoring`)**
+  - Live Docker Engine status, available runtime images, active containers, Redis BullMQ queue counts, execution metrics, and admin pause/resume kill switch.
 - **AI Coding Assistant (`POST /api/ai/explain`)**
   - Powered by Gemini (`gemini-3.5-flash-lite` / `gemini-3.8-flash`) with Groq fallback, PII stripping, 15-minute response caching, and request deduplication.
 - **Discussion Forum & Community Leaderboard**
@@ -27,7 +36,8 @@ An institutional academic coding, laboratory management, and collaborative learn
 
 ## Pending / Environment-Dependent Items
 
-- **Automated Production Deployment**: Railway deployment is configured via `railway.json` and Railway project `accomplished-peace` (`production` environment), triggered automatically on push to `main`.
+- **Local Windows Docker Desktop**: Requires Administrator/UAC elevation to install Docker Desktop on Windows if not yet installed; once installed, run `npm run docker:build && npm run docker:start && npm run compiler:test`.
+- **Production Compiler Execution Host**: Railway standard services do not expose a Docker daemon for child containers. Deploy `compiler-engine` on a Docker-capable Linux VPS (via `docker-compose.production.yml` and `scripts/install-docker-linux.sh`), then point `COMPILER_ENGINE_URL` on Railway to that HTTPS host with `COMPILER_ENGINE_API_KEY`.
 
 ---
 

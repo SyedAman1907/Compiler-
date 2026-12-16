@@ -152,6 +152,7 @@ const ADMIN_NAV: NavGroup[] = [
     title: "Assessments",
     items: [
       { label: "Live Labs", href: "/admin/live-labs", icon: Activity },
+      { label: "Compiler Engine", href: "/admin/compiler-monitoring", icon: Code2 },
       { label: "Laboratory Records", href: "/admin/lab-records", icon: FileText },
       { label: "Question Bank", href: "/admin/questions", icon: Code2 },
       { label: "Contests", href: "/admin/contests", icon: Trophy },

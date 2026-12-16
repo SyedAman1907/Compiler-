@@ -18,8 +18,28 @@ router.post("/submit", compilerController.submitCode);
 router.get("/submissions/:submissionId", compilerController.getSubmission);
 router.get(
   "/queue/status",
-  authorize("SUPER_ADMIN", "CLUB_MEMBER"),
+  authorize("ADMIN", "SUPER_ADMIN", "CLUB_MEMBER"),
   compilerController.queueStatus
+);
+router.get(
+  "/monitoring",
+  authorize("ADMIN", "SUPER_ADMIN"),
+  compilerController.monitoring
+);
+router.post(
+  "/monitoring/pause",
+  authorize("ADMIN", "SUPER_ADMIN"),
+  compilerController.pauseExecution
+);
+router.post(
+  "/monitoring/resume",
+  authorize("ADMIN", "SUPER_ADMIN"),
+  compilerController.resumeExecution
+);
+router.delete(
+  "/monitoring/jobs/:jobId",
+  authorize("ADMIN", "SUPER_ADMIN"),
+  compilerController.cancelQueuedJob
 );
 
 export default router;
