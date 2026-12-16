@@ -1,0 +1,58 @@
+name: Publish Compiler Images to GHCR (Optional)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  publish-ghcr:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install & build compiler-engine
+        working-directory: ./compiler-engine
+        run: |
+          npm install
+          npm run build
+
+      - name: Build all 6 Docker compiler runtime images
+        run: |
+          for lang in c cpp java python javascript ml; do
+            docker build \
+              --label "org.opencontainers.image.source=https://github.com/SyedAman1907/Compiler-" \
+              -t "cynex-compiler-${lang}:latest" \
+              "./compiler-engine/runtimes/${lang}"
+          done
+
+      - name: Run Docker execution & security tests before publishing
+        working-directory: ./compiler-engine
+        env:
+          COMPILER_ENGINE_API_KEY: ci-test-internal-compiler-key-32chars
+          COMPILER_EXECUTION_ENABLED: "false"
+          COMPILER_NETWORK_DISABLED: "true"
+        run: npx tsx tests/docker.integration.test.ts
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push versioned runtime images to GHCR
+        run: |
+          for lang in c cpp java python javascript ml; do
+            docker tag "cynex-compiler-${lang}:latest" "ghcr.io/syedaman1907/cynex-compiler-${lang}:${{ github.sha }}"
+            docker tag "cynex-compiler-${lang}:latest" "ghcr.io/syedaman1907/cynex-compiler-${lang}:latest"
+            docker push "ghcr.io/syedaman1907/cynex-compiler-${lang}:${{ github.sha }}"
+            docker push "ghcr.io/syedaman1907/cynex-compiler-${lang}:latest"
+          done

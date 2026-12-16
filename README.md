@@ -37,7 +37,7 @@ An institutional academic coding, laboratory management, and collaborative learn
 ## Pending / Environment-Dependent Items
 
 - **Local Windows Docker Desktop**: Requires Administrator/UAC elevation to install Docker Desktop on Windows if not yet installed; once installed, run `npm run docker:build && npm run docker:start && npm run compiler:test`.
-- **Production Compiler Execution Host**: Railway standard services do not expose a Docker daemon for child containers. Deploy `compiler-engine` on a Docker-capable Linux VPS (via `docker-compose.production.yml` and `scripts/install-docker-linux.sh`), then point `COMPILER_ENGINE_URL` on Railway to that HTTPS host with `COMPILER_ENGINE_API_KEY`.
+- **Production Compiler Execution Host**: Railway standard services do not expose a Docker daemon for child containers. Deploy `compiler-engine` on a Docker-capable Linux VPS by building directly from source (`scripts/install-docker-linux.sh` + `docker compose -f docker-compose.production.yml up -d --build`) with no external registry or third-party compiler API required, then point `COMPILER_ENGINE_URL` on Railway to that HTTPS host with `COMPILER_ENGINE_API_KEY`. (Optional GHCR publishing is available via the manual `publish-ghcr.yml` workflow.)
 
 ---
 
