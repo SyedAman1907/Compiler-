@@ -139,11 +139,17 @@ export class DockerCompilerProvider implements CodeExecutionProvider {
       body: JSON.stringify(req),
     });
 
-    if (res.status === 503) {
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
       throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
     }
 
-    const json = (await res.json()) as { success?: boolean; data?: any; error?: string };
+    const rawText = await res.text();
+    let json: { success?: boolean; data?: any; error?: string } | null = null;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      json = null;
+    }
     if (!res.ok || !json?.success || !json?.data) {
       return {
         provider: this.name,
