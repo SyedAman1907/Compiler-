@@ -87,39 +87,7 @@ function createTarBuffer(files: Array<{ name: string; content: string }>): Promi
   });
 }
 
-async function extractPngArtifacts(container: Docker.Container): Promise<GeneratedArtifact[]> {
-  try {
-    const archiveStream = await container.getArchive({ path: "/workspace" });
-    const extract = tar.extract();
-    const artifacts: GeneratedArtifact[] = [];
-
-    return await new Promise((resolve) => {
-      extract.on("entry", (header, stream, next) => {
-        const chunks: Buffer[] = [];
-        const baseName = header.name.split("/").pop() || "";
-        if (header.type === "file" && baseName.endsWith(".png") && artifacts.length < 2 && (header.size || 0) <= 512_000) {
-          stream.on("data", (d: unknown) => chunks.push(Buffer.isBuffer(d) ? d : Buffer.from(d as Uint8Array)));
-          stream.on("end", () => {
-            artifacts.push({
-              filename: baseName,
-              mimeType: "image/png",
-              base64: Buffer.concat(chunks).toString("base64"),
-            });
-            next();
-          });
-        } else {
-          stream.resume();
-          stream.on("end", next);
-        }
-      });
-      extract.on("finish", () => resolve(artifacts));
-      extract.on("error", () => resolve([]));
-      archiveStream.pipe(extract);
-    });
-  } catch {
-    return [];
-  }
-}
+// Artifacts are extracted via exec inside tmpfs workspace
 
 export class DockerExecutionProvider {
   private docker: Docker;
@@ -184,6 +152,53 @@ export class DockerExecutionProvider {
       // Docker unreachable
     }
     return removed;
+  }
+
+  private async extractPngArtifacts(container: Docker.Container): Promise<GeneratedArtifact[]> {
+    try {
+      const res = await this.runExecInContainer(
+        container,
+        [
+          "sh",
+          "-c",
+          'for f in /workspace/*.png; do [ -f "$f" ] && [ "$(wc -c < "$f")" -le 512000 ] && echo "__ARTIFACT__:$(basename "$f")" && base64 "$f" | tr -d "\\n" && echo ""; done',
+        ],
+        3000,
+        1_500_000
+      );
+      const artifacts: GeneratedArtifact[] = [];
+      const lines = res.stdout.split(/\r?\n/);
+      for (let i = 0; i < lines.length - 1; i++) {
+        if (lines[i].startsWith("__ARTIFACT__:")) {
+          const filename = lines[i].slice("__ARTIFACT__:".length).trim();
+          const b64 = (lines[i + 1] || "").trim();
+          if (filename && b64) {
+            artifacts.push({ filename, mimeType: "image/png", base64: b64 });
+            if (artifacts.length >= 2) break;
+          }
+        }
+      }
+      return artifacts;
+    } catch {
+      return [];
+    }
+  }
+
+  private async writeFileInContainer(
+    container: Docker.Container,
+    filePath: string,
+    content: string
+  ): Promise<void> {
+    const b64 = Buffer.from(content, "utf8").toString("base64");
+    const res = await this.runExecInContainer(
+      container,
+      ["sh", "-c", `printf '%s' '${b64}' | base64 -d > "${filePath}"`],
+      5000,
+      4096
+    );
+    if (res.exitCode !== 0) {
+      throw new Error(`Failed to write ${filePath} in container: ${res.stderr || res.exitCode}`);
+    }
   }
 
   private async runExecInContainer(
@@ -312,13 +327,10 @@ export class DockerExecutionProvider {
 
       await container.start();
 
-      // Transfer source file & stdin cleanly via tar archive (zero shell interpolation)
+      // Transfer source file & stdin cleanly via exec stdin stream (compatible with ReadonlyRootfs: true)
       const sourceName = SOURCE_FILENAME[req.language];
-      const tarBuf = await createTarBuffer([
-        { name: sourceName, content: req.code },
-        { name: "stdin.txt", content: req.stdin || "" },
-      ]);
-      await container.putArchive(tarBuf, { path: "/workspace" });
+      await this.writeFileInContainer(container, `/workspace/${sourceName}`, req.code);
+      await this.writeFileInContainer(container, "/workspace/stdin.txt", req.stdin || "");
 
       let compileOutput: string | null = null;
       if (req.language === "C" || req.language === "CPP" || req.language === "JAVA") {
@@ -388,7 +400,7 @@ export class DockerExecutionProvider {
         successMetric = true;
       }
 
-      const artifacts = isMl && status === "ACCEPTED" ? await extractPngArtifacts(container) : undefined;
+      const artifacts = isMl && status === "ACCEPTED" ? await this.extractPngArtifacts(container) : undefined;
 
       return {
         provider: "docker",
