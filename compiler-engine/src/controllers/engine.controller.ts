@@ -14,16 +14,17 @@ const executeSchema = z.object({
 export async function healthHandler(_req: Request, res: Response) {
   const docker = await dockerProvider.ping();
   const images = docker.connected ? await dockerProvider.listAvailableRuntimeImages() : [];
+  const snap = metricsService.getSnapshot();
   res.json({
     success: true,
     data: {
       healthy: docker.connected && images.length > 0,
       dockerConnected: docker.connected,
-      dockerVersion: docker.version || null,
-      error: docker.error || null,
-      availableImages: images,
-      expectedImages: Object.values(RUNTIME_IMAGES),
-      ...metricsService.getSnapshot(),
+      availableImagesCount: images.length,
+      executionEnabled: snap.executionEnabled,
+      paused: snap.paused,
+      activeContainers: snap.activeContainers,
+      maxConcurrentContainers: snap.maxConcurrentContainers,
     },
   });
 }

@@ -53,6 +53,10 @@ An institutional academic coding, laboratory management, and collaborative learn
 ## Architecture Overview
 
 ```text
+Student → Railway Frontend → Railway Backend → Cloudflare Tunnel → Local Docker Compiler → Execution Result
+```
+
+```text
 cynex-codearena/
 ├── client/                  # React + Vite + TypeScript frontend
 │   └── src/

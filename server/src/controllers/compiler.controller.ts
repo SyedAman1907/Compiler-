@@ -79,6 +79,27 @@ export async function listLanguages(_req: Request, res: Response, next: NextFunc
  * POST /api/compiler/run
  * Run code without saving (dry run).
  */
+function assertDemoAllowlisted(authReq: AuthRequest) {
+  const raw = process.env.COMPILER_DEMO_ALLOWLIST?.trim();
+  if (!raw) return;
+  const role = authReq.user?.role;
+  if (role === "ADMIN" || role === "SUPER_ADMIN") return;
+  const allowed = raw
+    .split(",")
+    .map((s) => s.trim().toUpperCase())
+    .filter(Boolean);
+  const idCandidates = [
+    authReq.user?.email?.toUpperCase(),
+    authReq.user?.registrationNumber?.toUpperCase(),
+  ].filter(Boolean) as string[];
+  if (!idCandidates.some((c) => allowed.includes(c))) {
+    throw new ApiError(
+      "Code execution is currently restricted to authorized demonstration accounts.",
+      403
+    );
+  }
+}
+
 export async function runCodeHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const authReq = req as AuthRequest;
@@ -88,6 +109,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
     if (!userId) {
       throw new ApiError("Authentication required", 401);
     }
+    assertDemoAllowlisted(authReq);
 
     const dedupeKey = crypto
       .createHash("sha256")
@@ -230,6 +252,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
 export async function submitCodeHandler(req: Request, res: Response, next: NextFunction) {
   try {
     const authReq = req as AuthRequest;
+    assertDemoAllowlisted(authReq);
     const data = submitCodeSchema.parse(req.body);
     const userId = authReq.user?.id;
 
@@ -387,6 +410,17 @@ export async function monitoringHandler(_req: Request, res: Response, next: Next
     res.json({
       success: true,
       data: {
+        provider: "docker",
+        connectionType: (process.env.COMPILER_ENGINE_URL || "").includes("trycloudflare.com")
+          ? "Cloudflare Tunnel"
+          : (process.env.COMPILER_ENGINE_URL || "").startsWith("https://")
+          ? "HTTPS Remote Engine"
+          : "Local Docker Engine",
+        environmentMode: process.env.COMPILER_DEMO_ALLOWLIST?.trim()
+          ? "Restricted Demonstration"
+          : process.env.NODE_ENV === "production"
+          ? "Production"
+          : "Development",
         engineReachable: Boolean(engineMetrics),
         engine: engineMetrics,
         redisQueue: queueStats,

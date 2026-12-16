@@ -39,7 +39,9 @@ export function HodCompilerMonitoringPage() {
         <div>
           <h1 className="text-xl font-semibold text-foreground">Compiler Infrastructure Monitor</h1>
           <p className="text-xs text-muted-foreground">
-            Live Docker Engine, isolated container execution, Redis BullMQ queue, and runtime image status.
+            Provider: <strong>Docker</strong> · Connection:{" "}
+            <strong>{data.connectionType || "Local Docker Engine"}</strong> · Environment:{" "}
+            <strong>{data.environmentMode || "Development"}</strong>
           </p>
         </div>
         <div className="flex items-center gap-2">

@@ -64,7 +64,12 @@ export class DockerCompilerProvider implements CodeExecutionProvider {
 
       const json = (await res.json()) as { data?: any };
       const data = json?.data || {};
-      const engineHealthy = Boolean(data.healthy && data.dockerConnected);
+      const engineHealthy = Boolean(
+        data.healthy &&
+          data.dockerConnected &&
+          ((typeof data.availableImagesCount === "number" && data.availableImagesCount > 0) ||
+            (Array.isArray(data.availableImages) && data.availableImages.length > 0))
+      );
       const envEnabled = isKillSwitchEnabled();
       const paused = Boolean(data.paused);
       const activeContainers = Number(data.activeContainers ?? 0);

@@ -46,6 +46,7 @@ const envSchema = z.object({
   COMPILER_MAX_OUTPUT_BYTES: z.string().default("65536").transform((v) => parseInt(v, 10) || 65536),
   COMPILER_MAX_PROCESSES: z.string().default("64").transform((v) => parseInt(v, 10) || 64),
   COMPILER_NETWORK_DISABLED: z.string().default("true").transform((v) => v !== "false"),
+  COMPILER_DEMO_ALLOWLIST: z.string().optional(),
 });
 
 export const env = envSchema.parse(process.env);

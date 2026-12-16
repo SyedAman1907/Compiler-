@@ -18,8 +18,9 @@ async function bootstrap() {
     console.log(`[CompilerEngine] Cleaned up ${cleaned} orphan execution container(s).`);
   }
 
-  const server = app.listen(env.PORT, () => {
-    console.log(`[CompilerEngine] Docker execution manager listening on port ${env.PORT}`);
+  const bindHost = process.env.COMPILER_BIND_HOST || "127.0.0.1";
+  const server = app.listen(env.PORT, bindHost, () => {
+    console.log(`[CompilerEngine] Docker execution manager listening on ${bindHost}:${env.PORT}`);
   });
 
   const shutdown = async () => {
