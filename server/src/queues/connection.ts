@@ -78,7 +78,7 @@ export async function addSubmissionJob(data: {
     return null;
   }
   return queue.add("process-submission", data, {
-    jobId: `submission:${data.submissionId}`,
+    jobId: `submission-${data.submissionId}`,
     attempts: 3,
   });
 }
