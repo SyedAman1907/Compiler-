@@ -342,7 +342,7 @@ export function CompilerWorkspacePage() {
 
   const stopPolling = useCallback(() => {
     if (pollTimerRef.current) {
-      window.clearInterval(pollTimerRef.current);
+      window.clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
   }, []);
@@ -356,10 +356,43 @@ export function CompilerWorkspacePage() {
     setRunning(true);
     setConsoleCollapsed(false);
     setActiveTab("console");
-    setExecState("Running");
+    setExecState("Starting");
     setConsoleText("");
     setExecError(null);
     setExecResult(null);
+
+    const finalizeRun = (d: any, initialText = "") => {
+      stopPolling();
+      interactiveIdRef.current = null;
+      setRunning(false);
+      const mapped = mapExecStateLabel(d?.status);
+      setExecState(mapped);
+      setExecResult(d);
+      const chunkText = Array.isArray(d?.chunks) ? d.chunks.map((c: any) => c.text).join("") : "";
+      const footer =
+        d?.status === "COMPLETED" || d?.status === "RUNTIME_ERROR"
+          ? `\nProcess finished with exit code ${d?.exitCode ?? 0}${
+              typeof d?.executionTimeMs === "number" ? ` (${d.executionTimeMs} ms)` : ""
+            }.`
+          : "";
+      if (chunkText || footer) {
+        setConsoleText((prev) => (prev || initialText) + chunkText + footer);
+      }
+      if (Array.isArray(d?.artifacts) && d.artifacts.length > 0) {
+        setActiveTab("graphs");
+      }
+      setHistory((prev) => [
+        {
+          id: `${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          language: langMeta.label,
+          status: mapped,
+          executionTimeMs: d?.executionTimeMs,
+          stdoutPreview: (initialText + chunkText).slice(0, 100),
+        },
+        ...prev.slice(0, 19),
+      ]);
+    };
 
     try {
       const startRes = await api.post("/compiler/interactive/start", {
@@ -375,57 +408,79 @@ export function CompilerWorkspacePage() {
         return;
       }
 
-      const sid = data?.sessionId;
-      interactiveIdRef.current = sid;
-      let cursor = 0;
+      const initialChunksText = Array.isArray(data?.chunks)
+        ? data.chunks.map((c: any) => c.text).join("")
+        : "";
+      if (initialChunksText) {
+        setConsoleText(initialChunksText);
+      }
 
-      pollTimerRef.current = window.setInterval(async () => {
+      if (data?.status && data.status !== "RUNNING" && data.status !== "COMPILING") {
+        finalizeRun({ ...data, chunks: [] }, initialChunksText);
+        return;
+      }
+
+      setExecState("Running");
+      const sid = data?.sessionId;
+      if (!sid) {
+        setRunning(false);
+        setExecState("Infrastructure Error");
+        setExecError("Execution session failed to initialize.");
+        return;
+      }
+      interactiveIdRef.current = sid;
+      let cursor = Number(data?.nextCursor ?? data?.chunks?.length ?? 0);
+      let consecutiveErrors = 0;
+
+      const scheduleNextPoll = () => {
         if (!interactiveIdRef.current) return;
-        try {
-          const outRes = await api.get(`/compiler/interactive/${interactiveIdRef.current}/output?cursor=${cursor}`);
-          const d = outRes.data?.data;
-          if (!d) return;
-          if (Array.isArray(d.chunks) && d.chunks.length > 0) {
-            const added = d.chunks.map((c: any) => c.text).join("");
-            setConsoleText((prev) => prev + added);
-            cursor = d.nextCursor;
-          }
-          if (d.status !== "RUNNING" && d.status !== "COMPILING") {
-            stopPolling();
-            interactiveIdRef.current = null;
-            setRunning(false);
-            const mapped = mapExecStateLabel(d.status);
-            setExecState(mapped);
-            setExecResult(d);
-            if (Array.isArray(d.artifacts) && d.artifacts.length > 0) {
-              setActiveTab("graphs");
+        pollTimerRef.current = window.setTimeout(async () => {
+          const activeSid = interactiveIdRef.current;
+          if (!activeSid) return;
+          try {
+            const outRes = await api.get(`/compiler/interactive/${activeSid}/output?cursor=${cursor}`);
+            const d = outRes.data?.data;
+            consecutiveErrors = 0;
+            if (!d) {
+              scheduleNextPoll();
+              return;
             }
-            setHistory((prev) => [
-              {
-                id: `${Date.now()}`,
-                timestamp: new Date().toISOString(),
-                language: langMeta.label,
-                status: mapped,
-                executionTimeMs: d.executionTimeMs,
-                stdoutPreview: (d.chunks?.map((c: any) => c.text).join("") || "").slice(0, 100),
-              },
-              ...prev.slice(0, 19),
-            ]);
+            if (Array.isArray(d.chunks) && d.chunks.length > 0) {
+              const added = d.chunks.map((c: any) => c.text).join("");
+              setConsoleText((prev) => prev + added);
+              cursor = d.nextCursor;
+            }
+            if (d.status !== "RUNNING" && d.status !== "COMPILING") {
+              finalizeRun({ ...d, chunks: [] });
+              return;
+            }
+            scheduleNextPoll();
+          } catch (pollErr: any) {
+            consecutiveErrors += 1;
+            if (consecutiveErrors >= 3 || pollErr?.response?.status === 403 || pollErr?.response?.status === 404) {
+              stopPolling();
+              interactiveIdRef.current = null;
+              setRunning(false);
+              setExecState("Infrastructure Error");
+              setExecError(
+                pollErr?.response?.data?.message ||
+                  "Lost connection to compiler engine while streaming output."
+              );
+              return;
+            }
+            scheduleNextPoll();
           }
-        } catch {
-          stopPolling();
-          interactiveIdRef.current = null;
-          setRunning(false);
-          setExecState("Connection Lost");
-        }
-      }, 180);
+        }, 500);
+      };
+
+      scheduleNextPoll();
     } catch (err: any) {
       setRunning(false);
       if (err?.response?.status === 503) {
-        setExecState("Compiler Unavailable");
+        setExecState("Infrastructure Error");
         setExecError("Compiler execution is temporarily unavailable. Please try again later.");
       } else {
-        setExecState("Execution Failed");
+        setExecState("Infrastructure Error");
         setExecError(err?.response?.data?.message || err?.response?.data?.error || "Execution failed.");
       }
     }

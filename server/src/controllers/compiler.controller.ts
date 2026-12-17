@@ -630,6 +630,9 @@ export async function interactiveOutputHandler(req: Request, res: Response, next
       headers: { "x-compiler-api-key": key },
       signal: AbortSignal.timeout(8000),
     });
+    if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
+    }
     const json = (await resp.json()) as any;
     res.status(resp.status).json(json);
   } catch (err) {
@@ -654,6 +657,9 @@ export async function interactiveStdinHandler(req: Request, res: Response, next:
       body: JSON.stringify({ input, eof: Boolean(req.body?.eof) }),
       signal: AbortSignal.timeout(8000),
     });
+    if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
+    }
     const json = (await resp.json()) as any;
     res.status(resp.status).json(json);
   } catch (err) {
@@ -667,7 +673,8 @@ export async function interactiveStopHandler(req: Request, res: Response, next: 
     const userId = authReq.user?.id;
     const { sessionId } = req.params;
     if (interactiveOwners.get(sessionId) !== userId) {
-      throw new ApiError("Session not found or unauthorized", 403);
+      res.json({ success: true, data: { stopped: true } });
+      return;
     }
     const { url, key } = getEngineBaseAndKey();
     const resp = await fetch(`${url}/interactive/${sessionId}/stop`, {
@@ -675,6 +682,13 @@ export async function interactiveStopHandler(req: Request, res: Response, next: 
       headers: { "x-compiler-api-key": key },
       signal: AbortSignal.timeout(8000),
     });
+    if (resp.status === 404) {
+      res.json({ success: true, data: { stopped: true } });
+      return;
+    }
+    if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
+    }
     const json = (await resp.json()) as any;
     res.status(resp.status).json(json);
   } catch (err) {

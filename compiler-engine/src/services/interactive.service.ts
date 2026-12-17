@@ -26,9 +26,12 @@ interface InteractiveSession {
   exitCode: number | null;
   artifacts: GeneratedArtifact[];
   createdAt: number;
+  finishedAt: number | null;
   lastActivityAt: number;
   idleTimer: NodeJS.Timeout | null;
   maxTimer: NodeJS.Timeout | null;
+  inspectTimer: NodeJS.Timeout | null;
+  finalized: boolean;
   cleanedUp: boolean;
 }
 
@@ -55,7 +58,12 @@ class InteractiveSessionManager {
     session.cleanedUp = true;
     if (session.idleTimer) clearTimeout(session.idleTimer);
     if (session.maxTimer) clearTimeout(session.maxTimer);
+    if (session.inspectTimer) clearInterval(session.inspectTimer);
+    session.idleTimer = null;
+    session.maxTimer = null;
+    session.inspectTimer = null;
     try {
+      (session.stream as any)?.end?.();
       (session.stream as any)?.destroy?.();
     } catch {}
     try {
@@ -66,20 +74,54 @@ class InteractiveSessionManager {
     setTimeout(() => this.sessions.delete(session.id), 60_000).unref();
   }
 
+  private async finalizeSession(session: InteractiveSession, forcedStatus?: InteractiveSession["status"]) {
+    if (session.finalized) return;
+    session.finalized = true;
+    session.finishedAt = Date.now();
+    if (session.inspectTimer) {
+      clearInterval(session.inspectTimer);
+      session.inspectTimer = null;
+    }
+
+    if (forcedStatus) {
+      session.status = forcedStatus;
+    } else if (session.status === "RUNNING") {
+      try {
+        const info = await session.exec.inspect();
+        session.exitCode = info.ExitCode ?? 0;
+        session.status = session.exitCode === 0 ? "COMPLETED" : "RUNTIME_ERROR";
+      } catch {
+        session.exitCode = 0;
+        session.status = "COMPLETED";
+      }
+      if (session.isMl && session.status === "COMPLETED") {
+        try {
+          session.artifacts = await (dockerProvider as any).extractPngArtifacts(session.container);
+        } catch {}
+      }
+      metricsService.recordExecution(
+        session.language,
+        session.status === "COMPLETED",
+        (session.finishedAt || Date.now()) - session.createdAt
+      );
+    }
+
+    await this.cleanup(session);
+  }
+
   private resetIdleTimer(session: InteractiveSession) {
     session.lastActivityAt = Date.now();
     if (session.idleTimer) clearTimeout(session.idleTimer);
     session.idleTimer = setTimeout(() => {
       if (session.status === "RUNNING") {
-        session.status = "TIMED_OUT";
         session.chunks.push({
           seq: session.chunks.length,
           stream: "stderr",
-          text: "\n[Session timed out due to inactivity]\n",
+          text: "\n[Session timed out due to inactivity (60s)]\n",
         });
-        void this.cleanup(session);
+        void this.finalizeSession(session, "TIMED_OUT");
       }
-    }, 30_000);
+    }, 60_000);
   }
 
   async startSession(req: { language: SupportedLanguage; code: string }) {
@@ -109,7 +151,7 @@ class InteractiveSessionManager {
         User: "10001:10001",
         WorkingDir: "/workspace",
         Env: ["HOME=/workspace", "MPLBACKEND=Agg", "MPLCONFIGDIR=/tmp/matplotlib", "PYTHONUNBUFFERED=1"],
-        Cmd: ["sh", "-c", "sleep 75"],
+        Cmd: ["sh", "-c", "sleep 130"],
         NetworkDisabled: true,
         HostConfig: hostConfig,
       });
@@ -187,9 +229,12 @@ class InteractiveSessionManager {
         exitCode: null,
         artifacts: [],
         createdAt: Date.now(),
+        finishedAt: null,
         lastActivityAt: Date.now(),
         idleTimer: null,
         maxTimer: null,
+        inspectTimer: null,
+        finalized: false,
         cleanedUp: false,
       };
       this.sessions.set(id, session);
@@ -204,48 +249,54 @@ class InteractiveSessionManager {
       stdoutPass.on("data", (b: Buffer) => pushChunk("stdout", b));
       stderrPass.on("data", (b: Buffer) => pushChunk("stderr", b));
 
-      stream.on("end", async () => {
-        if (session.status === "RUNNING") {
-          try {
-            const info = await exec.inspect();
-            session.exitCode = info.ExitCode ?? 0;
-            session.status = session.exitCode === 0 ? "COMPLETED" : "RUNTIME_ERROR";
-          } catch {
-            session.status = "COMPLETED";
-          }
-          if (isMl && session.status === "COMPLETED") {
-            session.artifacts = await (dockerProvider as any).extractPngArtifacts(container);
-          }
-          metricsService.recordExecution(req.language, session.status === "COMPLETED", Date.now() - session.createdAt);
-        }
-        await this.cleanup(session);
+      // Completion listeners: stream end/close, stdoutPass end, and exec.inspect() watcher
+      stream.on("end", () => void this.finalizeSession(session));
+      stream.on("close", () => void this.finalizeSession(session));
+      stdoutPass.on("end", () => {
+        setTimeout(() => void this.finalizeSession(session), 30).unref();
       });
+      stream.on("error", () => void this.finalizeSession(session, "RUNTIME_ERROR"));
 
-      stream.on("error", async () => {
-        if (session.status === "RUNNING") {
-          session.status = "RUNTIME_ERROR";
+      session.inspectTimer = setInterval(async () => {
+        if (session.finalized || session.status !== "RUNNING") return;
+        try {
+          const info = await exec.inspect();
+          if (!info.Running) {
+            // Give demuxStream a brief tick to flush trailing stdout/stderr bytes
+            setTimeout(() => void this.finalizeSession(session), 40).unref();
+          }
+        } catch {
+          void this.finalizeSession(session);
         }
-        await this.cleanup(session);
-      });
+      }, 120);
 
       this.resetIdleTimer(session);
       session.maxTimer = setTimeout(() => {
         if (session.status === "RUNNING") {
-          session.status = "TIMED_OUT";
           session.chunks.push({
             seq: session.chunks.length,
             stream: "stderr",
-            text: "\n[Execution exceeded maximum duration limit]\n",
+            text: "\n[Execution exceeded maximum duration limit (120s)]\n",
           });
-          void this.cleanup(session);
+          void this.finalizeSession(session, "TIMED_OUT");
         }
-      }, 60_000);
+      }, 120_000);
+
+      // Fast-path wait up to 500ms: non-interactive programs (e.g. Hello World) finish in the start call itself
+      const waitDeadline = Date.now() + 500;
+      while (!session.finalized && Date.now() < waitDeadline) {
+        await new Promise((r) => setTimeout(r, 40));
+      }
 
       return {
         sessionId: id,
-        status: "RUNNING",
+        status: session.status,
         compileOutput,
-        chunks: [],
+        chunks: session.chunks.slice(0),
+        nextCursor: session.chunks.length,
+        exitCode: session.exitCode,
+        artifacts: session.status === "COMPLETED" ? session.artifacts : [],
+        executionTimeMs: (session.finishedAt || Date.now()) - session.createdAt,
       };
     } catch (err) {
       if (container) await container.remove({ force: true }).catch(() => {});
@@ -266,7 +317,7 @@ class InteractiveSessionManager {
       exitCode: s.exitCode,
       compileOutput: s.compileOutput,
       artifacts: s.status === "COMPLETED" ? s.artifacts : [],
-      executionTimeMs: Date.now() - s.createdAt,
+      executionTimeMs: (s.finishedAt || Date.now()) - s.createdAt,
     };
   }
 
@@ -288,10 +339,11 @@ class InteractiveSessionManager {
     const s = this.sessions.get(sessionId);
     if (!s) return false;
     if (s.status === "RUNNING") {
-      s.status = "CANCELLED";
       s.chunks.push({ seq: s.chunks.length, stream: "stderr", text: "\n[Execution stopped by user]\n" });
+      await this.finalizeSession(s, "CANCELLED");
+    } else {
+      await this.cleanup(s);
     }
-    await this.cleanup(s);
     return true;
   }
 }
