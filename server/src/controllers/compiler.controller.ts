@@ -321,14 +321,35 @@ export async function submitCodeHandler(req: Request, res: Response, next: NextF
       throw new ApiError("Account is suspended", 403);
     }
 
+    const [problemRow, questionRow] = await Promise.all([
+      prisma.problem.findUnique({ where: { id: data.problemId }, select: { id: true } }),
+      prisma.question.findUnique({ where: { id: data.problemId }, select: { id: true } }),
+    ]);
+    if (!problemRow && !questionRow) {
+      throw new ApiError("Question or problem not found", 404);
+    }
+
+    // Prevent duplicate submissions from rapid double-clicks within 5s
+    const dupHash = crypto
+      .createHash("sha256")
+      .update(`${userId}:${data.problemId}:${data.language}:${data.code}`)
+      .digest("hex");
+    const lastTs = recentRuns.get(dupHash) || 0;
+    if (Date.now() - lastTs < 5000) {
+      throw new ApiError("Duplicate submission ignored. Please wait a moment.", 429);
+    }
+    recentRuns.set(dupHash, Date.now());
+
     const submission = await prisma.submission.create({
       data: {
         userId,
-        problemId: data.problemId,
+        problemId: problemRow ? data.problemId : null,
+        questionId: questionRow ? data.problemId : null,
         language: data.language,
         code: data.code,
         status: SubmissionStatus.QUEUED,
         score: 0,
+        obtainedMarks: 0,
         totalTestCases: 0,
         passedTestCases: 0,
         contestId: null,
@@ -370,8 +391,12 @@ export async function getSubmission(req: Request, res: Response, next: NextFunct
     const submission = await prisma.submission.findUnique({
       where: { id: submissionId },
       include: {
-        testResults: { orderBy: { createdAt: "asc" } },
-        problem: { select: { id: true, title: true, slug: true } },
+        testResults: {
+          orderBy: { createdAt: "asc" },
+          include: { testCase: { select: { isHidden: true, marks: true } } },
+        },
+        problem: { select: { id: true, title: true, slug: true, marks: true } },
+        question: { select: { id: true, title: true, slug: true, marks: true, maxMarks: true } },
         user: { select: { id: true, fullName: true, registrationNumber: true } },
       },
     });
@@ -381,12 +406,35 @@ export async function getSubmission(req: Request, res: Response, next: NextFunct
     if (
       submission.userId !== authReq.user?.id &&
       authReq.user?.role !== "SUPER_ADMIN" &&
+      authReq.user?.role !== "ADMIN" &&
+      authReq.user?.role !== "FACULTY" &&
       authReq.user?.role !== "CLUB_MEMBER"
     ) {
       throw new ApiError("Not authorized to view this submission", 403);
     }
 
-    res.json({ success: true, data: submission });
+    const isStudent = authReq.user?.role === "STUDENT";
+    const maxMarks = Number(
+      submission.question?.maxMarks ?? submission.question?.marks ?? submission.problem?.marks ?? 100
+    );
+    const sanitized = {
+      ...submission,
+      obtainedMarks: Number(submission.obtainedMarks ?? submission.score ?? 0),
+      maxMarks,
+      testResults: submission.testResults.map((tr) => ({
+        id: tr.id,
+        testCaseId: tr.testCaseId,
+        passed: tr.passed,
+        status: tr.status,
+        isHidden: Boolean(tr.testCase?.isHidden),
+        marks: Number(tr.testCase?.marks ?? 0),
+        executionTime: tr.executionTime,
+        output: isStudent && tr.testCase?.isHidden ? null : tr.output,
+        error: isStudent && tr.testCase?.isHidden ? null : tr.error,
+      })),
+    };
+
+    res.json({ success: true, data: sanitized });
   } catch (err) {
     next(err);
   }

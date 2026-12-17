@@ -67,21 +67,23 @@ export async function getProblemForStudent(req: Request, res: Response, next: Ne
         where: { id: problemId },
         include: {
           subject: { select: { id: true, code: true, name: true } },
+          testCases: {
+            where: { isHidden: false },
+            orderBy: { orderIndex: "asc" },
+          },
         },
       });
       const isStaff = authReq.user?.role === "FACULTY" || authReq.user?.role === "ADMIN" || authReq.user?.role === "SUPER_ADMIN";
       if (!q || (!q.isPublished && !isStaff)) {
         throw new ApiError("Question not found", 404);
       }
-      const rawTests = Array.isArray((q as any).testCases) ? ((q as any).testCases as any[]) : [];
-      const publicTestCases = rawTests
-        .filter((tc: any) => !tc?.isHidden)
-        .map((tc: any, idx: number) => ({
-          id: tc?.id || `tc-${idx + 1}`,
-          input: tc?.input ?? "",
-          expectedOutput: tc?.expectedOutput ?? tc?.output ?? "",
-          explanation: tc?.explanation ?? null,
-        }));
+      const publicTestCases = q.testCases.map((tc) => ({
+        id: tc.id,
+        input: tc.input ?? "",
+        expectedOutput: tc.expectedOutput ?? "",
+        marks: Number(tc.marks) || tc.scoreWeight,
+        isSample: tc.isSample,
+      }));
       res.json({
         success: true,
         data: {
@@ -93,8 +95,11 @@ export async function getProblemForStudent(req: Request, res: Response, next: Ne
           inputFormat: q.inputFormat,
           outputFormat: q.outputFormat,
           constraints: q.constraints,
-          marks: q.marks,
-          points: q.marks,
+          marks: Number(q.maxMarks ?? q.marks),
+          maxMarks: Number(q.maxMarks ?? q.marks),
+          points: Number(q.maxMarks ?? q.marks),
+          supportedLanguages: q.supportedLanguages,
+          evaluationMethod: q.evaluationMethod,
           category: q.subject?.name || "Laboratory",
           subjectCode: q.subject?.code || null,
           subjectName: q.subject?.name || null,

@@ -545,9 +545,40 @@ export function CompilerWorkspacePage() {
       });
       const out = res.data?.data || res.data;
       activeJobIdRef.current = out?.jobId || out?.id || null;
+      const subId = out?.submissionId;
       setExecResult(out);
       setExecState(mapExecStateLabel(out?.status || "QUEUED"));
-      toast.success("Submission queued for evaluation");
+
+      if (subId) {
+        let finalSub: any = out;
+        for (let attempt = 0; attempt < 30; attempt++) {
+          await new Promise((r) => setTimeout(r, 700));
+          const subRes = await api.get(`/compiler/submissions/${subId}`);
+          finalSub = subRes.data?.data || finalSub;
+          if (finalSub?.status && finalSub.status !== "QUEUED" && finalSub.status !== "PROCESSING") {
+            break;
+          }
+        }
+        setExecResult(finalSub);
+        setExecState(mapExecStateLabel(finalSub?.status));
+        if (finalSub?.status === "ACCEPTED") {
+          toast.success(
+            `Accepted! Obtained ${finalSub.obtainedMarks ?? finalSub.score ?? 0}/${
+              finalSub.maxMarks ?? problem?.maxMarks ?? problem?.marks ?? 100
+            } marks`
+          );
+        } else if (finalSub?.status === "SYSTEM_ERROR") {
+          toast.error("Compiler infrastructure error — submission not penalized.");
+        } else {
+          toast.info(
+            `Evaluated: ${finalSub.passedTestCases ?? 0}/${finalSub.totalTestCases ?? 0} passed (${
+              finalSub.obtainedMarks ?? finalSub.score ?? 0
+            } marks)`
+          );
+        }
+      } else {
+        toast.success("Submission queued for evaluation");
+      }
     } catch (err: any) {
       setExecState("Submission Failed");
       setExecError(err?.response?.data?.message || err?.response?.data?.error || "Submission failed.");
@@ -1081,10 +1112,47 @@ export function CompilerWorkspacePage() {
 
                 {activeTab === "results" && (
                   <div className="space-y-2">
+                    {execResult && (typeof execResult.totalTestCases === "number" || execResult.status) && (
+                      <div
+                        className="rounded border p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+                      >
+                        <div>
+                          <span className="font-semibold">Status: </span>
+                          <span
+                            style={{
+                              color:
+                                execResult.status === "ACCEPTED" ? palette.success : palette.error,
+                            }}
+                          >
+                            {mapExecStateLabel(execResult.status)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="font-semibold">Passed: </span>
+                          {execResult.passedTestCases ?? 0} / {execResult.totalTestCases ?? 0}
+                          {" • "}
+                          <span className="font-semibold">Failed: </span>
+                          {Math.max(0, (execResult.totalTestCases ?? 0) - (execResult.passedTestCases ?? 0))}
+                        </div>
+                        <div>
+                          <span className="font-semibold">Marks: </span>
+                          {execResult.obtainedMarks ?? execResult.score ?? 0} /{" "}
+                          {execResult.maxMarks ?? problem?.maxMarks ?? problem?.marks ?? 100}
+                        </div>
+                      </div>
+                    )}
                     {Array.isArray(execResult?.testResults) && execResult.testResults.length > 0 ? (
                       execResult.testResults.map((tr: any, i: number) => (
-                        <div key={i} className="rounded border p-2 flex justify-between" style={{ borderColor: palette.border, backgroundColor: palette.surface }}>
-                          <span>Test Case #{i + 1}</span>
+                        <div
+                          key={i}
+                          className="rounded border p-2 flex items-center justify-between text-xs"
+                          style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+                        >
+                          <span>
+                            {tr.isHidden ? `Hidden Test Case #${i + 1}` : `Public Test Case #${i + 1}`}
+                            {typeof tr.marks === "number" && tr.marks > 0 ? ` (${tr.marks} marks)` : ""}
+                          </span>
                           <span style={{ color: tr.passed ? palette.success : palette.error }}>
                             {tr.passed ? "Passed" : tr.status || "Failed"}
                           </span>

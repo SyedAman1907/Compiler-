@@ -525,6 +525,7 @@ model TestCase {
   isSample       Boolean  @default(false)
   orderIndex     Int      @default(0)
   scoreWeight    Int      @default(100)
+  marks          Decimal  @default(0) @db.Decimal(8, 2)
   createdAt      DateTime @default(now())
 
   problem               Problem?               @relation(fields: [problemId], references: [id], onDelete: SetNull)
@@ -551,6 +552,7 @@ model Submission {
   code            String           @db.Text
   status          SubmissionStatus @default(QUEUED)
   score           Int              @default(0)
+  obtainedMarks   Decimal          @default(0) @db.Decimal(8, 2)
   totalTestCases  Int              @default(0)
   passedTestCases Int              @default(0)
   executionTime   Int? // ms
@@ -2171,8 +2173,12 @@ model Question {
   difficulty     String // EASY, MEDIUM, HARD
   source         QuestionSource @default(MANUAL)
   subjectId      String?        @db.Uuid
-  marks          Int            @default(100)
-  maxTimeLimit   Int            @default(2000) // ms
+  marks               Int            @default(100)
+  maxMarks            Decimal        @default(10) @db.Decimal(8, 2)
+  supportedLanguages  String[]       @default(["C", "CPP", "JAVA", "PYTHON", "JAVASCRIPT"])
+  evaluationMethod    String         @default("EXACT")
+  evaluationTolerance Float          @default(0.01)
+  maxTimeLimit        Int            @default(2000) // ms
   maxMemoryLimit Int            @default(256) // MB
   isPublished    Boolean        @default(false)
   isApproved     Boolean        @default(false)

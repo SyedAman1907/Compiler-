@@ -66,6 +66,34 @@ function normalizeOutput(s: string | null | undefined): string {
   return (s || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
 }
 
+function compareOutputs(
+  actualRaw: string,
+  expectedRaw: string,
+  evaluationMethod = "EXACT",
+  tolerance = 0.01
+): boolean {
+  const actual = normalizeOutput(actualRaw);
+  const expected = normalizeOutput(expectedRaw);
+  if (actual === expected) return true;
+  if (evaluationMethod === "EXACT") return false;
+
+  // Numerical / ML tolerance comparison: compare tokens line-by-line, allowing float tolerance
+  const numRe = /-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi;
+  const actualNums = (actual.match(numRe) || []).map(Number);
+  const expectedNums = (expected.match(numRe) || []).map(Number);
+  if (expectedNums.length > 0 && actualNums.length === expectedNums.length) {
+    const allClose = expectedNums.every(
+      (expVal, idx) => Number.isFinite(actualNums[idx]) && Math.abs(actualNums[idx] - expVal) <= tolerance
+    );
+    if (allClose) {
+      const actualNonNum = actual.replace(numRe, "#").replace(/\s+/g, " ").trim();
+      const expectedNonNum = expected.replace(numRe, "#").replace(/\s+/g, " ").trim();
+      if (actualNonNum === expectedNonNum) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Run code (dry run, no persistence).
  * Uses the configured execution provider (Railway Sandbox primary, Piston optional).
@@ -192,20 +220,40 @@ export async function processSubmissionAsync(
       data: { status: SubmissionStatus.PROCESSING },
     });
 
-    const problem = await prisma.problem.findUnique({
-      where: { id: problemId },
-      select: { id: true, maxTimeLimit: true, maxMemoryLimit: true, marks: true },
-    });
-    if (!problem) throw new Error("Problem not found");
+    const [problemRow, questionRow] = await Promise.all([
+      prisma.problem.findUnique({
+        where: { id: problemId },
+        select: { id: true, maxTimeLimit: true, maxMemoryLimit: true, marks: true },
+      }),
+      prisma.question.findUnique({
+        where: { id: problemId },
+        select: {
+          id: true,
+          maxTimeLimit: true,
+          maxMemoryLimit: true,
+          marks: true,
+          maxMarks: true,
+          evaluationMethod: true,
+          evaluationTolerance: true,
+        },
+      }),
+    ]);
+    const target = problemRow || questionRow;
+    if (!target) throw new Error("Problem or question not found");
+
+    const evaluationMethod = questionRow?.evaluationMethod || "EXACT";
+    const evaluationTolerance = Number(questionRow?.evaluationTolerance ?? 0.01);
 
     // Get all test cases (public + hidden) for server-side judging
     const testCases = await prisma.testCase.findMany({
-      where: { problemId },
+      where: {
+        OR: [{ problemId }, { questionId: problemId }],
+      },
       orderBy: { orderIndex: "asc" },
     });
 
     if (testCases.length === 0) {
-      throw new ApiError("No test cases configured for this problem", 400);
+      throw new ApiError("No test cases configured for this question", 400);
     }
 
     const results: any[] = [];
@@ -220,19 +268,27 @@ export async function processSubmissionAsync(
         language,
         code,
         stdin: tc.input,
-        timeoutMs: Math.min(problem.maxTimeLimit || 5000, 15000),
-        memoryLimitMb: problem.maxMemoryLimit || 256,
+        timeoutMs: Math.min(target.maxTimeLimit || 5000, 15000),
+        memoryLimitMb: target.maxMemoryLimit || 256,
       });
 
       let status: SubmissionStatus = execRes.status;
       if (status === SubmissionStatus.ACCEPTED) {
-        const matches = normalizeOutput(execRes.stdout) === normalizeOutput(tc.expectedOutput);
+        const matches = compareOutputs(
+          execRes.stdout,
+          tc.expectedOutput,
+          evaluationMethod,
+          evaluationTolerance
+        );
         status = matches ? SubmissionStatus.ACCEPTED : SubmissionStatus.WRONG_ANSWER;
       }
 
+      const tcMarks = Number(tc.marks) > 0 ? Number(tc.marks) : Number(tc.scoreWeight || 0);
       const passedCase = status === SubmissionStatus.ACCEPTED;
-      if (passedCase) passed++;
-      totalScore += passedCase ? tc.scoreWeight : 0;
+      if (passedCase) {
+        passed++;
+        totalScore += tcMarks;
+      }
 
       const execTime = execRes.executionTimeMs;
       const memKb = execRes.memoryUsedKb ?? 0;
@@ -275,13 +331,19 @@ export async function processSubmissionAsync(
       finalStatus = SubmissionStatus.ACCEPTED;
     }
 
-    const score = allPassed ? problem.marks : 0;
+    // Do not award partial marks on SYSTEM_ERROR (infrastructure failure)
+    const obtainedMarks =
+      finalStatus === SubmissionStatus.SYSTEM_ERROR
+        ? 0
+        : Math.round(totalScore * 100) / 100;
+    const score = Math.round(obtainedMarks);
 
     const updated = await prisma.submission.update({
       where: { id: submissionId },
       data: {
         status: finalStatus,
         score,
+        obtainedMarks,
         totalTestCases: testCases.length,
         passedTestCases: passed,
         executionTime: Math.round(maxTime),
@@ -306,7 +368,7 @@ export async function processSubmissionAsync(
 
     // Update leaderboard if contest submission and accepted
     if (contestId && finalStatus === SubmissionStatus.ACCEPTED) {
-      await updateLeaderboardEntry(contestId, userId, problemId, problem.marks);
+      await updateLeaderboardEntry(contestId, userId, problemId, score);
     }
 
     // Emit socket event
@@ -315,6 +377,7 @@ export async function processSubmissionAsync(
         submissionId,
         status: finalStatus,
         score,
+        obtainedMarks,
         passedTestCases: passed,
         totalTestCases: testCases.length,
         executionTime: Math.round(maxTime),

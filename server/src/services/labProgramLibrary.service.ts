@@ -350,7 +350,10 @@ export async function listLabPrograms(opts: {
 
   const rows = await prisma.question.findMany({
     where,
-    include: { subject: { select: { id: true, code: true, name: true } } },
+    include: {
+      subject: { select: { id: true, code: true, name: true } },
+      testCases: { orderBy: { orderIndex: "asc" } },
+    },
     orderBy: [{ createdAt: "asc" }, { title: "asc" }],
   });
 
@@ -363,7 +366,20 @@ export async function listLabPrograms(opts: {
     outputFormat: q.outputFormat,
     constraints: q.constraints,
     difficulty: q.difficulty,
-    marks: q.marks,
+    marks: Number(q.maxMarks ?? q.marks),
+    maxMarks: Number(q.maxMarks ?? q.marks),
+    supportedLanguages: q.supportedLanguages,
+    evaluationMethod: q.evaluationMethod,
+    evaluationTolerance: q.evaluationTolerance,
+    testCases: q.testCases.map((tc) => ({
+      id: tc.id,
+      input: tc.input,
+      expectedOutput: tc.expectedOutput,
+      isHidden: tc.isHidden,
+      isSample: tc.isSample,
+      marks: Number(tc.marks) || tc.scoreWeight,
+      orderIndex: tc.orderIndex,
+    })),
     isPublished: q.isPublished,
     isApproved: q.isApproved,
     subjectCode: q.subject?.code || "GENERAL",
@@ -373,12 +389,52 @@ export async function listLabPrograms(opts: {
   }));
 }
 
+export interface LabTestCaseInput {
+  input?: string;
+  expectedOutput: string;
+  isHidden?: boolean;
+  marks: number;
+}
+
+function validateTestCaseMarks(maxMarks: number, testCases: LabTestCaseInput[], requireExactMatch: boolean) {
+  if (!Number.isFinite(maxMarks) || maxMarks <= 0) {
+    throw new ApiError("Maximum marks must be greater than 0.", 400);
+  }
+  let sum = 0;
+  for (const tc of testCases) {
+    const m = Number(tc.marks);
+    if (!Number.isFinite(m) || m < 0) {
+      throw new ApiError("Test case marks must be non-negative.", 400);
+    }
+    if (!String(tc.expectedOutput ?? "").trim()) {
+      throw new ApiError("Every test case must have an expected output.", 400);
+    }
+    sum += m;
+  }
+  if (requireExactMatch) {
+    if (testCases.length === 0) {
+      throw new ApiError("Add at least one public or hidden test case before publishing.", 400);
+    }
+    if (Math.abs(sum - maxMarks) > 0.01) {
+      throw new ApiError(
+        `Allocated test case marks (${sum.toFixed(2)}) must equal maximum marks (${maxMarks.toFixed(2)}) before publishing.`,
+        400
+      );
+    }
+  }
+}
+
 export async function createLabProgram(input: {
   title: string;
   description: string;
   subjectCode?: string;
   difficulty?: string;
   marks?: number;
+  maxMarks?: number;
+  supportedLanguages?: string[];
+  evaluationMethod?: string;
+  evaluationTolerance?: number;
+  testCases?: LabTestCaseInput[];
   inputFormat?: string;
   outputFormat?: string;
   constraints?: string;
@@ -389,6 +445,11 @@ export async function createLabProgram(input: {
   const code = (input.subjectCode || "ML").toUpperCase();
   const sub = await prisma.subject.findFirst({ where: { code } });
   const slug = `${code.toLowerCase()}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const maxMarks = Number(input.maxMarks ?? input.marks ?? 10);
+  const testCases = Array.isArray(input.testCases) ? input.testCases : [];
+  if (testCases.length > 0 || input.isPublished) {
+    validateTestCaseMarks(maxMarks, testCases, Boolean(input.isPublished && testCases.length > 0));
+  }
 
   return prisma.question.create({
     data: {
@@ -401,11 +462,34 @@ export async function createLabProgram(input: {
       difficulty: (input.difficulty || "MEDIUM").toUpperCase(),
       source: "MANUAL",
       subjectId: sub?.id || null,
-      marks: input.marks ?? 10,
+      marks: Math.round(maxMarks),
+      maxMarks,
+      supportedLanguages:
+        Array.isArray(input.supportedLanguages) && input.supportedLanguages.length > 0
+          ? input.supportedLanguages
+          : ["C", "CPP", "JAVA", "PYTHON", "JAVASCRIPT"],
+      evaluationMethod: input.evaluationMethod || "EXACT",
+      evaluationTolerance: Number(input.evaluationTolerance ?? 0.01),
       isPublished: Boolean(input.isPublished),
       isApproved: Boolean(input.isPublished),
       createdBy: input.createdBy || null,
+      ...(testCases.length > 0
+        ? {
+            testCases: {
+              create: testCases.map((tc, idx) => ({
+                input: String(tc.input ?? ""),
+                expectedOutput: String(tc.expectedOutput ?? ""),
+                isHidden: Boolean(tc.isHidden),
+                isSample: !tc.isHidden,
+                orderIndex: idx,
+                marks: Number(tc.marks),
+                scoreWeight: Math.round(Number(tc.marks)),
+              })),
+            },
+          }
+        : {}),
     },
+    include: { testCases: { orderBy: { orderIndex: "asc" } } },
   });
 }
 
@@ -416,29 +500,83 @@ export async function updateLabProgram(
     description?: string;
     difficulty?: string;
     marks?: number;
+    maxMarks?: number;
+    supportedLanguages?: string[];
+    evaluationMethod?: string;
+    evaluationTolerance?: number;
+    testCases?: LabTestCaseInput[];
     inputFormat?: string;
     outputFormat?: string;
     constraints?: string;
     isPublished?: boolean;
   }
 ) {
-  const existing = await prisma.question.findUnique({ where: { id } });
+  const existing = await prisma.question.findUnique({
+    where: { id },
+    include: { testCases: true },
+  });
   if (!existing) throw new ApiError("Program not found", 404);
 
-  return prisma.question.update({
-    where: { id },
-    data: {
-      ...(input.title !== undefined ? { title: input.title.trim() } : {}),
-      ...(input.description !== undefined ? { description: input.description.trim() } : {}),
-      ...(input.difficulty !== undefined ? { difficulty: input.difficulty.toUpperCase() } : {}),
-      ...(input.marks !== undefined ? { marks: input.marks } : {}),
-      ...(input.inputFormat !== undefined ? { inputFormat: input.inputFormat } : {}),
-      ...(input.outputFormat !== undefined ? { outputFormat: input.outputFormat } : {}),
-      ...(input.constraints !== undefined ? { constraints: input.constraints } : {}),
-      ...(input.isPublished !== undefined
-        ? { isPublished: input.isPublished, isApproved: input.isPublished }
-        : {}),
-    },
+  const nextMaxMarks = Number(input.maxMarks ?? input.marks ?? existing.maxMarks ?? existing.marks);
+  const nextTestCases = Array.isArray(input.testCases)
+    ? input.testCases
+    : existing.testCases.map((tc) => ({
+        input: tc.input,
+        expectedOutput: tc.expectedOutput,
+        isHidden: tc.isHidden,
+        marks: Number(tc.marks) || tc.scoreWeight,
+      }));
+
+  if (input.isPublished && nextTestCases.length > 0) {
+    validateTestCaseMarks(nextMaxMarks, nextTestCases, true);
+  } else if (Array.isArray(input.testCases) && input.testCases.length > 0) {
+    validateTestCaseMarks(nextMaxMarks, input.testCases, Boolean(input.isPublished));
+  }
+
+  return prisma.$transaction(async (tx) => {
+    if (Array.isArray(input.testCases)) {
+      await tx.testCase.deleteMany({ where: { questionId: id } });
+      if (input.testCases.length > 0) {
+        await tx.testCase.createMany({
+          data: input.testCases.map((tc, idx) => ({
+            questionId: id,
+            input: String(tc.input ?? ""),
+            expectedOutput: String(tc.expectedOutput ?? ""),
+            isHidden: Boolean(tc.isHidden),
+            isSample: !tc.isHidden,
+            orderIndex: idx,
+            marks: Number(tc.marks),
+            scoreWeight: Math.round(Number(tc.marks)),
+          })),
+        });
+      }
+    }
+
+    return tx.question.update({
+      where: { id },
+      data: {
+        ...(input.title !== undefined ? { title: input.title.trim() } : {}),
+        ...(input.description !== undefined ? { description: input.description.trim() } : {}),
+        ...(input.difficulty !== undefined ? { difficulty: input.difficulty.toUpperCase() } : {}),
+        ...(input.maxMarks !== undefined || input.marks !== undefined
+          ? { maxMarks: nextMaxMarks, marks: Math.round(nextMaxMarks) }
+          : {}),
+        ...(Array.isArray(input.supportedLanguages)
+          ? { supportedLanguages: input.supportedLanguages }
+          : {}),
+        ...(input.evaluationMethod !== undefined ? { evaluationMethod: input.evaluationMethod } : {}),
+        ...(input.evaluationTolerance !== undefined
+          ? { evaluationTolerance: Number(input.evaluationTolerance) }
+          : {}),
+        ...(input.inputFormat !== undefined ? { inputFormat: input.inputFormat } : {}),
+        ...(input.outputFormat !== undefined ? { outputFormat: input.outputFormat } : {}),
+        ...(input.constraints !== undefined ? { constraints: input.constraints } : {}),
+        ...(input.isPublished !== undefined
+          ? { isPublished: input.isPublished, isApproved: input.isPublished }
+          : {}),
+      },
+      include: { testCases: { orderBy: { orderIndex: "asc" } } },
+    });
   });
 }
 

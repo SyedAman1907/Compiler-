@@ -54,8 +54,22 @@ router.get("/question-bank", async (req: AuthRequest, res: Response, next: NextF
 // POST /api/faculty/question-bank
 router.post("/question-bank", async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const { title, description, subjectCode, difficulty, marks, inputFormat, outputFormat, constraints, isPublished } =
-      req.body;
+    const {
+      title,
+      description,
+      subjectCode,
+      difficulty,
+      marks,
+      maxMarks,
+      supportedLanguages,
+      evaluationMethod,
+      evaluationTolerance,
+      testCases,
+      inputFormat,
+      outputFormat,
+      constraints,
+      isPublished,
+    } = req.body;
     if (!title?.trim() || !description?.trim()) {
       throw new ApiError("Title and description are required", 400);
     }
@@ -64,7 +78,12 @@ router.post("/question-bank", async (req: AuthRequest, res: Response, next: Next
       description,
       subjectCode,
       difficulty,
-      marks: marks ? Number(marks) : undefined,
+      marks: marks !== undefined ? Number(marks) : undefined,
+      maxMarks: maxMarks !== undefined ? Number(maxMarks) : undefined,
+      supportedLanguages,
+      evaluationMethod,
+      evaluationTolerance: evaluationTolerance !== undefined ? Number(evaluationTolerance) : undefined,
+      testCases,
       inputFormat,
       outputFormat,
       constraints,
@@ -189,27 +208,61 @@ router.get("/attendance", async (_req: AuthRequest, res: Response, next: NextFun
 });
 
 // GET /api/faculty/marks
-router.get("/marks", async (_req: AuthRequest, res: Response, next: NextFunction) => {
+router.get("/marks", async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const scores = await prisma.labScore.findMany({
-      include: {
-        student: { include: { user: { select: { fullName: true, registrationNumber: true } } } },
-        labSchedule: { select: { title: true, maxMarks: true } },
-      },
-      orderBy: { updatedAt: "desc" },
-      take: 100,
-    });
+    const scope = await getAssignedStudentScope(req.user!.id, req.user?.role);
+    const [scores, evaluatedSubs] = await Promise.all([
+      prisma.labScore.findMany({
+        include: {
+          student: { include: { user: { select: { fullName: true, registrationNumber: true } } } },
+          labSchedule: { select: { title: true, maxMarks: true } },
+        },
+        orderBy: { updatedAt: "desc" },
+        take: 100,
+      }),
+      prisma.submission.findMany({
+        where: {
+          questionId: { not: null },
+          ...(scope.isAdmin || !scope.regNumbers || scope.regNumbers.length === 0
+            ? {}
+            : { user: { registrationNumber: { in: scope.regNumbers } } }),
+        },
+        include: {
+          user: { select: { fullName: true, registrationNumber: true } },
+          question: { select: { title: true, maxMarks: true, marks: true } },
+        },
+        orderBy: { submittedAt: "desc" },
+        take: 100,
+      }),
+    ]);
+
+    const labRows = scores.map((s) => ({
+      id: s.id,
+      source: "LAB_SCORE",
+      studentName: s.student?.user?.fullName || "Student",
+      registrationNumber: s.student?.user?.registrationNumber || "-",
+      sessionTitle: s.labSchedule?.title || "Lab",
+      marksObtained: s.bestScore,
+      maxMarks: s.labSchedule?.maxMarks ?? 100,
+      status: "Evaluated",
+      updatedAt: s.updatedAt,
+    }));
+
+    const subRows = evaluatedSubs.map((sub) => ({
+      id: sub.id,
+      source: "SUBMISSION",
+      studentName: sub.user?.fullName || "Student",
+      registrationNumber: sub.user?.registrationNumber || "-",
+      sessionTitle: sub.question?.title || "Lab Program",
+      marksObtained: Number(sub.obtainedMarks ?? sub.score ?? 0),
+      maxMarks: Number(sub.question?.maxMarks ?? sub.question?.marks ?? 10),
+      status: sub.status,
+      updatedAt: sub.submittedAt,
+    }));
+
     res.json({
       success: true,
-      data: scores.map((s) => ({
-        id: s.id,
-        studentName: s.student?.user?.fullName || "Student",
-        registrationNumber: s.student?.user?.registrationNumber || "-",
-        sessionTitle: s.labSchedule?.title || "Lab",
-        marksObtained: s.bestScore,
-        maxMarks: s.labSchedule?.maxMarks ?? 100,
-        updatedAt: s.updatedAt,
-      })),
+      data: [...labRows, ...subRows],
     });
   } catch (err) {
     next(err);
