@@ -23,14 +23,14 @@ const runCodeSchema = z.object({
   problemId: z.string().uuid("Invalid problem ID").optional(),
   language: z.nativeEnum(Language),
   code: z.string().min(1, "Code is required").max(65536, "Code too large"),
-  stdin: z.string().optional(),
+  stdin: z.string().max(65536, "Input too large").optional(),
 });
 
 const submitCodeSchema = z.object({
   problemId: z.string().uuid("Invalid problem ID"),
   language: z.nativeEnum(Language),
   code: z.string().min(1, "Code is required").max(65536, "Code too large"),
-  stdin: z.string().optional(),
+  stdin: z.string().max(65536, "Input too large").optional(),
 });
 
 const getSubmissionSchema = z.object({

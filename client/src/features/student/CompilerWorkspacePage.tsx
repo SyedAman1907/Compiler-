@@ -111,7 +111,13 @@ export function CompilerWorkspacePage() {
     const key = `cynex-code-${problemId || "sandbox"}-${initialPrefs.language || "PYTHON"}`;
     return localStorage.getItem(key) ?? STARTER_CODE[initialPrefs.language || "PYTHON"] ?? "";
   });
-  const [stdin, setStdin] = useState<string>("");
+  const stdinStorageKey = `cynex-stdin-${problemId || "sandbox"}`;
+  const [stdin, setStdin] = useState<string>(() => localStorage.getItem(stdinStorageKey) ?? "");
+  useEffect(() => {
+    try {
+      localStorage.setItem(stdinStorageKey, stdin);
+    } catch {}
+  }, [stdinStorageKey, stdin]);
   const [fontSize, setFontSize] = useState<number>(Number(initialPrefs.fontSize) || 14);
   const [wordWrap, setWordWrap] = useState<boolean>(Boolean(initialPrefs.wordWrap));
   const [panelWidthPct, setPanelWidthPct] = useState<number>(Number(initialPrefs.panelWidthPct) || 40);
@@ -343,6 +349,7 @@ export function CompilerWorkspacePage() {
           status: mapped,
           executionTimeMs: out?.executionTimeMs,
           stdoutPreview: (out?.stdout || out?.stderr || "").trim().slice(0, 100),
+          stdinPreview: stdin.slice(0, 80),
         },
         ...prev.slice(0, 19),
       ]);
@@ -780,7 +787,7 @@ export function CompilerWorkspacePage() {
               {(
                 [
                   { id: "output", label: "Output" },
-                  { id: "input", label: "Custom Input" },
+                  { id: "input", label: stdin.length > 0 ? "Custom Input •" : "Custom Input" },
                   { id: "tests", label: "Test Cases" },
                   { id: "problems", label: "Problems" },
                   { id: "history", label: "History" },
@@ -890,6 +897,25 @@ export function CompilerWorkspacePage() {
                     <pre className="whitespace-pre-wrap rounded border p-2.5 font-mono text-xs" style={{ borderColor: palette.error, backgroundColor: palette.surface }}>
                       {execResult.stderr}
                     </pre>
+                    {execResult?.status === "RUNTIME_ERROR" &&
+                      /(NoSuchElementException|EOFError|EOF when reading a line|unexpected end of input)/i.test(
+                        execResult.stderr
+                      ) && (
+                        <div
+                          className="mt-2 rounded border px-2.5 py-2 text-[11px]"
+                          style={{ borderColor: palette.accent, backgroundColor: palette.surface, color: palette.text }}
+                        >
+                          Your program may require additional input. Enter the required values in the{" "}
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab("input")}
+                            className="font-semibold text-[#FF6D24] underline"
+                          >
+                            Custom Input
+                          </button>{" "}
+                          tab and run the program again.
+                        </div>
+                      )}
                   </div>
                 )}
 
@@ -903,14 +929,36 @@ export function CompilerWorkspacePage() {
 
             {activeTab === "input" && (
               <div className="space-y-2">
-                <label className="block text-[11px] font-medium" style={{ color: palette.muted }}>
-                  Standard Input (stdin)
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold" style={{ color: palette.text }}>
+                      Standard Input (stdin)
+                    </label>
+                    <p className="text-[11px]" style={{ color: palette.muted }}>
+                      Supplied directly to your running program (spaces, newlines, and UTF-8 preserved).
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px]" style={{ color: palette.muted }}>
+                    <span>{stdin === "" ? 0 : stdin.split("\n").length} lines</span>
+                    <span>•</span>
+                    <span>{stdin.length} chars</span>
+                    {stdin.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setStdin("")}
+                        className="rounded border px-2 py-0.5 text-[11px] font-medium hover:border-[#FF6D24]"
+                        style={{ borderColor: palette.border, color: palette.text }}
+                      >
+                        Clear Input
+                      </button>
+                    )}
+                  </div>
+                </div>
                 <textarea
                   value={stdin}
                   onChange={(e) => setStdin(e.target.value)}
-                  rows={8}
-                  placeholder="Enter custom input passed to stdin..."
+                  rows={9}
+                  placeholder="Enter program input here, one value per line where required."
                   className="w-full rounded border p-2.5 font-mono text-xs outline-none focus:border-[#FF6D24]"
                   style={{ borderColor: palette.border, backgroundColor: palette.surface, color: palette.text }}
                 />

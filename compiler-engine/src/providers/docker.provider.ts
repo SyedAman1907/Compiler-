@@ -327,10 +327,14 @@ export class DockerExecutionProvider {
 
       await container.start();
 
-      // Transfer source file & stdin cleanly via exec stdin stream (compatible with ReadonlyRootfs: true)
+      // Transfer source file & stdin atomically via tar archive (zero shell interpolation, supports up to 64KB UTF-8)
       const sourceName = SOURCE_FILENAME[req.language];
-      await this.writeFileInContainer(container, `/workspace/${sourceName}`, req.code);
-      await this.writeFileInContainer(container, "/workspace/stdin.txt", req.stdin || "");
+      const normalizedStdin = (req.stdin ?? "").replace(/\r\n/g, "\n");
+      const tarBuf = await createTarBuffer([
+        { name: sourceName, content: req.code },
+        { name: "stdin.txt", content: normalizedStdin },
+      ]);
+      await container.putArchive(tarBuf, { path: "/workspace" });
 
       let compileOutput: string | null = null;
       if (req.language === "C" || req.language === "CPP" || req.language === "JAVA") {

@@ -6,7 +6,7 @@ import { metricsService } from "../services/metrics.service";
 const executeSchema = z.object({
   language: z.enum(["C", "CPP", "JAVA", "PYTHON", "JAVASCRIPT"]),
   code: z.string().min(1).max(65536),
-  stdin: z.string().optional(),
+  stdin: z.string().max(65536).optional(),
   timeoutMs: z.number().int().positive().max(20000).optional(),
   memoryLimitMb: z.number().int().positive().max(1024).optional(),
 });

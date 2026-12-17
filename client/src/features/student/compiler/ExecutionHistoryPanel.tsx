@@ -7,6 +7,7 @@ export interface ExecutionHistoryEntry {
   status: string;
   executionTimeMs?: number;
   stdoutPreview?: string;
+  stdinPreview?: string;
 }
 
 export const ExecutionHistoryPanel: React.FC<{
@@ -53,6 +54,11 @@ export const ExecutionHistoryPanel: React.FC<{
             <span>{new Date(item.timestamp).toLocaleTimeString()}</span>
             {typeof item.executionTimeMs === "number" && <span>{item.executionTimeMs} ms</span>}
           </div>
+          {item.stdinPreview !== undefined && (
+            <div className="mt-1 truncate font-mono text-[10px]" style={{ color: muted }}>
+              stdin: {item.stdinPreview ? JSON.stringify(item.stdinPreview) : "(empty)"}
+            </div>
+          )}
           {item.stdoutPreview && (
             <pre className="mt-1.5 truncate font-mono text-[11px] opacity-85">
               {item.stdoutPreview}
