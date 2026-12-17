@@ -120,6 +120,29 @@ export function StudentDashboardPage() {
         </div>
       </div>
 
+      {/* Continue Coding */}
+      {(() => {
+        let savedLang = "PYTHON";
+        try {
+          const prefs = JSON.parse(localStorage.getItem("rgmcse-compiler-layout-v2") || "{}");
+          if (prefs.language) savedLang = prefs.language;
+        } catch {}
+        return (
+          <div className="rounded-md border border-border bg-card p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="text-xs font-semibold uppercase tracking-wide text-accent">Continue Coding</div>
+              <p className="text-sm font-semibold">RGMCSE Interactive Workspace ({savedLang})</p>
+              <p className="text-xs text-muted-foreground">
+                {stats.programsSolved} solved • {stats.totalSubmissions} submissions • Autosaved locally
+              </p>
+            </div>
+            <Button asChild variant="orange" size="sm">
+              <Link to="/student/compiler">Continue Coding →</Link>
+            </Button>
+          </div>
+        );
+      })()}
+
       {/* Assigned Laboratories & Faculty */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 rounded-md border border-border bg-card p-5 space-y-4">

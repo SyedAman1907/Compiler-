@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { DiscussionFeedSkeleton } from "@/components/skeletons/Skeletons";
+import { DiscussionActionsMenu } from "@/components/discussions/DiscussionActionsMenu";
 import { api } from "@/services/api";
 import { toast } from "@/components/ui/sonner";
 import { Search, ThumbsUp, MessageCircle } from "lucide-react";
@@ -188,7 +189,15 @@ export function DiscussionFeed() {
                       <span className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full ${TYPE_COLORS[t.type] || TYPE_COLORS.GENERAL}`}>
                         {TYPE_LABELS[t.type] || t.type}
                       </span>
-                      {t.isPinned && <StatusBadge label="Pinned" variant="accent" />}
+                      <div className="flex items-center gap-1.5">
+                        {t.isPinned && <StatusBadge label="Pinned" variant="accent" />}
+                        <DiscussionActionsMenu
+                          topicId={t.id}
+                          topicTitle={t.title}
+                          authorId={(t as any).authorId || ""}
+                          onDeleted={() => setTopics((prev) => prev.filter((item) => item.id !== t.id))}
+                        />
+                      </div>
                     </div>
                     <h3 className="font-semibold text-foreground leading-snug mb-1 group-hover:text-accent transition-colors">
                       {t.title}

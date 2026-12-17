@@ -13,6 +13,11 @@ import {
   listMyTopics,
   listMyBookmarks,
   getCommunityLeaderboard,
+  updateTopic,
+  softDeleteTopic,
+  restoreTopic,
+  reportTopic,
+  deleteAnswer,
   type TopicSummary,
 } from "../services/forum.service";
 import { authenticate, requireAuth, authorize } from "../middleware/auth";
@@ -195,11 +200,86 @@ export async function getLeaderboard(req: Request, res: Response, next: NextFunc
   }
 }
 
+export async function patchTopicHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as any;
+    const data = await updateTopic({
+      topicId: req.params.topicId,
+      userId: authReq.user.id,
+      role: authReq.user.role,
+      title: req.body?.title,
+      content: req.body?.content,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteTopicHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as any;
+    const data = await softDeleteTopic({
+      topicId: req.params.topicId,
+      userId: authReq.user.id,
+      role: authReq.user.role,
+      reason: req.body?.reason || (req.query.reason as string),
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function restoreTopicHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as any;
+    const data = await restoreTopic({ topicId: req.params.topicId, actorId: authReq.user.id });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function reportTopicHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as any;
+    const data = await reportTopic({
+      topicId: req.params.topicId,
+      userId: authReq.user.id,
+      role: authReq.user.role,
+      reason: req.body?.reason,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteAnswerHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as any;
+    const data = await deleteAnswer({
+      answerId: req.params.answerId,
+      userId: authReq.user.id,
+      role: authReq.user.role,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export const forumRoutes = [
   { method: "get", path: "/categories", handler: [authenticate, requireAuth, getCategories] },
   { method: "get", path: "/topics", handler: [authenticate, requireAuth, getTopics] },
   { method: "get", path: "/topics/:topicId", handler: [authenticate, requireAuth, getTopic] },
   { method: "post", path: "/topics", handler: [authenticate, requireAuth, postTopic] },
+  { method: "patch", path: "/topics/:topicId", handler: [authenticate, requireAuth, patchTopicHandler] },
+  { method: "delete", path: "/topics/:topicId", handler: [authenticate, requireAuth, deleteTopicHandler] },
+  { method: "post", path: "/topics/:topicId/restore", handler: [authenticate, requireAuth, authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), restoreTopicHandler] },
+  { method: "post", path: "/topics/:topicId/report", handler: [authenticate, requireAuth, reportTopicHandler] },
+  { method: "delete", path: "/answers/:answerId", handler: [authenticate, requireAuth, deleteAnswerHandler] },
   { method: "post", path: "/topics/:topicId/answers", handler: [authenticate, requireAuth, postAnswer] },
   { method: "post", path: "/topics/:topicId/upvote", handler: [authenticate, requireAuth, (req: any, res: any, next: any) => { req.params.targetType = "TOPIC"; req.params.targetId = req.params.topicId; next(); }, postUpvote] },
   { method: "post", path: "/answers/:answerId/upvote", handler: [authenticate, requireAuth, (req: any, res: any, next: any) => { req.params.targetType = "ANSWER"; req.params.targetId = req.params.answerId; next(); }, postUpvote] },

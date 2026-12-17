@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/services/api";
+import { DiscussionActionsMenu } from "@/components/discussions/DiscussionActionsMenu";
 import { toast } from "@/components/ui/sonner";
 import { ThumbsUp, Bookmark, CheckCircle2, ShieldCheck, Clock, User, MessageCircle, Loader2 } from "lucide-react";
 import { useAuthStore } from "@/stores/authStore";
@@ -182,6 +183,12 @@ export function DiscussionDetails() {
             <Button size="sm" onClick={toggleBookmark} className={`flex items-center gap-1 ${topic.myBookmark ? "bg-accent text-dark-espresso" : ""}`}>
               <Bookmark className="h-3 w-3" />
             </Button>
+            <DiscussionActionsMenu
+              topicId={topic.id}
+              topicTitle={topic.title}
+              authorId={topic.authorId}
+              onDeleted={() => navigate("/discussions")}
+            />
           </div>
         </CardHeader>
         <CardContent className="space-y-4">

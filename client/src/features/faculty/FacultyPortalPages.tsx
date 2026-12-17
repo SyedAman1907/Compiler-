@@ -53,17 +53,29 @@ export function FacultyDashboardPage() {
             {faculty.employeeId} • {faculty.department} • {faculty.email}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button asChild variant="outline" size="sm">
+            <Link to="/faculty/question-bank">Create / Publish Program</Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/faculty/lab-sessions">Start Lab Session</Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/faculty/submissions">Review Submissions</Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/faculty/attendance">View Attendance</Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/faculty/reports">Download Reports</Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
+            <Link to="/faculty/violations">Review Violations</Link>
+          </Button>
+          <Button asChild variant="orange" size="sm">
             <Link to="/faculty/students">
               <Users className="h-3.5 w-3.5 mr-1.5" />
               My Students
-            </Link>
-          </Button>
-          <Button asChild variant="orange" size="sm">
-            <Link to="/faculty/labs">
-              <Plus className="h-3.5 w-3.5 mr-1.5" />
-              Manage Lab Sessions
             </Link>
           </Button>
         </div>

@@ -497,7 +497,7 @@ export async function verifyAnswer({ answerId, facultyId, facultyName }: { answe
 
 export async function listMyTopics({ userId }: { userId: string }) {
   return prisma.forumTopic.findMany({
-    where: { authorId: userId },
+    where: { authorId: userId, isHidden: false, status: "PUBLISHED" },
     orderBy: { lastActivityAt: "desc" },
     select: {
       id: true, title: true, slug: true, status: true, type: true,
@@ -509,7 +509,7 @@ export async function listMyTopics({ userId }: { userId: string }) {
 
 export async function listMyBookmarks({ userId }: { userId: string }) {
   const bookmarks = await prisma.forumBookmark.findMany({
-    where: { userId },
+    where: { userId, topic: { isHidden: false, status: "PUBLISHED" } },
     orderBy: { createdAt: "desc" },
     include: {
       topic: {
@@ -556,4 +556,154 @@ export async function getCommunityLeaderboard({ userId, role }: { userId: string
   const myEntry = ranked.find((r) => r.userId === userId) || null;
 
   return { top, myEntry, totalContributors: ranked.length };
+}
+
+export async function updateTopic({
+  topicId,
+  userId,
+  role,
+  title,
+  content,
+}: {
+  topicId: string;
+  userId: string;
+  role: string;
+  title?: string;
+  content?: string;
+}) {
+  const topic = await prisma.forumTopic.findUnique({ where: { id: topicId } });
+  if (!topic || topic.isHidden) throw new ApiError("Discussion not found", 404);
+  const isAdmin = role === "ADMIN" || role === "SUPER_ADMIN";
+  if (topic.authorId !== userId && !isAdmin) {
+    throw new ApiError("You can only edit your own discussions", 403);
+  }
+  return prisma.forumTopic.update({
+    where: { id: topicId },
+    data: {
+      ...(title?.trim() ? { title: title.trim() } : {}),
+      ...(content?.trim() ? { content: content.trim(), excerpt: content.trim().slice(0, 180) } : {}),
+    },
+  });
+}
+
+export async function softDeleteTopic({
+  topicId,
+  userId,
+  role,
+  reason,
+}: {
+  topicId: string;
+  userId: string;
+  role: string;
+  reason?: string;
+}) {
+  const topic = await prisma.forumTopic.findUnique({ where: { id: topicId } });
+  if (!topic || topic.isHidden) throw new ApiError("Discussion not found", 404);
+
+  const isModerator = role === "FACULTY" || role === "ADMIN" || role === "SUPER_ADMIN";
+  if (topic.authorId !== userId && !isModerator) {
+    throw new ApiError("You can only delete your own discussions", 403);
+  }
+  if (topic.authorId !== userId && isModerator && !reason?.trim()) {
+    throw new ApiError("A moderation reason is required to delete another user's discussion", 400);
+  }
+
+  await prisma.forumTopic.update({
+    where: { id: topicId },
+    data: { isHidden: true, status: "HIDDEN" },
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      actorId: userId,
+      action: "FORUM_TOPIC_DELETED",
+      resource: "ForumTopic",
+      resourceId: topicId,
+      details: {
+        title: topic.title,
+        authorId: topic.authorId,
+        deletedByRole: role,
+        reason: reason?.trim() || "Author deleted discussion",
+      },
+    },
+  });
+
+  return { deleted: topicId };
+}
+
+export async function restoreTopic({ topicId, actorId }: { topicId: string; actorId: string }) {
+  const topic = await prisma.forumTopic.findUnique({ where: { id: topicId } });
+  if (!topic) throw new ApiError("Discussion not found", 404);
+  const restored = await prisma.forumTopic.update({
+    where: { id: topicId },
+    data: { isHidden: false, status: "PUBLISHED" },
+  });
+  await prisma.auditLog.create({
+    data: {
+      actorId,
+      action: "FORUM_TOPIC_RESTORED",
+      resource: "ForumTopic",
+      resourceId: topicId,
+      details: { title: topic.title },
+    },
+  });
+  return restored;
+}
+
+export async function reportTopic({
+  topicId,
+  userId,
+  role,
+  reason,
+}: {
+  topicId: string;
+  userId: string;
+  role: string;
+  reason: string;
+}) {
+  const topic = await prisma.forumTopic.findUnique({ where: { id: topicId } });
+  if (!topic || topic.isHidden) throw new ApiError("Discussion not found", 404);
+  if (!reason?.trim()) throw new ApiError("Report reason is required", 400);
+  const report = await prisma.forumReport.create({
+    data: {
+      reporterId: userId,
+      reporterType: role || "STUDENT",
+      targetType: "TOPIC",
+      targetId: topicId,
+      reason: reason.trim(),
+    },
+  });
+  await prisma.auditLog.create({
+    data: {
+      actorId: userId,
+      action: "FORUM_TOPIC_REPORTED",
+      resource: "ForumTopic",
+      resourceId: topicId,
+      details: { reason: reason.trim() },
+    },
+  });
+  return report;
+}
+
+export async function deleteAnswer({
+  answerId,
+  userId,
+  role,
+}: {
+  answerId: string;
+  userId: string;
+  role: string;
+}) {
+  const ans = await prisma.forumAnswer.findUnique({ where: { id: answerId } });
+  if (!ans) throw new ApiError("Comment not found", 404);
+  const isModerator = role === "FACULTY" || role === "ADMIN" || role === "SUPER_ADMIN";
+  if (ans.authorId !== userId && !isModerator) {
+    throw new ApiError("You can only delete your own comments", 403);
+  }
+  await prisma.forumAnswer.delete({ where: { id: answerId } });
+  await prisma.forumTopic.update({
+    where: { id: ans.topicId },
+    data: { answerCount: { decrement: 1 } },
+  }).catch(() => {});
+  return { deleted: answerId };
 }
