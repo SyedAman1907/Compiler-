@@ -21,6 +21,13 @@ function isKillSwitchEnabled(): boolean {
   return process.env.COMPILER_EXECUTION_ENABLED === "true";
 }
 
+export class DockerExecutionProviderProxy {} // unused marker
+class DockerHealthCache {
+  static inFlight: Promise<ProviderHealth> | null = null;
+  static cachedAt = 0;
+  static cachedValue: ProviderHealth | null = null;
+}
+
 export class DockerCompilerProvider implements CodeExecutionProvider {
   readonly name = "docker" as const;
 
@@ -29,6 +36,23 @@ export class DockerCompilerProvider implements CodeExecutionProvider {
   }
 
   async healthCheck(): Promise<ProviderHealth> {
+    const now = Date.now();
+    if (DockerHealthCache.cachedValue && now - DockerHealthCache.cachedAt < 3000) {
+      return DockerHealthCache.cachedValue;
+    }
+    if (DockerHealthCache.inFlight) {
+      return DockerHealthCache.inFlight;
+    }
+    DockerHealthCache.inFlight = this.performHealthCheck().finally(() => {
+      DockerHealthCache.inFlight = null;
+    });
+    const res = await DockerHealthCache.inFlight;
+    DockerHealthCache.cachedValue = res;
+    DockerHealthCache.cachedAt = Date.now();
+    return res;
+  }
+
+  private async performHealthCheck(): Promise<ProviderHealth> {
     if (!this.isConfigured()) {
       return {
         healthy: false,

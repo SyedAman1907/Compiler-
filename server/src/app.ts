@@ -92,6 +92,7 @@ export function createApp(): AppWithIO {
     }
   })();
 
+  app.set("trust proxy", 1);
   app.set("io", io);
 
   // ---- Middleware ----

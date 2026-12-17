@@ -15,6 +15,10 @@ router.use(authenticate, requireAuth);
 
 router.post("/run", compilerController.runCode);
 router.post("/submit", compilerController.submitCode);
+router.post("/interactive/start", compilerController.interactiveStart);
+router.get("/interactive/:sessionId/output", compilerController.interactiveOutput);
+router.post("/interactive/:sessionId/stdin", compilerController.interactiveStdin);
+router.post("/interactive/:sessionId/stop", compilerController.interactiveStop);
 router.delete("/jobs/:jobId", compilerController.cancelMyQueuedJob);
 router.get("/submissions/:submissionId", compilerController.getSubmission);
 router.get(

@@ -1,0 +1,9 @@
+{
+  "name": "RGMCSE Compiler",
+  "short_name": "RGMCSE Compiler",
+  "description": "Department of Computer Science and Engineering Academic Coding Platform",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F6F3",
+  "theme_color": "#FF6D24"
+}

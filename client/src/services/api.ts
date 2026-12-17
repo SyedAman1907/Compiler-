@@ -45,7 +45,8 @@ api.interceptors.response.use(
           {},
           { withCredentials: true }
         );
-        const newAccessToken = refreshRes.data?.data?.accessToken;
+        const newAccessToken =
+          refreshRes.data?.data?.accessToken || refreshRes.data?.data?.token;
         if (newAccessToken) {
           const { user, student, setAuth } = useAuthStore.getState();
           if (user) {

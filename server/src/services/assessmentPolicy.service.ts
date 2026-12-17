@@ -154,6 +154,35 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
     };
   }
 
+  // 3. Check HOD-configurable Practice Mode anti-cheating setting
+  const practiceSetting = await prisma.platformSettings
+    .findUnique({ where: { key: "practice_anti_cheating" } })
+    .catch(() => null);
+  const pVal = (practiceSetting?.value as Record<string, any> | null) || null;
+  if (pVal?.enabled) {
+    const windowStart = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const vCount = await prisma.auditLog.count({
+      where: {
+        actorId: user.id,
+        action: "PRACTICE_VIOLATION",
+        createdAt: { gte: windowStart },
+      },
+    });
+    const maxV = Number(pVal.maxViolations || 3);
+    return {
+      ...practiceDefault,
+      sessionId: `practice-${user.id}`,
+      title: "Monitored Practice Session",
+      antiCheatingEnabled: true,
+      maxViolations: maxV,
+      requireFullscreen: Boolean(pVal.requireFullscreen),
+      allowClipboard: pVal.allowClipboard !== false,
+      showWatermark: Boolean(pVal.showWatermark),
+      violationCount: vCount,
+      isSuspended: vCount >= maxV,
+    };
+  }
+
   return practiceDefault;
 }
 
@@ -162,7 +191,7 @@ export async function recordAssessmentViolation(
   input: { eventId?: string; type?: string; description?: string }
 ) {
   const policy = await getActiveAssessmentPolicy(userId);
-  if (policy.mode === "PRACTICE" || !policy.antiCheatingEnabled || !policy.sessionId) {
+  if (!policy.antiCheatingEnabled || !policy.sessionId) {
     throw new ApiError("Violation tracking is disabled in unrestricted practice mode", 400);
   }
 
@@ -179,6 +208,26 @@ export async function recordAssessmentViolation(
     };
   }
   recentViolationWindow.set(dedupeKey, Date.now());
+
+  if (policy.mode === "PRACTICE") {
+    await prisma.auditLog.create({
+      data: {
+        actorId: userId,
+        action: "PRACTICE_VIOLATION",
+        resource: "PracticeSession",
+        resourceId: policy.sessionId,
+        details: { type: input.type || "TAB_SWITCH", description: input.description || "Monitored practice violation" },
+      },
+    });
+    const nextCount = policy.violationCount + 1;
+    const isSuspended = nextCount >= policy.maxViolations;
+    return {
+      deduplicated: false,
+      violationCount: nextCount,
+      isSuspended,
+      action: isSuspended ? "SUSPENDED" : nextCount === 2 ? "FINAL_WARNING" : "WARNING",
+    };
+  }
 
   if (policy.mode === "LAB" && policy.scheduleOrContestId) {
     const user = await prisma.user.findUnique({

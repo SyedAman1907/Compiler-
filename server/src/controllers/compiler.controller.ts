@@ -573,6 +573,115 @@ export async function cancelMyQueuedJobHandler(req: Request, res: Response, next
   }
 }
 
+const interactiveOwners = new Map<string, string>();
+
+function getEngineBaseAndKey() {
+  const url = (process.env.COMPILER_ENGINE_URL || "http://localhost:4000").replace(/\/$/, "");
+  const key = process.env.COMPILER_ENGINE_API_KEY || "";
+  if (process.env.COMPILER_EXECUTION_ENABLED !== "true" || !url || !key) {
+    throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
+  }
+  return { url, key };
+}
+
+export async function interactiveStartHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as AuthRequest;
+    const userId = authReq.user?.id;
+    if (!userId) throw new ApiError("Authentication required", 401);
+    await assertDemoAllowlisted(authReq);
+    const data = runCodeSchema.parse(req.body);
+    const { url, key } = getEngineBaseAndKey();
+
+    const resp = await fetch(`${url}/interactive/start`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-compiler-api-key": key },
+      body: JSON.stringify({ language: data.language, code: data.code }),
+      signal: AbortSignal.timeout(15000),
+    });
+    if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
+    }
+    const json = (await resp.json()) as any;
+    if (!resp.ok || !json?.success) {
+      throw new ApiError(json?.error || "Failed to start interactive session", resp.status >= 400 ? resp.status : 503);
+    }
+    if (json.data?.sessionId) {
+      interactiveOwners.set(json.data.sessionId, userId);
+      setTimeout(() => interactiveOwners.delete(json.data.sessionId), 120_000).unref();
+    }
+    res.json({ success: true, data: json.data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function interactiveOutputHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as AuthRequest;
+    const userId = authReq.user?.id;
+    const { sessionId } = req.params;
+    if (interactiveOwners.get(sessionId) !== userId) {
+      throw new ApiError("Session not found or unauthorized", 403);
+    }
+    const { url, key } = getEngineBaseAndKey();
+    const cursor = Number(req.query.cursor || 0);
+    const resp = await fetch(`${url}/interactive/${sessionId}/output?cursor=${cursor}`, {
+      headers: { "x-compiler-api-key": key },
+      signal: AbortSignal.timeout(8000),
+    });
+    const json = (await resp.json()) as any;
+    res.status(resp.status).json(json);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function interactiveStdinHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as AuthRequest;
+    const userId = authReq.user?.id;
+    const { sessionId } = req.params;
+    if (interactiveOwners.get(sessionId) !== userId) {
+      throw new ApiError("Session not found or unauthorized", 403);
+    }
+    const input = String(req.body?.input ?? "");
+    if (input.length > 16384) throw new ApiError("Input too large", 400);
+    const { url, key } = getEngineBaseAndKey();
+    const resp = await fetch(`${url}/interactive/${sessionId}/stdin`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-compiler-api-key": key },
+      body: JSON.stringify({ input, eof: Boolean(req.body?.eof) }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const json = (await resp.json()) as any;
+    res.status(resp.status).json(json);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function interactiveStopHandler(req: Request, res: Response, next: NextFunction) {
+  try {
+    const authReq = req as AuthRequest;
+    const userId = authReq.user?.id;
+    const { sessionId } = req.params;
+    if (interactiveOwners.get(sessionId) !== userId) {
+      throw new ApiError("Session not found or unauthorized", 403);
+    }
+    const { url, key } = getEngineBaseAndKey();
+    const resp = await fetch(`${url}/interactive/${sessionId}/stop`, {
+      method: "POST",
+      headers: { "x-compiler-api-key": key },
+      signal: AbortSignal.timeout(8000),
+    });
+    const json = (await resp.json()) as any;
+    res.status(resp.status).json(json);
+  } catch (err) {
+    next(err);
+  }
+}
+
 export const compilerController = {
   compilerHealth,
   listLanguages,
@@ -585,4 +694,8 @@ export const compilerController = {
   resumeExecution: resumeExecutionHandler,
   cancelQueuedJob: cancelQueuedJobHandler,
   cancelMyQueuedJob: cancelMyQueuedJobHandler,
+  interactiveStart: interactiveStartHandler,
+  interactiveOutput: interactiveOutputHandler,
+  interactiveStdin: interactiveStdinHandler,
+  interactiveStop: interactiveStopHandler,
 };

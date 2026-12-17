@@ -5,10 +5,13 @@ import {
   Bot,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
   Copy,
   Download,
+  Expand,
   Maximize2,
   Minimize2,
   Moon,
@@ -31,6 +34,7 @@ import { toast } from "@/components/ui/sonner";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { CodeEditorPane } from "./compiler/CodeEditorPane";
 import { useCompilerStatus } from "./compiler/useCompilerStatus";
+import { FullscreenArtifactModal, type ArtifactItem } from "./compiler/FullscreenArtifactModal";
 import type { ExecutionHistoryEntry } from "./compiler/ExecutionHistoryPanel";
 
 const AiAssistantDrawer = lazy(() =>
@@ -40,7 +44,7 @@ const ExecutionHistoryPanel = lazy(() =>
   import("./compiler/ExecutionHistoryPanel").then((m) => ({ default: m.ExecutionHistoryPanel }))
 );
 
-type ExecTab = "output" | "input" | "tests" | "problems" | "history" | "graphs";
+type ConsoleTab = "console" | "testcases" | "results" | "problems" | "history" | "graphs";
 
 const LANGUAGES = [
   { id: "PYTHON", label: "Python 3", ext: "py", apiLang: "PYTHON" },
@@ -52,15 +56,15 @@ const LANGUAGES = [
 ] as const;
 
 const STARTER_CODE: Record<string, string> = {
-  PYTHON: `# CYNEX CodeArena - Python 3\ndef main():\n    print("Hello, CYNEX CodeArena!")\n\nif __name__ == "__main__":\n    main()\n`,
-  PYTHON_ML: `# CYNEX CodeArena - Python Machine Learning (NumPy, Pandas, Matplotlib)\nimport numpy as np\nimport pandas as pd\nimport matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\n\nx = np.array([1, 2, 3, 4, 5])\ndf = pd.DataFrame({"x": x, "y": x ** 2})\nprint(df.to_string(index=False))\n\nplt.figure(figsize=(5, 3))\nplt.plot(df["x"], df["y"], marker="o")\nplt.title("y = x^2")\nplt.tight_layout()\nplt.savefig("plot.png")\n`,
-  CPP: `// CYNEX CodeArena - C++17\n#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello, CYNEX CodeArena!" << endl;\n    return 0;\n}\n`,
-  C: `// CYNEX CodeArena - C\n#include <stdio.h>\n\nint main() {\n    printf("Hello, CYNEX CodeArena!\\n");\n    return 0;\n}\n`,
-  JAVA: `// CYNEX CodeArena - Java 21\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello, CYNEX CodeArena!");\n    }\n}\n`,
-  JAVASCRIPT: `// CYNEX CodeArena - JavaScript (Node.js)\nconsole.log("Hello, CYNEX CodeArena!");\n`,
+  PYTHON: `# RGMCSE Compiler - Python 3\ndef main():\n    print("Hello, RGMCSE Compiler!")\n\nif __name__ == "__main__":\n    main()\n`,
+  PYTHON_ML: `# RGMCSE Compiler - Python Machine Learning\nimport numpy as np\nimport pandas as pd\nimport matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\n\nx = np.array([1, 2, 3, 4, 5])\ndf = pd.DataFrame({"x": x, "y": x ** 2})\nprint(df.to_string(index=False))\n\nplt.figure(figsize=(5, 3))\nplt.plot(df["x"], df["y"], marker="o")\nplt.title("y = x^2")\nplt.tight_layout()\nplt.savefig("plot.png")\n`,
+  CPP: `// RGMCSE Compiler - C++17\n#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello, RGMCSE Compiler!" << endl;\n    return 0;\n}\n`,
+  C: `// RGMCSE Compiler - C\n#include <stdio.h>\n\nint main() {\n    printf("Hello, RGMCSE Compiler!\\n");\n    return 0;\n}\n`,
+  JAVA: `// RGMCSE Compiler - Java 21\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello, RGMCSE Compiler!");\n    }\n}\n`,
+  JAVASCRIPT: `// RGMCSE Compiler - JavaScript (Node.js)\nconsole.log("Hello, RGMCSE Compiler!");\n`,
 };
 
-const LAYOUT_PREF_KEY = "cynex-compiler-layout-v1";
+const LAYOUT_PREF_KEY = "rgmcse-compiler-layout-v2";
 
 function loadLayoutPrefs() {
   try {
@@ -77,14 +81,17 @@ function mapExecStateLabel(status?: string): string {
     case "COMPILING":
       return "Compiling";
     case "PROCESSING":
+    case "RUNNING":
       return "Running";
     case "ACCEPTED":
+    case "COMPLETED":
       return "Completed";
     case "COMPILATION_ERROR":
       return "Compilation Error";
     case "RUNTIME_ERROR":
       return "Runtime Error";
     case "TIME_LIMIT_EXCEEDED":
+    case "TIMED_OUT":
       return "Time Limit Exceeded";
     case "MEMORY_LIMIT_EXCEEDED":
       return "Memory Limit Exceeded";
@@ -108,42 +115,47 @@ export function CompilerWorkspacePage() {
 
   const [language, setLanguage] = useState<string>(initialPrefs.language || "PYTHON");
   const [code, setCode] = useState<string>(() => {
-    const key = `cynex-code-${problemId || "sandbox"}-${initialPrefs.language || "PYTHON"}`;
+    const key = `rgmcse-code-${problemId || "sandbox"}-${initialPrefs.language || "PYTHON"}`;
     return localStorage.getItem(key) ?? STARTER_CODE[initialPrefs.language || "PYTHON"] ?? "";
   });
-  const stdinStorageKey = `cynex-stdin-${problemId || "sandbox"}`;
-  const [stdin, setStdin] = useState<string>(() => localStorage.getItem(stdinStorageKey) ?? "");
-  useEffect(() => {
-    try {
-      localStorage.setItem(stdinStorageKey, stdin);
-    } catch {}
-  }, [stdinStorageKey, stdin]);
+  const [batchStdin, setBatchStdin] = useState<string>("");
   const [fontSize, setFontSize] = useState<number>(Number(initialPrefs.fontSize) || 14);
   const [wordWrap, setWordWrap] = useState<boolean>(Boolean(initialPrefs.wordWrap));
-  const [panelWidthPct, setPanelWidthPct] = useState<number>(Number(initialPrefs.panelWidthPct) || 40);
-  const [activeTab, setActiveTab] = useState<ExecTab>(initialPrefs.activeTab || "output");
-  const [bottomBarOpen, setBottomBarOpen] = useState<boolean>(initialPrefs.bottomBarOpen !== false);
+  const [leftWidthPct, setLeftWidthPct] = useState<number>(Number(initialPrefs.leftWidthPct) || 32);
+  const [leftCollapsed, setLeftCollapsed] = useState<boolean>(Boolean(initialPrefs.leftCollapsed));
+  const [consoleHeightPx, setConsoleHeightPx] = useState<number>(Number(initialPrefs.consoleHeightPx) || 240);
+  const [consoleCollapsed, setConsoleCollapsed] = useState<boolean>(Boolean(initialPrefs.consoleCollapsed));
+  const [activeTab, setActiveTab] = useState<ConsoleTab>(initialPrefs.activeTab || "console");
   const [fullscreen, setFullscreen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
 
-  // Execution state
+  // Interactive & execution state
   const [execState, setExecState] = useState<string>("Ready");
   const [running, setRunning] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [consoleText, setConsoleText] = useState<string>("");
+  const [terminalInput, setTerminalInput] = useState<string>("");
   const [execResult, setExecResult] = useState<any>(null);
   const [execError, setExecError] = useState<string | null>(null);
   const [history, setHistory] = useState<ExecutionHistoryEntry[]>([]);
   const [copiedOutput, setCopiedOutput] = useState(false);
+  const [fullscreenModal, setFullscreenModal] = useState<{
+    open: boolean;
+    mode: "graph" | "text";
+    title: string;
+    index?: number;
+  }>({ open: false, mode: "text", title: "" });
 
-  const runAbortRef = useRef<AbortController | null>(null);
+  const interactiveIdRef = useRef<string | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
   const activeJobIdRef = useRef<string | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
-  const splitContainerRef = useRef<HTMLDivElement | null>(null);
-  const draggingRef = useRef(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const dragModeRef = useRef<"horizontal" | "vertical" | null>(null);
+  const terminalEndRef = useRef<HTMLDivElement | null>(null);
 
-  // Centralized compiler status manager (independent of editor mounting)
   const compilerStatus = useCompilerStatus();
 
   const { data: policy } = useQuery({
@@ -162,9 +174,9 @@ export function CompilerWorkspacePage() {
 
   const mode: "PRACTICE" | "LAB" | "CONTEST" = policy?.mode || "PRACTICE";
   const isRestricted = mode === "LAB" || mode === "CONTEST";
+  const isPracticeMonitored = mode === "PRACTICE" && Boolean(policy?.antiCheatingEnabled);
   const allowAi = !isRestricted && policy?.allowAi !== false;
 
-  // Assessment security state (LAB / CONTEST only)
   const [violationCount, setViolationCount] = useState(0);
   const [isSuspended, setIsSuspended] = useState(false);
   const [violationBanner, setViolationBanner] = useState<string | null>(null);
@@ -181,19 +193,27 @@ export function CompilerWorkspacePage() {
     if (!allowAi && aiOpen) setAiOpen(false);
   }, [allowAi, aiOpen]);
 
-  // Persist layout preferences
   useEffect(() => {
     try {
       localStorage.setItem(
         LAYOUT_PREF_KEY,
-        JSON.stringify({ language, fontSize, wordWrap, panelWidthPct, activeTab, bottomBarOpen })
+        JSON.stringify({
+          language,
+          fontSize,
+          wordWrap,
+          leftWidthPct,
+          leftCollapsed,
+          consoleHeightPx,
+          consoleCollapsed,
+          activeTab,
+        })
       );
     } catch {}
-  }, [language, fontSize, wordWrap, panelWidthPct, activeTab, bottomBarOpen]);
+  }, [language, fontSize, wordWrap, leftWidthPct, leftCollapsed, consoleHeightPx, consoleCollapsed, activeTab]);
 
-  // Anti-cheating listeners ONLY in restricted LAB/CONTEST mode
+  // Anti-cheating listeners (LAB/CONTEST and HOD-configured Practice monitoring)
   useEffect(() => {
-    if (!isRestricted || !policy?.antiCheatingEnabled || isSuspended) return;
+    if (!policy?.antiCheatingEnabled || isSuspended) return;
 
     const reportViolation = async (type: string, description: string) => {
       const now = Date.now();
@@ -210,11 +230,11 @@ export function CompilerWorkspacePage() {
           setViolationCount(d.violationCount);
           if (d.isSuspended) {
             setIsSuspended(true);
-            setViolationBanner("Session suspended after 3 confirmed violations. Contact faculty to reactivate.");
+            setViolationBanner("Session paused/suspended after 3 confirmed violations.");
           } else if (d.action === "FINAL_WARNING") {
-            setViolationBanner("Final Warning (2/3): One more violation will suspend this assessment session.");
+            setViolationBanner("Final Warning (2/3): Next violation will pause this session.");
           } else if (d.action === "WARNING") {
-            setViolationBanner("Warning (1/3): Tab switching is restricted during this assessment.");
+            setViolationBanner("Warning (1/3): Tab switching is monitored during this session.");
           }
         }
       } catch {}
@@ -222,13 +242,13 @@ export function CompilerWorkspacePage() {
 
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
-        void reportViolation("TAB_SWITCH", "Switched browser tab during restricted assessment");
+        void reportViolation("TAB_SWITCH", "Switched browser tab during monitored session");
       }
     };
     const onClipboard = (e: ClipboardEvent) => {
-      if (!policy.allowClipboard) {
+      if (policy.allowClipboard === false) {
         e.preventDefault();
-        toast.warning("Copy/Paste is disabled during this restricted assessment.");
+        toast.warning("Copy/Paste is restricted in this session.");
       }
     };
 
@@ -242,16 +262,15 @@ export function CompilerWorkspacePage() {
       document.removeEventListener("paste", onClipboard);
       document.removeEventListener("cut", onClipboard);
     };
-  }, [isRestricted, policy, isSuspended]);
+  }, [policy, isSuspended]);
 
-  // Load saved code when switching language or problem
-  const storageKey = `cynex-code-${problemId || "sandbox"}-${language}`;
+  // Code load & debounced autosave
+  const storageKey = `rgmcse-code-${problemId || "sandbox"}-${language}`;
   useEffect(() => {
     const saved = localStorage.getItem(storageKey);
     setCode(saved !== null ? saved : STARTER_CODE[language] || "");
   }, [storageKey, language]);
 
-  // Debounced autosave
   const handleCodeChange = useCallback(
     (next: string) => {
       setCode(next);
@@ -275,6 +294,7 @@ export function CompilerWorkspacePage() {
     const starter = STARTER_CODE[language] || "";
     setCode(starter);
     localStorage.setItem(storageKey, starter);
+    setConsoleText("");
     setExecResult(null);
     setExecError(null);
     setExecState("Ready");
@@ -292,16 +312,21 @@ export function CompilerWorkspacePage() {
     URL.revokeObjectURL(url);
   }
 
-  // Resizable split drag handlers
+  // Horizontal + Vertical split drag
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
-      if (!draggingRef.current || !splitContainerRef.current) return;
-      const rect = splitContainerRef.current.getBoundingClientRect();
-      const rightPct = ((rect.right - e.clientX) / rect.width) * 100;
-      setPanelWidthPct(Math.max(25, Math.min(60, Math.round(rightPct))));
+      if (!dragModeRef.current || !rootRef.current) return;
+      const rect = rootRef.current.getBoundingClientRect();
+      if (dragModeRef.current === "horizontal") {
+        const pct = ((e.clientX - rect.left) / rect.width) * 100;
+        setLeftWidthPct(Math.max(20, Math.min(55, Math.round(pct))));
+      } else if (dragModeRef.current === "vertical") {
+        const h = rect.bottom - e.clientY - 28;
+        setConsoleHeightPx(Math.max(140, Math.min(480, Math.round(h))));
+      }
     };
     const onUp = () => {
-      draggingRef.current = false;
+      dragModeRef.current = null;
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
@@ -311,85 +336,137 @@ export function CompilerWorkspacePage() {
     };
   }, []);
 
+  useEffect(() => {
+    terminalEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [consoleText]);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => stopPolling(), [stopPolling]);
+
   const handleRun = useCallback(async () => {
     if (running || submitting || isSuspended || !compilerStatus.canExecute) return;
     const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
-    const controller = new AbortController();
-    runAbortRef.current = controller;
-
+    stopPolling();
     setRunning(true);
+    setConsoleCollapsed(false);
+    setActiveTab("console");
     setExecState("Running");
+    setConsoleText("");
     setExecError(null);
     setExecResult(null);
-    setActiveTab("output");
 
     try {
-      const res = await api.post(
-        "/compiler/run",
-        {
-          ...(problemId ? { problemId } : {}),
-          language: langMeta.apiLang,
-          code,
-          stdin,
-        },
-        { signal: controller.signal }
-      );
-      const out = res.data?.data || res.data;
-      setExecResult(out);
-      const mapped = mapExecStateLabel(out?.status);
-      setExecState(mapped);
-      if (Array.isArray(out?.artifacts) && out.artifacts.length > 0) {
-        setActiveTab("graphs");
+      const startRes = await api.post("/compiler/interactive/start", {
+        language: langMeta.apiLang,
+        code,
+      });
+      const data = startRes.data?.data;
+      if (data?.status === "COMPILATION_ERROR") {
+        setExecState("Compilation Error");
+        setExecResult({ compileOutput: data.compileOutput });
+        setConsoleText(data.compileOutput || "Compilation failed");
+        setRunning(false);
+        return;
       }
-      setHistory((prev) => [
-        {
-          id: `${Date.now()}`,
-          timestamp: new Date().toISOString(),
-          language: langMeta.label,
-          status: mapped,
-          executionTimeMs: out?.executionTimeMs,
-          stdoutPreview: (out?.stdout || out?.stderr || "").trim().slice(0, 100),
-          stdinPreview: stdin.slice(0, 80),
-        },
-        ...prev.slice(0, 19),
-      ]);
+
+      const sid = data?.sessionId;
+      interactiveIdRef.current = sid;
+      let cursor = 0;
+
+      pollTimerRef.current = window.setInterval(async () => {
+        if (!interactiveIdRef.current) return;
+        try {
+          const outRes = await api.get(`/compiler/interactive/${interactiveIdRef.current}/output?cursor=${cursor}`);
+          const d = outRes.data?.data;
+          if (!d) return;
+          if (Array.isArray(d.chunks) && d.chunks.length > 0) {
+            const added = d.chunks.map((c: any) => c.text).join("");
+            setConsoleText((prev) => prev + added);
+            cursor = d.nextCursor;
+          }
+          if (d.status !== "RUNNING" && d.status !== "COMPILING") {
+            stopPolling();
+            interactiveIdRef.current = null;
+            setRunning(false);
+            const mapped = mapExecStateLabel(d.status);
+            setExecState(mapped);
+            setExecResult(d);
+            if (Array.isArray(d.artifacts) && d.artifacts.length > 0) {
+              setActiveTab("graphs");
+            }
+            setHistory((prev) => [
+              {
+                id: `${Date.now()}`,
+                timestamp: new Date().toISOString(),
+                language: langMeta.label,
+                status: mapped,
+                executionTimeMs: d.executionTimeMs,
+                stdoutPreview: (d.chunks?.map((c: any) => c.text).join("") || "").slice(0, 100),
+              },
+              ...prev.slice(0, 19),
+            ]);
+          }
+        } catch {
+          stopPolling();
+          interactiveIdRef.current = null;
+          setRunning(false);
+          setExecState("Connection Lost");
+        }
+      }, 180);
     } catch (err: any) {
-      if (controller.signal.aborted) {
-        setExecState("Cancelled");
-        setExecError("Execution cancelled by user.");
-      } else if (err?.response?.status === 503) {
+      setRunning(false);
+      if (err?.response?.status === 503) {
         setExecState("Compiler Unavailable");
         setExecError("Compiler execution is temporarily unavailable. Please try again later.");
       } else {
         setExecState("Execution Failed");
-        setExecError(
-          err?.response?.data?.message ||
-            err?.response?.data?.error ||
-            "Compiler execution failed."
-        );
+        setExecError(err?.response?.data?.message || err?.response?.data?.error || "Execution failed.");
       }
-    } finally {
-      if (runAbortRef.current === controller) runAbortRef.current = null;
-      setRunning(false);
     }
-  }, [running, submitting, isSuspended, compilerStatus.canExecute, language, problemId, code, stdin]);
+  }, [running, submitting, isSuspended, compilerStatus.canExecute, language, code, stopPolling]);
+
+  const handleSendTerminalInput = useCallback(
+    async (eof = false) => {
+      const sid = interactiveIdRef.current;
+      if (!sid || !running) return;
+      const line = terminalInput + (eof ? "" : "\n");
+      setConsoleText((prev) => prev + line);
+      setTerminalInput("");
+      try {
+        await api.post(`/compiler/interactive/${sid}/stdin`, { input: line, eof });
+      } catch {
+        toast.error("Failed to send input to running program");
+      }
+    },
+    [running, terminalInput]
+  );
 
   const handleStop = useCallback(async () => {
-    if (runAbortRef.current) {
-      runAbortRef.current.abort();
-      runAbortRef.current = null;
+    stopPolling();
+    if (interactiveIdRef.current) {
+      const sid = interactiveIdRef.current;
+      interactiveIdRef.current = null;
+      try {
+        await api.post(`/compiler/interactive/${sid}/stop`);
+      } catch {}
     }
     if (activeJobIdRef.current) {
-      const jobId = activeJobIdRef.current;
+      const jid = activeJobIdRef.current;
       activeJobIdRef.current = null;
       try {
-        await api.delete(`/compiler/jobs/${jobId}`);
+        await api.delete(`/compiler/jobs/${jid}`);
       } catch {}
     }
     setRunning(false);
     setSubmitting(false);
     setExecState("Cancelled");
-  }, []);
+  }, [stopPolling]);
 
   async function handleSubmit() {
     if (!problemId || isSuspended) {
@@ -399,15 +476,17 @@ export function CompilerWorkspacePage() {
     if (running || submitting || !compilerStatus.canExecute) return;
     const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
     setSubmitting(true);
+    setConsoleCollapsed(false);
+    setActiveTab("results");
     setExecState("Queued");
     setExecError(null);
     setExecResult(null);
-    setActiveTab("output");
     try {
       const res = await api.post("/compiler/submit", {
         problemId,
         language: langMeta.apiLang,
         code,
+        stdin: batchStdin,
       });
       const out = res.data?.data || res.data;
       activeJobIdRef.current = out?.jobId || out?.id || null;
@@ -422,7 +501,6 @@ export function CompilerWorkspacePage() {
     }
   }
 
-  // Color system tokens
   const palette =
     themeMode === "dark"
       ? {
@@ -456,26 +534,23 @@ export function CompilerWorkspacePage() {
       : palette.accent;
 
   const regNo = student?.registrationNumber || user?.registrationNumber || "";
-  const artifacts: any[] = Array.isArray(execResult?.artifacts) ? execResult.artifacts : [];
+  const artifacts: ArtifactItem[] = Array.isArray(execResult?.artifacts) ? execResult.artifacts : [];
 
   return (
     <div
+      ref={rootRef}
       className={
         fullscreen
           ? "fixed inset-0 z-50 flex flex-col overflow-hidden"
-          : "flex h-[calc(100vh-4.5rem)] min-h-[560px] flex-col overflow-hidden border"
+          : "flex h-[calc(100vh-4.25rem)] min-h-[580px] flex-col overflow-hidden border"
       }
-      style={{
-        backgroundColor: palette.appBg,
-        borderColor: palette.border,
-        color: palette.text,
-      }}
+      style={{ backgroundColor: palette.appBg, borderColor: palette.border, color: palette.text }}
     >
-      {/* Watermark in restricted LAB/CONTEST mode */}
-      {isRestricted && policy?.showWatermark && regNo && (
+      {/* Watermark during monitored session */}
+      {(isRestricted || isPracticeMonitored) && policy?.showWatermark && regNo && (
         <div
           aria-hidden="true"
-          className="pointer-events-none fixed inset-0 z-10 flex flex-wrap items-center justify-around gap-24 overflow-hidden select-none opacity-[0.05]"
+          className="pointer-events-none fixed inset-0 z-10 flex flex-wrap items-center justify-around gap-24 overflow-hidden select-none opacity-[0.04]"
         >
           {Array.from({ length: 12 }).map((_, i) => (
             <span key={i} className="text-2xl font-bold tracking-widest -rotate-45">
@@ -485,15 +560,14 @@ export function CompilerWorkspacePage() {
         </div>
       )}
 
-      {/* Restricted Assessment Banner */}
-      {isRestricted && (
+      {(isRestricted || isPracticeMonitored) && (
         <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+          className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1 text-xs"
           style={{ borderColor: palette.border, backgroundColor: palette.surface }}
         >
           <div className="flex items-center gap-2">
-            <StatusBadge label={`${mode} ASSESSMENT`} variant="accent" dot />
-            <span className="font-semibold">{policy?.title || "Active Assessment"}</span>
+            <StatusBadge label={`${mode} MONITORED`} variant="accent" dot />
+            <span className="font-semibold">{policy?.title || "RGMCSE Monitored Session"}</span>
           </div>
           <div className="flex items-center gap-3">
             {typeof policy?.remainingSeconds === "number" && (
@@ -511,7 +585,7 @@ export function CompilerWorkspacePage() {
 
       {violationBanner && (
         <div
-          className="flex items-center gap-2 border-b px-3 py-1.5 text-xs"
+          className="flex items-center gap-2 border-b px-3 py-1 text-xs"
           style={{ borderColor: palette.error, color: palette.error, backgroundColor: palette.surface }}
         >
           <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
@@ -519,12 +593,23 @@ export function CompilerWorkspacePage() {
         </div>
       )}
 
-      {/* Compact IDE Toolbar */}
+      {/* Compact Top Toolbar */}
       <div
         className="relative flex flex-wrap items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs"
         style={{ borderColor: palette.border, backgroundColor: palette.surface }}
       >
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLeftCollapsed((c) => !c)}
+            className="hidden lg:inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+            title="Toggle problem panel"
+          >
+            {leftCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
+            <span>Problem</span>
+          </button>
+
           <select
             aria-label="Programming language"
             value={language}
@@ -547,37 +632,18 @@ export function CompilerWorkspacePage() {
             <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusColor }} />
             <span>{compilerStatus.state}</span>
             {(compilerStatus.state === "Offline" || compilerStatus.state === "Reconnecting") && (
-              <button
-                type="button"
-                onClick={compilerStatus.retryNow}
-                className="ml-1 hover:text-[#FF6D24]"
-                aria-label="Retry compiler health check"
-              >
+              <button type="button" onClick={compilerStatus.retryNow} className="ml-1 hover:text-[#FF6D24]">
                 <RefreshCw className="h-3 w-3" />
               </button>
             )}
           </div>
 
           <span
-            className="rounded border px-2 py-1 text-[11px] font-semibold uppercase tracking-wide"
+            className="rounded border px-2 py-1 text-[11px] font-semibold uppercase"
             style={{ borderColor: palette.border, color: palette.muted }}
           >
             {mode}
           </span>
-
-          <select
-            aria-label="Font size"
-            value={fontSize}
-            onChange={(e) => setFontSize(Number(e.target.value))}
-            className="hidden sm:inline-block rounded border px-1.5 py-1 text-xs outline-none"
-            style={{ borderColor: palette.border, backgroundColor: palette.editorBg, color: palette.text }}
-          >
-            {[12, 13, 14, 15, 16, 18, 20].map((s) => (
-              <option key={s} value={s}>
-                {s}px
-              </option>
-            ))}
-          </select>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -586,45 +652,41 @@ export function CompilerWorkspacePage() {
             onClick={handleManualSave}
             className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-            title="Save locally (Ctrl+S)"
+            title="Save (Ctrl+S)"
           >
             <Save className="h-3.5 w-3.5" />
             <span className="hidden md:inline">Save</span>
           </button>
-
           {!isRestricted && (
             <button
               type="button"
               onClick={handleDownload}
               className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
               style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-              title="Download source file"
+              title="Download source"
             >
               <Download className="h-3.5 w-3.5" />
             </button>
           )}
-
           <button
             type="button"
             onClick={handleReset}
             className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-            title="Reset to template"
+            title="Reset code"
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
-
           <button
             type="button"
             onClick={() => void handleRun()}
             disabled={!compilerStatus.canExecute || running || submitting || isSuspended}
-            className="inline-flex items-center gap-1 rounded bg-[#FF6D24] px-3 py-1 text-xs font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-            title="Run Code (Ctrl+Enter)"
+            className="inline-flex items-center gap-1 rounded bg-[#FF6D24] px-3 py-1 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+            title="Run Interactive Console (Ctrl+Enter)"
           >
             <Play className="h-3.5 w-3.5" />
-            {running ? "Running..." : "Run Code"}
+            {running ? "Running..." : "Run"}
           </button>
-
           {(running || submitting) && (
             <button
               type="button"
@@ -636,7 +698,6 @@ export function CompilerWorkspacePage() {
               Stop
             </button>
           )}
-
           {problemId && (
             <button
               type="button"
@@ -649,42 +710,35 @@ export function CompilerWorkspacePage() {
               Submit
             </button>
           )}
-
           {allowAi && (
             <button
               type="button"
               onClick={() => setAiOpen((o) => !o)}
               className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
-              style={{
-                borderColor: aiOpen ? palette.accent : palette.border,
-                backgroundColor: palette.editorBg,
-              }}
+              style={{ borderColor: aiOpen ? palette.accent : palette.border, backgroundColor: palette.editorBg }}
             >
               <Bot className="h-3.5 w-3.5 text-[#FF6D24]" />
               <span className="hidden lg:inline">AI</span>
             </button>
           )}
-
           <button
             type="button"
             onClick={toggleTheme}
             className="inline-flex items-center rounded border p-1.5 hover:border-[#FF6D24]"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-            aria-label="Toggle light/dark theme"
+            aria-label="Toggle theme"
           >
             {themeMode === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
           </button>
-
           <button
             type="button"
             onClick={() => setSettingsOpen((o) => !o)}
             className="inline-flex items-center rounded border p-1.5 hover:border-[#FF6D24]"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-            aria-label="Editor settings"
+            aria-label="Settings"
           >
             <Settings2 className="h-3.5 w-3.5" />
           </button>
-
           <button
             type="button"
             onClick={() => setFullscreen((f) => !f)}
@@ -701,124 +755,174 @@ export function CompilerWorkspacePage() {
             className="absolute right-2 top-10 z-30 w-56 space-y-2 rounded border p-3 text-xs shadow-lg"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
           >
+            <div className="flex items-center justify-between">
+              <span>Font Size</span>
+              <select
+                value={fontSize}
+                onChange={(e) => setFontSize(Number(e.target.value))}
+                className="rounded border px-1.5 py-0.5 text-xs"
+                style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+              >
+                {[12, 13, 14, 15, 16, 18, 20].map((s) => (
+                  <option key={s} value={s}>{s}px</option>
+                ))}
+              </select>
+            </div>
             <label className="flex items-center justify-between cursor-pointer">
               <span>Word Wrap</span>
-              <input
-                type="checkbox"
-                checked={wordWrap}
-                onChange={(e) => setWordWrap(e.target.checked)}
-              />
-            </label>
-            <label className="flex items-center justify-between cursor-pointer">
-              <span>Status Bar</span>
-              <input
-                type="checkbox"
-                checked={bottomBarOpen}
-                onChange={(e) => setBottomBarOpen(e.target.checked)}
-              />
+              <input type="checkbox" checked={wordWrap} onChange={(e) => setWordWrap(e.target.checked)} />
             </label>
           </div>
         )}
       </div>
 
-      {/* Non-blocking compiler status notice when unavailable */}
-      {!compilerStatus.canExecute && compilerStatus.state !== "Checking" && (
-        <div
-          className="flex items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
-          style={{ borderColor: palette.border, backgroundColor: palette.surface, color: palette.muted }}
-        >
-          <span>{compilerStatus.message}</span>
-          <button
-            type="button"
-            onClick={compilerStatus.retryNow}
-            className="font-semibold text-[#FF6D24] hover:underline"
-          >
-            Retry
-          </button>
-        </div>
-      )}
+      {/* Main LeetCode-style Horizontal Split: Left Problem Panel + Right Editor/Console */}
+      <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
+        {!leftCollapsed && (
+          <>
+            <aside
+              className="hidden lg:flex flex-col overflow-y-auto border-r p-3 text-xs"
+              style={{
+                width: `${leftWidthPct}%`,
+                borderColor: palette.border,
+                backgroundColor: palette.editorBg,
+              }}
+            >
+              {problem ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-bold">{problem.title}</h2>
+                    <StatusBadge label={problem.difficulty || "MEDIUM"} variant="accent" />
+                  </div>
+                  <p className="whitespace-pre-wrap leading-relaxed" style={{ color: palette.muted }}>
+                    {problem.description}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <h2 className="text-sm font-bold">RGMCSE Interactive Sandbox</h2>
+                  <p style={{ color: palette.muted }}>
+                    Write C, C++, Java 21, Python 3, JavaScript, or Python ML programs. Click <strong>Run</strong> to interact live with standard input and output in the bottom console.
+                  </p>
+                  <div className="space-y-1.5 pt-2">
+                    <Link to="/student/labs" className="block font-semibold text-[#FF6D24] hover:underline">
+                      Open My Laboratories (ML & CNS) →
+                    </Link>
+                    <Link to="/student/practice" className="block font-semibold text-[#FF6D24] hover:underline">
+                      Browse Practice Problems →
+                    </Link>
+                  </div>
+                </div>
+              )}
+            </aside>
+            <div
+              onMouseDown={() => {
+                dragModeRef.current = "horizontal";
+              }}
+              className="hidden lg:block w-1 cursor-col-resize hover:bg-[#FF6D24]"
+              style={{ backgroundColor: palette.border }}
+              aria-hidden="true"
+            />
+          </>
+        )}
 
-      {/* Main Split Workspace */}
-      <div
-        ref={splitContainerRef}
-        className="flex flex-1 flex-col overflow-hidden lg:flex-row"
-      >
-        {/* Editor Pane */}
-        <div className="min-h-[260px] flex-1 overflow-hidden">
-          <CodeEditorPane
-            language={language}
-            value={code}
-            onChange={handleCodeChange}
-            themeMode={themeMode}
-            fontSize={fontSize}
-            wordWrap={wordWrap}
-            readOnly={isSuspended}
-            allowClipboard={!isRestricted || policy?.allowClipboard !== false}
-            onRunShortcut={() => void handleRun()}
-            onSaveShortcut={handleManualSave}
-          />
-        </div>
+        {/* Right Side: Monaco Editor + Bottom Execution Console */}
+        <div className="flex flex-1 flex-col overflow-hidden">
+          <div className="min-h-[200px] flex-1 overflow-hidden">
+            <CodeEditorPane
+              language={language}
+              value={code}
+              onChange={handleCodeChange}
+              themeMode={themeMode}
+              fontSize={fontSize}
+              wordWrap={wordWrap}
+              readOnly={isSuspended}
+              allowClipboard={policy?.allowClipboard !== false}
+              onRunShortcut={() => void handleRun()}
+              onSaveShortcut={handleManualSave}
+            />
+          </div>
 
-        {/* Desktop Drag Handle */}
-        <div
-          onMouseDown={() => {
-            draggingRef.current = true;
-          }}
-          className="hidden w-1 cursor-col-resize transition hover:bg-[#FF6D24] lg:block"
-          style={{ backgroundColor: palette.border }}
-          aria-hidden="true"
-        />
+          {/* Vertical Resize Handle */}
+          {!consoleCollapsed && (
+            <div
+              onMouseDown={() => {
+                dragModeRef.current = "vertical";
+              }}
+              className="h-1 cursor-row-resize hover:bg-[#FF6D24]"
+              style={{ backgroundColor: palette.border }}
+              aria-hidden="true"
+            />
+          )}
 
-        {/* Execution Panel */}
-        <div
-          className="flex h-[42%] flex-col border-t lg:h-auto lg:border-t-0"
-          style={{
-            borderColor: palette.border,
-            backgroundColor: palette.editorBg,
-            width: typeof window !== "undefined" && window.innerWidth >= 1024 ? `${panelWidthPct}%` : "100%",
-          }}
-        >
-          {/* Execution Tabs */}
+          {/* Bottom Execution Console */}
           <div
-            className="flex items-center justify-between border-b px-2"
-            style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+            className="flex flex-col border-t"
+            style={{
+              height: consoleCollapsed ? "36px" : `${consoleHeightPx}px`,
+              borderColor: palette.border,
+              backgroundColor: palette.editorBg,
+            }}
           >
-            <div className="flex overflow-x-auto text-xs">
-              {(
-                [
-                  { id: "output", label: "Output" },
-                  { id: "input", label: stdin.length > 0 ? "Custom Input •" : "Custom Input" },
-                  { id: "tests", label: "Test Cases" },
-                  { id: "problems", label: "Problems" },
-                  { id: "history", label: "History" },
-                  { id: "graphs", label: `Graphs${artifacts.length ? ` (${artifacts.length})` : ""}` },
-                ] as { id: ExecTab; label: string }[]
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setActiveTab(tab.id)}
-                  className="whitespace-nowrap border-b-2 px-2.5 py-2 text-[11px] font-medium transition"
-                  style={{
-                    borderColor: activeTab === tab.id ? palette.accent : "transparent",
-                    color: activeTab === tab.id ? palette.text : palette.muted,
-                  }}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+            {/* Console Tabs Header */}
+            <div
+              className="flex items-center justify-between border-b px-2"
+              style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+            >
+              <div className="flex flex-wrap items-center gap-1 text-xs">
+                {(
+                  [
+                    { id: "console", label: "Console" },
+                    { id: "testcases", label: "Test Cases" },
+                    { id: "results", label: "Test Results" },
+                    { id: "problems", label: "Problems" },
+                    { id: "history", label: "Execution History" },
+                    { id: "graphs", label: `Graphs${artifacts.length ? ` (${artifacts.length})` : ""}` },
+                  ] as { id: ConsoleTab; label: string }[]
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(t.id);
+                      setConsoleCollapsed(false);
+                    }}
+                    className="border-b-2 px-2.5 py-1.5 text-[11px] font-medium transition"
+                    style={{
+                      borderColor: activeTab === t.id ? palette.accent : "transparent",
+                      color: activeTab === t.id ? palette.text : palette.muted,
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
 
-            {activeTab === "output" && (
-              <div className="flex items-center gap-1 pl-2">
+              <div className="flex items-center gap-1">
+                <span className="hidden sm:inline font-mono text-[10px] mr-2" style={{ color: palette.muted }}>
+                  {execState}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFullscreenModal({
+                      open: true,
+                      mode: activeTab === "graphs" && artifacts.length > 0 ? "graph" : "text",
+                      title: activeTab === "graphs" ? "RGMCSE Visualization Viewer" : "RGMCSE Console Output",
+                    })
+                  }
+                  className="rounded p-1 hover:text-[#FF6D24]"
+                  aria-label="Expand output fullscreen"
+                  title="Fullscreen Output"
+                >
+                  <Expand className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => {
-                    const textToCopy = [execResult?.stdout, execResult?.stderr, execResult?.compileOutput, execError]
-                      .filter(Boolean)
-                      .join("\n");
-                    if (!textToCopy) return;
-                    void navigator.clipboard.writeText(textToCopy);
+                    const txt = consoleText || execError || execResult?.compileOutput || "";
+                    if (!txt) return;
+                    void navigator.clipboard.writeText(txt);
                     setCopiedOutput(true);
                     window.setTimeout(() => setCopiedOutput(false), 1200);
                   }}
@@ -830,225 +934,175 @@ export function CompilerWorkspacePage() {
                 <button
                   type="button"
                   onClick={() => {
+                    setConsoleText("");
                     setExecResult(null);
                     setExecError(null);
                     setExecState("Ready");
                   }}
                   className="rounded p-1 hover:text-[#FF6D24]"
-                  aria-label="Clear terminal"
+                  aria-label="Clear console"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setConsoleCollapsed((c) => !c)}
+                  className="rounded p-1 hover:text-[#FF6D24]"
+                  aria-label="Collapse or expand console"
+                >
+                  {consoleCollapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
               </div>
-            )}
-          </div>
+            </div>
 
-          {/* Tab Body */}
-          <div className="flex-1 overflow-y-auto p-3 text-xs">
-            {activeTab === "output" && (
-              <div className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2" style={{ borderColor: palette.border }}>
-                  <span className="font-semibold" style={{ color: execError ? palette.error : palette.text }}>
-                    {execState}
-                  </span>
-                  <div className="flex items-center gap-3 font-mono text-[11px]" style={{ color: palette.muted }}>
-                    {typeof execResult?.executionTimeMs === "number" && <span>{execResult.executionTimeMs} ms</span>}
-                    {typeof execResult?.memoryUsedKb === "number" && execResult.memoryUsedKb > 0 && (
-                      <span>{execResult.memoryUsedKb} KB</span>
-                    )}
-                    {typeof execResult?.exitCode === "number" && <span>exit {execResult.exitCode}</span>}
-                    {typeof execResult?.queuePosition === "number" && <span>queue #{execResult.queuePosition}</span>}
-                  </div>
-                </div>
-
-                {execError && (
-                  <pre className="whitespace-pre-wrap rounded border p-2.5 font-mono text-xs" style={{ borderColor: palette.error, color: palette.error }}>
-                    {execError}
-                  </pre>
-                )}
-
-                {execResult?.compileOutput && (
-                  <div>
-                    <div className="mb-1 text-[11px] font-semibold" style={{ color: palette.error }}>
-                      Compilation Output
-                    </div>
-                    <pre className="whitespace-pre-wrap rounded border p-2.5 font-mono text-xs" style={{ borderColor: palette.border, backgroundColor: palette.surface }}>
-                      {execResult.compileOutput}
-                    </pre>
-                  </div>
-                )}
-
-                {execResult?.stdout && (
-                  <div>
-                    <div className="mb-1 text-[11px] font-semibold" style={{ color: palette.muted }}>
-                      Standard Output
-                    </div>
-                    <pre className="whitespace-pre-wrap rounded border p-2.5 font-mono text-xs" style={{ borderColor: palette.border, backgroundColor: palette.surface }}>
-                      {execResult.stdout}
-                    </pre>
-                  </div>
-                )}
-
-                {execResult?.stderr && (
-                  <div>
-                    <div className="mb-1 text-[11px] font-semibold" style={{ color: palette.error }}>
-                      Standard Error
-                    </div>
-                    <pre className="whitespace-pre-wrap rounded border p-2.5 font-mono text-xs" style={{ borderColor: palette.error, backgroundColor: palette.surface }}>
-                      {execResult.stderr}
-                    </pre>
-                    {execResult?.status === "RUNTIME_ERROR" &&
-                      /(NoSuchElementException|EOFError|EOF when reading a line|unexpected end of input)/i.test(
-                        execResult.stderr
-                      ) && (
-                        <div
-                          className="mt-2 rounded border px-2.5 py-2 text-[11px]"
-                          style={{ borderColor: palette.accent, backgroundColor: palette.surface, color: palette.text }}
-                        >
-                          Your program may require additional input. Enter the required values in the{" "}
-                          <button
-                            type="button"
-                            onClick={() => setActiveTab("input")}
-                            className="font-semibold text-[#FF6D24] underline"
-                          >
-                            Custom Input
-                          </button>{" "}
-                          tab and run the program again.
-                        </div>
-                      )}
-                  </div>
-                )}
-
-                {!execResult && !execError && (
-                  <p style={{ color: palette.muted }}>
-                    Press <strong>Run Code</strong> or <kbd className="rounded border px-1 py-0.5 text-[10px]">Ctrl+Enter</kbd> to execute.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {activeTab === "input" && (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <label className="block text-[11px] font-semibold" style={{ color: palette.text }}>
-                      Standard Input (stdin)
-                    </label>
-                    <p className="text-[11px]" style={{ color: palette.muted }}>
-                      Supplied directly to your running program (spaces, newlines, and UTF-8 preserved).
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2 text-[11px]" style={{ color: palette.muted }}>
-                    <span>{stdin === "" ? 0 : stdin.split("\n").length} lines</span>
-                    <span>•</span>
-                    <span>{stdin.length} chars</span>
-                    {stdin.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setStdin("")}
-                        className="rounded border px-2 py-0.5 text-[11px] font-medium hover:border-[#FF6D24]"
-                        style={{ borderColor: palette.border, color: palette.text }}
-                      >
-                        Clear Input
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <textarea
-                  value={stdin}
-                  onChange={(e) => setStdin(e.target.value)}
-                  rows={9}
-                  placeholder="Enter program input here, one value per line where required."
-                  className="w-full rounded border p-2.5 font-mono text-xs outline-none focus:border-[#FF6D24]"
-                  style={{ borderColor: palette.border, backgroundColor: palette.surface, color: palette.text }}
-                />
-              </div>
-            )}
-
-            {activeTab === "tests" && (
-              <div className="space-y-2">
-                {Array.isArray(execResult?.testResults) && execResult.testResults.length > 0 ? (
-                  execResult.testResults.map((tr: any, i: number) => (
-                    <div key={i} className="rounded border p-2.5" style={{ borderColor: palette.border, backgroundColor: palette.surface }}>
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold">Test Case #{i + 1}</span>
-                        <span style={{ color: tr.passed ? palette.success : palette.error }}>
-                          {tr.passed ? "Passed" : tr.status || "Failed"}
+            {!consoleCollapsed && (
+              <div className="flex-1 overflow-y-auto p-3 text-xs">
+                {activeTab === "console" && (
+                  <div className="flex h-full flex-col justify-between gap-2">
+                    <div className="flex-1 overflow-y-auto font-mono text-xs whitespace-pre-wrap">
+                      {execError && <div style={{ color: palette.error }}>{execError}</div>}
+                      {consoleText ? (
+                        <pre className="whitespace-pre-wrap">{consoleText}</pre>
+                      ) : !execError ? (
+                        <span style={{ color: palette.muted }}>
+                          Click <strong>Run</strong> (or Ctrl+Enter). Program prompts appear here live—type input below and press Enter.
                         </span>
-                      </div>
+                      ) : null}
+                      <div ref={terminalEndRef} />
                     </div>
-                  ))
-                ) : (
-                  <p style={{ color: palette.muted }}>
-                    {problemId
-                      ? "Submit your solution to evaluate sample and hidden test cases."
-                      : "Open a practice or lab problem to run structured test cases."}
-                  </p>
+                    {running && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleSendTerminalInput(false);
+                        }}
+                        className="flex items-center gap-2 border-t pt-2"
+                        style={{ borderColor: palette.border }}
+                      >
+                        <Terminal className="h-3.5 w-3.5 text-[#FF6D24]" />
+                        <input
+                          autoFocus
+                          value={terminalInput}
+                          onChange={(e) => setTerminalInput(e.target.value)}
+                          placeholder="Type runtime input and press Enter..."
+                          className="flex-1 rounded border bg-transparent px-2 py-1 font-mono text-xs outline-none focus:border-[#FF6D24]"
+                          style={{ borderColor: palette.border }}
+                        />
+                        <button
+                          type="submit"
+                          className="rounded bg-[#FF6D24] px-2.5 py-1 text-[11px] font-semibold text-white"
+                        >
+                          Send
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleSendTerminalInput(true)}
+                          className="rounded border px-2 py-1 text-[11px]"
+                          style={{ borderColor: palette.border }}
+                          title="Send EOF"
+                        >
+                          EOF
+                        </button>
+                      </form>
+                    )}
+                  </div>
                 )}
-              </div>
-            )}
 
-            {activeTab === "problems" && (
-              <div className="space-y-2">
-                {problem ? (
-                  <>
-                    <h3 className="text-sm font-semibold">{problem.title}</h3>
-                    <p className="whitespace-pre-wrap leading-relaxed" style={{ color: palette.muted }}>
-                      {problem.description}
-                    </p>
-                  </>
-                ) : (
+                {activeTab === "testcases" && (
                   <div className="space-y-2">
-                    <p style={{ color: palette.muted }}>
-                      You are in free Practice Sandbox mode.
-                    </p>
-                    <Link
-                      to="/student/practice"
-                      className="inline-block font-semibold text-[#FF6D24] hover:underline"
-                    >
-                      Browse Practice Problems →
+                    <label className="block text-[11px] font-medium" style={{ color: palette.muted }}>
+                      Batch / Sample Test Input (used when submitting problem test cases)
+                    </label>
+                    <textarea
+                      value={batchStdin}
+                      onChange={(e) => setBatchStdin(e.target.value)}
+                      rows={4}
+                      placeholder="Optional batch input..."
+                      className="w-full rounded border p-2 font-mono text-xs outline-none focus:border-[#FF6D24]"
+                      style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+                    />
+                  </div>
+                )}
+
+                {activeTab === "results" && (
+                  <div className="space-y-2">
+                    {Array.isArray(execResult?.testResults) && execResult.testResults.length > 0 ? (
+                      execResult.testResults.map((tr: any, i: number) => (
+                        <div key={i} className="rounded border p-2 flex justify-between" style={{ borderColor: palette.border, backgroundColor: palette.surface }}>
+                          <span>Test Case #{i + 1}</span>
+                          <span style={{ color: tr.passed ? palette.success : palette.error }}>
+                            {tr.passed ? "Passed" : tr.status || "Failed"}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <p style={{ color: palette.muted }}>Submit a problem solution to view test case evaluation results.</p>
+                    )}
+                  </div>
+                )}
+
+                {activeTab === "problems" && (
+                  <div className="space-y-2">
+                    <Link to="/student/labs" className="block font-semibold text-[#FF6D24] hover:underline">
+                      My Laboratories (ML & CNS) →
+                    </Link>
+                    <Link to="/student/practice" className="block font-semibold text-[#FF6D24] hover:underline">
+                      Practice Problem Bank →
                     </Link>
                   </div>
                 )}
-              </div>
-            )}
 
-            {activeTab === "history" && (
-              <Suspense fallback={<p style={{ color: palette.muted }}>Loading history...</p>}>
-                <ExecutionHistoryPanel entries={history} themeMode={themeMode} />
-              </Suspense>
-            )}
+                {activeTab === "history" && (
+                  <Suspense fallback={<p>Loading history...</p>}>
+                    <ExecutionHistoryPanel entries={history} themeMode={themeMode} />
+                  </Suspense>
+                )}
 
-            {activeTab === "graphs" && (
-              <div className="space-y-3">
-                {artifacts.length === 0 ? (
-                  <p style={{ color: palette.muted }}>
-                    Save a plot using <code>plt.savefig("plot.png")</code> in Python ML to render graphs here.
-                  </p>
-                ) : (
-                  artifacts.map((art, i) => (
-                    <div key={i} className="rounded border p-2" style={{ borderColor: palette.border, backgroundColor: "#FFFFFF" }}>
-                      <img
-                        src={`data:${art.mimeType || "image/png"};base64,${art.base64}`}
-                        alt={art.filename || `Graph ${i + 1}`}
-                        className="max-h-72 w-full object-contain"
-                      />
-                    </div>
-                  ))
+                {activeTab === "graphs" && (
+                  <div className="flex flex-wrap gap-3">
+                    {artifacts.length === 0 ? (
+                      <p style={{ color: palette.muted }}>
+                        Save plots with <code>plt.savefig("plot.png")</code> in Python ML to view and zoom graphs here.
+                      </p>
+                    ) : (
+                      artifacts.map((art, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          onClick={() =>
+                            setFullscreenModal({
+                              open: true,
+                              mode: "graph",
+                              title: art.filename || `Graph ${i + 1}`,
+                              index: i,
+                            })
+                          }
+                          className="group relative rounded border bg-white p-1.5 hover:border-[#FF6D24]"
+                          style={{ borderColor: palette.border }}
+                        >
+                          <img
+                            src={`data:${art.mimeType || "image/png"};base64,${art.base64}`}
+                            alt={art.filename || `Graph ${i + 1}`}
+                            className="max-h-40 object-contain"
+                          />
+                          <span className="mt-1 block text-[10px] text-stone-600">Click to zoom fullscreen</span>
+                        </button>
+                      ))
+                    )}
+                  </div>
                 )}
               </div>
             )}
           </div>
         </div>
 
-        {/* Lazy AI Assistant Drawer */}
         {allowAi && aiOpen && (
           <div className="h-[40%] w-full lg:h-auto lg:w-80">
             <Suspense fallback={<div className="p-3 text-xs">Loading AI Assistant...</div>}>
               <AiAssistantDrawer
                 language={language}
                 code={code}
-                errorContext={execError || execResult?.stderr || execResult?.compileOutput || ""}
+                errorContext={execError || consoleText || ""}
                 themeMode={themeMode}
                 onClose={() => setAiOpen(false)}
               />
@@ -1057,33 +1111,35 @@ export function CompilerWorkspacePage() {
         )}
       </div>
 
-      {/* Collapsible Bottom Terminal / Status Strip */}
+      {/* Bottom Status Strip */}
       <div
         className="flex items-center justify-between border-t px-3 py-1 text-[11px]"
         style={{ borderColor: palette.border, backgroundColor: palette.surface, color: palette.muted }}
       >
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setBottomBarOpen((o) => !o)}
-            className="inline-flex items-center gap-1 font-medium hover:text-[#FF6D24]"
-          >
-            <Terminal className="h-3 w-3" />
-            <span>{execState}</span>
-            {bottomBarOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
-          </button>
-          {bottomBarOpen && savedAt && <span>Autosaved {savedAt}</span>}
+          <span>RGMCSE Compiler • {execState}</span>
+          {savedAt && <span>Autosaved {savedAt}</span>}
         </div>
-        {bottomBarOpen && (
-          <div className="flex items-center gap-3 font-mono">
-            <span>
-              Containers: {compilerStatus.activeContainers}/{compilerStatus.maxConcurrentContainers}
-            </span>
-            <span>Ctrl+Enter: Run</span>
-            <span>Ctrl+S: Save</span>
-          </div>
-        )}
+        <div className="flex items-center gap-3 font-mono">
+          <span>
+            Containers: {compilerStatus.activeContainers}/{compilerStatus.maxConcurrentContainers}
+          </span>
+          <span>Ctrl+Enter: Run</span>
+          <span>Ctrl+S: Save</span>
+        </div>
       </div>
+
+      <FullscreenArtifactModal
+        open={fullscreenModal.open}
+        mode={fullscreenModal.mode}
+        title={fullscreenModal.title}
+        textContent={consoleText || execError || execResult?.compileOutput || ""}
+        artifacts={artifacts}
+        initialIndex={fullscreenModal.index || 0}
+        allowDownload={!isRestricted}
+        themeMode={themeMode}
+        onClose={() => setFullscreenModal((m) => ({ ...m, open: false }))}
+      />
     </div>
   );
 }

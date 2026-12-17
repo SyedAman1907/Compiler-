@@ -260,7 +260,7 @@ export function AppShell() {
                 CX
               </div>
               <div className="min-w-0">
-                <p className="text-sm font-bold tracking-tight truncate">CYNEX CodeArena</p>
+                <p className="text-sm font-bold tracking-tight truncate">RGMCSE Compiler</p>
                 <p className="text-[11px] text-muted-foreground truncate">Academic Platform</p>
               </div>
             </div>

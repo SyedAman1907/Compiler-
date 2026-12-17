@@ -166,7 +166,7 @@ export function Login() {
   return (
     <AuthLayout
       title="Welcome Back"
-      subtitle="Sign in to CYNEX CodeArena Academic Portal"
+      subtitle="Sign in to RGMCSE Compiler • Department of Computer Science and Engineering"
     >
       <div className="rounded-[24px] border border-border bg-card p-6 sm:p-8 shadow-sm">
         {/* Role tabs */}

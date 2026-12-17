@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/services/api";
+import { useAuthStore } from "@/stores/authStore";
 
 export type CompilerStatusState =
   | "Checking"
@@ -106,13 +107,14 @@ export function useCompilerStatus(): CompilerStatusInfo {
         const attempt = failureCountRef.current;
 
         if (attempt <= BACKOFF_MS.length && (prevStateRef.current === "Online" || prevStateRef.current === "Busy" || prevStateRef.current === "Reconnecting")) {
+          const jitter = Math.floor(Math.random() * 500);
           updateState(
             "Reconnecting",
             `Reconnecting to compiler engine (attempt ${attempt}/${BACKOFF_MS.length})...`
           );
           timerRef.current = window.setTimeout(() => {
             void checkHealth(false);
-          }, BACKOFF_MS[attempt - 1]);
+          }, BACKOFF_MS[attempt - 1] + jitter);
         } else {
           updateState(
             "Offline",
@@ -128,6 +130,8 @@ export function useCompilerStatus(): CompilerStatusInfo {
     [updateState]
   );
 
+  const userId = useAuthStore((s) => s.user?.id);
+
   useEffect(() => {
     void checkHealth(false);
     const interval = window.setInterval(() => {
@@ -139,7 +143,7 @@ export function useCompilerStatus(): CompilerStatusInfo {
       if (timerRef.current) window.clearTimeout(timerRef.current);
       if (abortRef.current) abortRef.current.abort();
     };
-  }, [checkHealth]);
+  }, [checkHealth, userId]);
 
   return {
     state,
