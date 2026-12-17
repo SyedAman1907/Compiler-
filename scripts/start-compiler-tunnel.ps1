@@ -116,14 +116,14 @@ if (-not $PreferSshFallback -and (Get-Command "cloudflared.exe" -ErrorAction Sil
 if (-not $tunnelUrl) {
   if (Test-Path $sshLog) { Remove-Item $sshLog -Force }
   Write-Host "[Secondary] Starting localhost.run SSH Tunnel -> http://127.0.0.1:4000..."
-  $sshArgs = "-T -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -R 80:127.0.0.1:4000 nokey@localhost.run"
+  $sshArgs = "-T -o StrictHostKeyChecking=no -o UserKnownHostsFile=NUL -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ExitOnForwardFailure=yes -R 80:127.0.0.1:4000 nokey@localhost.run"
   Start-Process -FilePath "ssh.exe" -ArgumentList $sshArgs -RedirectStandardOutput $sshLog -RedirectStandardError (Join-Path $logDir "localhost-run-err.log") -WindowStyle Hidden
 
   $sshUrl = $null
   for ($i = 0; $i -lt 25; $i++) {
     Start-Sleep -Seconds 1
     if (Test-Path $sshLog) {
-      $m = Select-String -Path $sshLog -Pattern "https://[a-z0-9.-]+\.(lhr\.life|localhost\.run)" | Select-Object -First 1
+      $m = Select-String -Path $sshLog -Pattern "https://[a-z0-9.-]+\.lhr\.life" | Select-Object -First 1
       if ($m) { $sshUrl = $m.Matches[0].Value; break }
     }
   }
@@ -151,7 +151,7 @@ if (-not $tunnelUrl) {
 $rv = railway variables --json | ConvertFrom-Json
 if ($rv.COMPILER_ENGINE_URL -ne $tunnelUrl) {
   $apiKey = (Select-String -Path "compiler-engine\.env" -Pattern "^COMPILER_ENGINE_API_KEY=(.+)$").Matches.Groups[1].Value.Trim()
-  $allowlist = if ($rv.COMPILER_DEMO_ALLOWLIST) { $rv.COMPILER_DEMO_ALLOWLIST } else { "24091A0501,admin@rgmcet.edu.in,EMP1001,faculty.test@rgmcet.edu.in" }
+  $allowlist = if ($rv.COMPILER_DEMO_ALLOWLIST) { $rv.COMPILER_DEMO_ALLOWLIST } else { "24091A0501,24091A0514,admin@rgmcet.edu.in,EMP1001,faculty.test@rgmcet.edu.in" }
   railway variables --set "COMPILER_PROVIDER=docker" --set "COMPILER_ENGINE_URL=$tunnelUrl" --set "COMPILER_ENGINE_API_KEY=$apiKey" --set "COMPILER_MAX_CONCURRENT_CONTAINERS=2" --set "COMPILER_DEMO_ALLOWLIST=$allowlist" | Out-Null
   Write-Host "Updated Railway COMPILER_ENGINE_URL -> $tunnelUrl (provider=$activeProvider)"
 } else {

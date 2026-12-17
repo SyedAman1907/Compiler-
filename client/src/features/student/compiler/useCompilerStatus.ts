@@ -69,13 +69,8 @@ export function useCompilerStatus(): CompilerStatusInfo {
         setActiveContainers(active);
         setMaxConcurrentContainers(maxC);
 
-        if (d.authorizedForUser === false) {
-          failureCountRef.current = 0;
-          updateState(
-            "Unauthorized",
-            "Execution is restricted to authorized demonstration accounts. You can still edit and save code."
-          );
-          return;
+        if (!d.healthy) {
+          throw new Error(d.message || "Compiler execution engine unreachable");
         }
 
         if (d.paused) {
@@ -84,14 +79,19 @@ export function useCompilerStatus(): CompilerStatusInfo {
           return;
         }
 
-        if (!d.executionEnabled && d.healthy) {
+        if (!d.executionEnabled) {
           failureCountRef.current = 0;
           updateState("Disabled", d.message || "Compiler execution is disabled by configuration.");
           return;
         }
 
-        if (!d.healthy) {
-          throw new Error(d.message || "Compiler execution engine unreachable");
+        if (d.authorizedForUser === false) {
+          failureCountRef.current = 0;
+          updateState(
+            "Unauthorized",
+            "Execution is restricted to authorized demonstration accounts. You can still edit and save code."
+          );
+          return;
         }
 
         failureCountRef.current = 0;
