@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { listLabPrograms } from "../services/labProgramLibrary.service";
 import { authenticate, requireAuth, authorize, ensureNotSuspended } from "../middleware/auth";
 import {
   studentDashboardHandler,
@@ -35,6 +36,15 @@ router.use(authenticate, requireAuth, ensureNotSuspended);
 
 // Student portal
 router.get("/student/dashboard", authorize("STUDENT"), studentDashboardHandler);
+router.get("/student/lab-programs", authorize("STUDENT"), async (req: any, res, next) => {
+  try {
+    const subjectCode = (req.query.subjectCode as string) || undefined;
+    const data = await listLabPrograms({ subjectCode, includeDrafts: false });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
 router.get("/student/academics", authorize("STUDENT"), studentAcademicsHandler);
 
 // Faculty portal

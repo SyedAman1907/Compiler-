@@ -42,6 +42,8 @@ import academicRoutes from "./routes/academic";
 import academicImportRoutes from "./routes/academicImport";
 import compilerRoutes from "./routes/compiler";
 import portalRoutes from "./routes/portal";
+import facultyRoutes from "./routes/faculty";
+import { ensureDraftLabSubjectsAndPrograms } from "./services/labProgramLibrary.service";
 import { importRoutes } from "./controllers/import.controller";
 import { profileRoutes } from "./controllers/profile.controller";
 import { forumRoutes } from "./controllers/forum.controller";
@@ -222,6 +224,8 @@ app.use("/api/academic", academicRoutes);
 app.use("/api/import", academicImportRoutes);
 app.use("/api/compiler", compilerRoutes);
 app.use("/api/portal", portalRoutes);
+  app.use("/api/faculty", facultyRoutes);
+  void ensureDraftLabSubjectsAndPrograms();
 
 // Credential import (HOD Excel import)
 const hodAuth = [authenticate, requireAuth, authorize("ADMIN", "SUPER_ADMIN")];

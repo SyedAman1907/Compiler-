@@ -28,6 +28,14 @@ export function StudentLabsPage() {
     refetchInterval: 15000,
   });
 
+  const { data: publishedPrograms = [] } = useQuery({
+    queryKey: ["student-lab-programs"],
+    queryFn: async () => {
+      const res = await api.get("/portal/student/lab-programs");
+      return res.data?.data || [];
+    },
+  });
+
   const retryMutation = useMutation({
     mutationFn: async (recordId: string) => {
       await api.post(`/portal/lab-records/${recordId}/retry`);
@@ -128,6 +136,35 @@ export function StudentLabsPage() {
                 {lab.faculty?.email && (
                   <p className="text-xs text-muted-foreground">{lab.faculty.email}</p>
                 )}
+              </div>
+
+              {/* Published Laboratory Programs */}
+              <div className="rounded-xl border border-border bg-muted/10 p-3 space-y-2 text-xs">
+                <span className="font-semibold text-foreground">Published Programs</span>
+                {(() => {
+                  const labProgs = (Array.isArray(publishedPrograms) ? publishedPrograms : []).filter(
+                    (p: any) => p.subjectCode === lab.subjectCode
+                  );
+                  if (labProgs.length === 0) {
+                    return (
+                      <p className="text-muted-foreground">
+                        No programs published by faculty yet. You can practice in the Coding Workspace.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      {labProgs.map((p: any) => (
+                        <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
+                          <span className="truncate font-medium">{p.title}</span>
+                          <Link to="/student/compiler" className="shrink-0 text-accent font-semibold hover:underline">
+                            Open →
+                          </Link>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Laboratory Completion & Record PDF Status */}

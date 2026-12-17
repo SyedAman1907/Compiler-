@@ -1,4 +1,6 @@
-import { Router } from "express";
+import { Router, Response, NextFunction } from "express";
+import { prisma } from "../lib/prisma";
+import { listLabPrograms, updateLabProgram, deleteLabProgram } from "../services/labProgramLibrary.service";
 import {
   getDashboardStats,
   getRecentActivity,
@@ -10,11 +12,11 @@ import {
   getPlatformSettings,
   updatePlatformSetting,
 } from "../controllers/admin.controller";
-import { authenticate, requireAuth, authorize } from "../middleware/auth";
+import { authenticate, requireAuth, authorize, AuthRequest } from "../middleware/auth";
 
 const router = Router();
 
-router.use(authenticate, requireAuth, authorize("SUPER_ADMIN"));
+router.use(authenticate, requireAuth, authorize("ADMIN", "SUPER_ADMIN"));
 
 router.get("/dashboard", getDashboardStats);
 router.get("/activity", getRecentActivity);
@@ -25,5 +27,149 @@ router.post("/proposals/:proposalId/process", processProposal);
 router.get("/audit-logs", getAuditLogs);
 router.get("/settings", getPlatformSettings);
 router.put("/settings/:key", updatePlatformSetting);
+router.post("/settings", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const entries = Object.entries(req.body || {});
+    for (const [key, val] of entries) {
+      await prisma.platformSettings.upsert({
+        where: { key },
+        create: { key, value: val as any, updatedBy: req.user?.id },
+        update: { value: val as any, updatedBy: req.user?.id },
+      });
+    }
+    res.json({ success: true, data: req.body });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/question-bank", async (req, res, next) => {
+  try {
+    const subjectCode = (req.query.subjectCode as string) || undefined;
+    const data = await listLabPrograms({ subjectCode, includeDrafts: true });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch("/question-bank/:id", async (req, res, next) => {
+  try {
+    const data = await updateLabProgram(req.params.id, req.body);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete("/question-bank/:id", async (req, res, next) => {
+  try {
+    const data = await deleteLabProgram(req.params.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/live-labs", async (_req, res, next) => {
+  try {
+    const sessions = await prisma.labSchedule.findMany({
+      include: { subject: { select: { name: true, code: true } }, section: { select: { name: true } } },
+      orderBy: { scheduledStartAt: "desc" },
+      take: 50,
+    });
+    res.json({
+      success: true,
+      data: sessions.map((s) => ({
+        id: s.id,
+        title: s.title,
+        subject: s.subject?.name || "Lab",
+        section: s.section?.name || "All",
+        status: s.status,
+        scheduledStartAt: s.scheduledStartAt,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/attendance", async (_req, res, next) => {
+  try {
+    const rows = await prisma.attendance.findMany({
+      include: {
+        student: { include: { user: { select: { fullName: true, registrationNumber: true } } } },
+        labSchedule: { select: { title: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    res.json({
+      success: true,
+      data: rows.map((r) => ({
+        id: r.id,
+        studentName: r.student?.user?.fullName || "Student",
+        registrationNumber: r.student?.user?.registrationNumber || "-",
+        sessionTitle: r.labSchedule?.title || "Lab Session",
+        status: r.status,
+        markedAt: r.createdAt,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/violations", async (_req, res, next) => {
+  try {
+    const rows = await prisma.violation.findMany({
+      include: {
+        student: { include: { user: { select: { fullName: true, registrationNumber: true } } } },
+        labSchedule: { select: { title: true } },
+      },
+      orderBy: { createdAt: "desc" },
+      take: 100,
+    });
+    res.json({
+      success: true,
+      data: rows.map((v) => ({
+        id: v.id,
+        studentName: v.student?.user?.fullName || "Student",
+        registrationNumber: v.student?.user?.registrationNumber || "-",
+        sessionTitle: v.labSchedule?.title || "Assessment",
+        type: v.type,
+        description: v.description,
+        createdAt: v.createdAt,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/feedback", async (_req, res, next) => {
+  try {
+    const rows = await prisma.feedbackResponse.findMany({
+      include: {
+        feedbackForm: { select: { title: true } },
+      },
+      orderBy: { submittedAt: "desc" },
+      take: 100,
+    });
+    res.json({
+      success: true,
+      data: rows.map((f) => ({
+        id: f.id,
+        studentName: f.isAnonymous ? "Anonymous" : f.studentId,
+        formTitle: f.feedbackForm?.title || "Lab Feedback",
+        rating: f.ratings,
+        comments: f.comments,
+        createdAt: f.submittedAt,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
 
 export default router;
