@@ -151,7 +151,7 @@ class InteractiveSessionManager {
 
       const runCmd =
         req.language === "C" || req.language === "CPP"
-          ? ["sh", "-c", "stdbuf -o0 -e0 /workspace/app 2>&1 || /workspace/app"]
+          ? ["/workspace/app"]
           : req.language === "JAVA"
           ? ["java", `-Xmx${Math.max(64, memoryLimitMb - 32)}m`, "-cp", "/workspace", "Main"]
           : req.language === "PYTHON"
