@@ -10,6 +10,10 @@ import {
   hodStudentsHandler,
   hodRevokeSessionsHandler,
   hodAllocationsHandler,
+  hodFacultyAllocationsSummaryHandler,
+  hodFacultyGroupStudentsHandler,
+  hodStudentWiseAllocationsHandler,
+  manageHodAllocationHandler,
   exportReportHandler,
   listHodFacultyCredentialsHandler,
   createFacultyCredentialHandler,
@@ -56,6 +60,10 @@ router.get("/hod/dashboard", authorize("ADMIN", "SUPER_ADMIN"), hodDashboardHand
 router.get("/hod/students", authorize("ADMIN", "SUPER_ADMIN"), hodStudentsHandler);
 router.post("/hod/students/:registrationNumber/revoke-sessions", authorize("ADMIN", "SUPER_ADMIN"), hodRevokeSessionsHandler);
 router.get("/hod/allocations", authorize("ADMIN", "SUPER_ADMIN"), hodAllocationsHandler);
+router.get("/hod/allocations/faculty-summary", authorize("ADMIN", "SUPER_ADMIN"), hodFacultyAllocationsSummaryHandler);
+router.get("/hod/allocations/faculty-students", authorize("ADMIN", "SUPER_ADMIN"), hodFacultyGroupStudentsHandler);
+router.get("/hod/allocations/student-wise", authorize("ADMIN", "SUPER_ADMIN"), hodStudentWiseAllocationsHandler);
+router.post("/hod/allocations/manage", authorize("ADMIN", "SUPER_ADMIN"), manageHodAllocationHandler);
 router.get("/hod/faculty-credentials", authorize("ADMIN", "SUPER_ADMIN"), listHodFacultyCredentialsHandler);
 router.post("/hod/faculty-credentials/:facultyId/create", authorize("ADMIN", "SUPER_ADMIN"), createFacultyCredentialHandler);
 router.post("/hod/faculty-credentials/:facultyId/reset-password", authorize("ADMIN", "SUPER_ADMIN"), resetFacultyPasswordHandler);

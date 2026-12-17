@@ -626,10 +626,15 @@ export async function interactiveOutputHandler(req: Request, res: Response, next
     }
     const { url, key } = getEngineBaseAndKey();
     const cursor = Number(req.query.cursor || 0);
-    const resp = await fetch(`${url}/interactive/${sessionId}/output?cursor=${cursor}`, {
-      headers: { "x-compiler-api-key": key },
-      signal: AbortSignal.timeout(8000),
-    });
+    let resp: globalThis.Response;
+    try {
+      resp = await fetch(`${url}/interactive/${sessionId}/output?cursor=${cursor}`, {
+        headers: { "x-compiler-api-key": key },
+        signal: AbortSignal.timeout(15000),
+      });
+    } catch {
+      throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
+    }
     if (resp.status === 502 || resp.status === 503 || resp.status === 504) {
       throw new ApiError("Compiler execution is temporarily unavailable. Please try again later.", 503);
     }

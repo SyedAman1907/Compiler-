@@ -3,6 +3,7 @@ import argon2 from "argon2";
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { revokeAllUserSessions } from "./auth.service";
+import { formatFacultyName } from "../utils/formatters";
 
 function loadExcelJS(): any {
   return require("exceljs");
@@ -674,10 +675,418 @@ export async function getHodAllocations(params: {
   ]);
 
   return {
-    allocations,
+    allocations: allocations.map((a) => ({
+      ...a,
+      faculty: a.faculty
+        ? {
+            ...a.faculty,
+            displayName: formatFacultyName(a.faculty.title, a.faculty.fullName),
+          }
+        : null,
+    })),
     total,
     page: params.page,
     totalPages: Math.max(1, Math.ceil(total / params.limit)),
+  };
+}
+
+export async function getHodFacultyAllocationsSummary(params: {
+  subjectCode?: string;
+  group?: string;
+  section?: string;
+  search?: string;
+}) {
+  const [totalUniqueStudents, totalFaculty, activeAllocs, allStudentsCount] = await Promise.all([
+    prisma.studentMaster.count({ where: { isActive: true } }),
+    prisma.facultyMaster.count({ where: { isActive: true } }),
+    prisma.labAllocation.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        studentId: true,
+        facultyId: true,
+        subjectCode: true,
+        subjectName: true,
+        group: true,
+        student: { select: { section: true, year: true, semester: true } },
+        faculty: { select: { id: true, employeeId: true, title: true, fullName: true, email: true } },
+      },
+    }),
+    prisma.studentMaster.findMany({
+      where: { isActive: true },
+      select: { id: true },
+    }),
+  ]);
+
+  const mlCount = activeAllocs.filter((a) => a.subjectCode === "ML").length;
+  const cnsCount = activeAllocs.filter((a) => a.subjectCode === "CNS").length;
+
+  // Detect students with fewer than 2 active labs (unassigned) or >1 in same subject (conflicts)
+  const studentSubCount = new Map<string, number>();
+  const studentSet = new Set<string>();
+  let conflicts = 0;
+  for (const a of activeAllocs) {
+    studentSet.add(a.studentId);
+    const k = `${a.studentId}:${a.subjectCode}`;
+    const next = (studentSubCount.get(k) || 0) + 1;
+    studentSubCount.set(k, next);
+    if (next === 2) conflicts += 1;
+  }
+  const unassignedStudents = allStudentsCount.filter((s) => !studentSet.has(s.id)).length;
+
+  // Completed program count per subject
+  const completedBySubject = await prisma.submission.groupBy({
+    by: ["problemId"],
+    where: { status: "ACCEPTED" },
+    _count: { id: true },
+  });
+  const totalCompletedPrograms = completedBySubject.length;
+
+  // Aggregate Laboratory -> Group -> Faculty
+  type FacBucket = {
+    facultyId: string;
+    employeeId: string;
+    facultyName: string;
+    email: string;
+    subjectCode: string;
+    subjectName: string;
+    group: string;
+    sections: Set<string>;
+    studentIds: Set<string>;
+    status: string;
+  };
+  const buckets = new Map<string, FacBucket>();
+  const searchLower = (params.search || "").trim().toLowerCase();
+
+  for (const a of activeAllocs) {
+    if (params.subjectCode && a.subjectCode !== params.subjectCode) continue;
+    if (params.group && (params.group === "A" || params.group === "B") && a.group !== params.group) continue;
+    if (params.section && (a.student?.section || "").toUpperCase() !== params.section.toUpperCase()) continue;
+
+    const facName = formatFacultyName(a.faculty?.title, a.faculty?.fullName);
+    if (
+      searchLower &&
+      !facName.toLowerCase().includes(searchLower) &&
+      !(a.faculty?.employeeId || "").toLowerCase().includes(searchLower) &&
+      !a.subjectName.toLowerCase().includes(searchLower)
+    ) {
+      continue;
+    }
+
+    const key = `${a.subjectCode}::${a.group}::${a.facultyId}`;
+    let b = buckets.get(key);
+    if (!b) {
+      b = {
+        facultyId: a.facultyId,
+        employeeId: a.faculty?.employeeId || "-",
+        facultyName: facName,
+        email: a.faculty?.email || "",
+        subjectCode: a.subjectCode,
+        subjectName: a.subjectName,
+        group: a.group,
+        sections: new Set<string>(),
+        studentIds: new Set<string>(),
+        status: "ACTIVE",
+      };
+      buckets.set(key, b);
+    }
+    if (a.student?.section) b.sections.add(a.student.section);
+    b.studentIds.add(a.studentId);
+  }
+
+  const labsMap = new Map<
+    string,
+    {
+      subjectCode: string;
+      subjectName: string;
+      groups: Record<
+        string,
+        Array<{
+          facultyId: string;
+          employeeId: string;
+          facultyName: string;
+          email: string;
+          subjectCode: string;
+          subjectName: string;
+          group: string;
+          assignedSections: string[];
+          assignedStudentCount: number;
+          completedProgramCount: number;
+          status: string;
+        }>
+      >;
+    }
+  >();
+
+  for (const b of buckets.values()) {
+    if (!labsMap.has(b.subjectCode)) {
+      labsMap.set(b.subjectCode, {
+        subjectCode: b.subjectCode,
+        subjectName: b.subjectName,
+        groups: { A: [], B: [] },
+      });
+    }
+    const lab = labsMap.get(b.subjectCode)!;
+    if (!lab.groups[b.group]) lab.groups[b.group] = [];
+    lab.groups[b.group].push({
+      facultyId: b.facultyId,
+      employeeId: b.employeeId,
+      facultyName: b.facultyName,
+      email: b.email,
+      subjectCode: b.subjectCode,
+      subjectName: b.subjectName,
+      group: b.group,
+      assignedSections: Array.from(b.sections).sort(),
+      assignedStudentCount: b.studentIds.size,
+      completedProgramCount: totalCompletedPrograms,
+      status: b.status,
+    });
+  }
+
+  const facultyList = await prisma.facultyMaster.findMany({
+    where: { isActive: true },
+    select: { id: true, employeeId: true, title: true, fullName: true, email: true },
+    orderBy: { fullName: "asc" },
+  });
+
+  return {
+    summary: {
+      totalUniqueStudents,
+      totalFaculty,
+      totalLaboratories: labsMap.size || 2,
+      totalAllocations: activeAllocs.length,
+      mlAllocations: mlCount,
+      cnsAllocations: cnsCount,
+      unassignedStudents,
+      allocationConflicts: conflicts,
+    },
+    laboratories: Array.from(labsMap.values()),
+    facultyOptions: facultyList.map((f) => ({
+      id: f.id,
+      employeeId: f.employeeId,
+      name: formatFacultyName(f.title, f.fullName),
+      email: f.email,
+    })),
+  };
+}
+
+export async function getHodFacultyGroupStudents(params: {
+  facultyId: string;
+  subjectCode: string;
+  group: string;
+  section?: string;
+  search?: string;
+  page: number;
+  limit: number;
+}) {
+  const where: any = {
+    isActive: true,
+    facultyId: params.facultyId,
+    subjectCode: params.subjectCode,
+    group: params.group,
+  };
+  if (params.section) {
+    where.student = { section: params.section.toUpperCase() };
+  }
+  if (params.search) {
+    where.OR = [
+      { student: { registrationNumber: { contains: params.search, mode: "insensitive" } } },
+      { student: { fullName: { contains: params.search, mode: "insensitive" } } },
+    ];
+  }
+
+  const [total, rows] = await Promise.all([
+    prisma.labAllocation.count({ where }),
+    prisma.labAllocation.findMany({
+      where,
+      skip: (params.page - 1) * params.limit,
+      take: params.limit,
+      orderBy: [{ student: { registrationNumber: "asc" } }],
+      include: {
+        student: {
+          select: {
+            id: true,
+            registrationNumber: true,
+            fullName: true,
+            year: true,
+            semester: true,
+            section: true,
+            group: true,
+          },
+        },
+        faculty: { select: { id: true, employeeId: true, title: true, fullName: true } },
+      },
+    }),
+  ]);
+
+  return {
+    students: rows.map((r, idx) => ({
+      serialNo: (params.page - 1) * params.limit + idx + 1,
+      allocationId: r.id,
+      studentId: r.student.id,
+      registrationNumber: r.student.registrationNumber,
+      fullName: r.student.fullName,
+      year: r.student.year,
+      semester: r.student.semester,
+      section: r.student.section,
+      group: r.group,
+      subjectCode: r.subjectCode,
+      subjectName: r.subjectName,
+      facultyName: formatFacultyName(r.faculty?.title, r.faculty?.fullName),
+      status: r.isActive ? "ACTIVE" : "INACTIVE",
+    })),
+    total,
+    page: params.page,
+    totalPages: Math.max(1, Math.ceil(total / params.limit)),
+  };
+}
+
+export async function getHodStudentWiseAllocations(params: {
+  page: number;
+  limit: number;
+  search?: string;
+  group?: string;
+  section?: string;
+}) {
+  const where: any = { isActive: true };
+  if (params.group === "A" || params.group === "B") where.group = params.group;
+  if (params.section) where.section = params.section.toUpperCase();
+  if (params.search) {
+    where.OR = [
+      { registrationNumber: { contains: params.search, mode: "insensitive" } },
+      { fullName: { contains: params.search, mode: "insensitive" } },
+    ];
+  }
+
+  const [total, students] = await Promise.all([
+    prisma.studentMaster.count({ where }),
+    prisma.studentMaster.findMany({
+      where,
+      skip: (params.page - 1) * params.limit,
+      take: params.limit,
+      orderBy: { registrationNumber: "asc" },
+      select: {
+        id: true,
+        registrationNumber: true,
+        fullName: true,
+        year: true,
+        semester: true,
+        section: true,
+        group: true,
+        allocations: {
+          where: { isActive: true },
+          include: {
+            faculty: { select: { id: true, employeeId: true, title: true, fullName: true } },
+          },
+        },
+      },
+    }),
+  ]);
+
+  return {
+    students: students.map((s) => {
+      const ml = s.allocations.find((a) => a.subjectCode === "ML");
+      const cns = s.allocations.find((a) => a.subjectCode === "CNS");
+      return {
+        id: s.id,
+        registrationNumber: s.registrationNumber,
+        fullName: s.fullName,
+        year: s.year,
+        semester: s.semester,
+        section: s.section,
+        group: s.group,
+        mlFaculty: ml ? formatFacultyName(ml.faculty?.title, ml.faculty?.fullName) : "Unassigned",
+        mlFacultyId: ml?.facultyId || null,
+        cnsFaculty: cns ? formatFacultyName(cns.faculty?.title, cns.faculty?.fullName) : "Unassigned",
+        cnsFacultyId: cns?.facultyId || null,
+      };
+    }),
+    total,
+    page: params.page,
+    totalPages: Math.max(1, Math.ceil(total / params.limit)),
+  };
+}
+
+export async function manageHodAllocation(params: {
+  registrationNumber: string;
+  subjectCode: "ML" | "CNS";
+  facultyId: string;
+  group?: "A" | "B";
+  actorUserId: string;
+}) {
+  const regNo = params.registrationNumber.trim().toUpperCase();
+  const student = await prisma.studentMaster.findUnique({
+    where: { registrationNumber: regNo },
+  });
+  if (!student) throw new ApiError(`Student ${regNo} not found`, 404);
+
+  const faculty = await prisma.facultyMaster.findUnique({
+    where: { id: params.facultyId },
+  });
+  if (!faculty) throw new ApiError("Selected faculty not found", 404);
+
+  const subjectName =
+    params.subjectCode === "ML"
+      ? "Machine Learning Lab"
+      : "Cryptography and Network Security Lab";
+  const targetGroup = params.group || (student.group as "A" | "B") || "A";
+
+  const existing = await prisma.labAllocation.findFirst({
+    where: {
+      studentId: student.id,
+      subjectCode: params.subjectCode,
+      isActive: true,
+    },
+  });
+
+  if (existing) {
+    await prisma.labAllocation.update({
+      where: { id: existing.id },
+      data: {
+        facultyId: faculty.id,
+        group: targetGroup,
+        subjectName,
+      },
+    });
+  } else {
+    await prisma.labAllocation.create({
+      data: {
+        studentId: student.id,
+        facultyId: faculty.id,
+        subjectCode: params.subjectCode,
+        subjectName,
+        group: targetGroup,
+        academicYear: student.academicYear,
+        batch: student.batch,
+        year: student.year,
+        semester: student.semester,
+        isActive: true,
+      },
+    });
+  }
+
+  await prisma.auditLog.create({
+    data: {
+      actorId: params.actorUserId,
+      action: existing ? "REASSIGN_LAB_ALLOCATION" : "ASSIGN_LAB_ALLOCATION",
+      resource: "LabAllocation",
+      resourceId: existing?.id || student.id,
+      details: {
+        registrationNumber: regNo,
+        subjectCode: params.subjectCode,
+        previousFacultyId: existing?.facultyId || null,
+        newFacultyId: faculty.id,
+        facultyName: formatFacultyName(faculty.title, faculty.fullName),
+        group: targetGroup,
+      },
+    },
+  });
+
+  return {
+    registrationNumber: regNo,
+    subjectCode: params.subjectCode,
+    facultyName: formatFacultyName(faculty.title, faculty.fullName),
+    group: targetGroup,
   };
 }
 

@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Calendar, Download, Eye, FileText, FlaskConical, RefreshCw, Terminal, UserCheck } from "lucide-react";
 import { api } from "@/services/api";
+import { formatFacultyName } from "@/lib/formatters";
 import { toast } from "@/components/ui/sonner";
 import { LaboratorySkeleton } from "@/components/skeletons/Skeletons";
 import { EmptyState, ErrorState } from "@/components/feedback/States";
@@ -129,8 +130,7 @@ export function StudentLabsPage() {
                 <p className="text-xs text-muted-foreground mt-1">
                   Assigned Faculty:{" "}
                   <span className="font-medium text-foreground">
-                    {lab.faculty?.title ? `${lab.faculty.title} ` : ""}
-                    {lab.faculty?.fullName || lab.faculty?.employeeId}
+                    {formatFacultyName(lab.faculty?.title, lab.faculty?.fullName) || lab.faculty?.employeeId}
                   </span>
                 </p>
                 {lab.faculty?.email && (

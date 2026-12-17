@@ -13,6 +13,7 @@ import {
   Trophy,
 } from "lucide-react";
 import { api } from "@/services/api";
+import { formatFacultyName } from "@/lib/formatters";
 import { DashboardSkeleton } from "@/components/skeletons/Skeletons";
 import { EmptyState, ErrorState } from "@/components/feedback/States";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -176,8 +177,7 @@ export function StudentDashboardPage() {
                   <p className="text-xs text-muted-foreground">
                     Faculty:{" "}
                     <span className="font-medium text-foreground">
-                      {lab.faculty?.title ? `${lab.faculty.title} ` : ""}
-                      {lab.faculty?.fullName || lab.faculty?.employeeId}
+                      {formatFacultyName(lab.faculty?.title, lab.faculty?.fullName) || lab.faculty?.employeeId}
                     </span>
                   </p>
                 </div>

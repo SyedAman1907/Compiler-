@@ -26,6 +26,10 @@ class DockerHealthCache {
   static inFlight: Promise<ProviderHealth> | null = null;
   static cachedAt = 0;
   static cachedValue: ProviderHealth | null = null;
+  static lastHealthyAt = 0;
+  static lastHealthyValue: ProviderHealth | null = null;
+  static consecutiveFailures = 0;
+  static circuitOpenUntil = 0;
 }
 
 export class DockerCompilerProvider implements CodeExecutionProvider {
@@ -37,19 +41,57 @@ export class DockerCompilerProvider implements CodeExecutionProvider {
 
   async healthCheck(): Promise<ProviderHealth> {
     const now = Date.now();
-    if (DockerHealthCache.cachedValue && now - DockerHealthCache.cachedAt < 3000) {
+    if (DockerHealthCache.cachedValue && now - DockerHealthCache.cachedAt < 5000) {
+      return DockerHealthCache.cachedValue;
+    }
+    if (DockerHealthCache.circuitOpenUntil > now && DockerHealthCache.cachedValue) {
       return DockerHealthCache.cachedValue;
     }
     if (DockerHealthCache.inFlight) {
       return DockerHealthCache.inFlight;
     }
-    DockerHealthCache.inFlight = this.performHealthCheck().finally(() => {
+    DockerHealthCache.inFlight = this.performHealthCheckWithRetry().finally(() => {
       DockerHealthCache.inFlight = null;
     });
     const res = await DockerHealthCache.inFlight;
     DockerHealthCache.cachedValue = res;
     DockerHealthCache.cachedAt = Date.now();
     return res;
+  }
+
+  private async performHealthCheckWithRetry(): Promise<ProviderHealth> {
+    let lastRes = await this.performHealthCheck();
+    if (!lastRes.healthy && lastRes.configured) {
+      await new Promise((r) => setTimeout(r, 250));
+      lastRes = await this.performHealthCheck();
+    }
+
+    if (lastRes.healthy) {
+      DockerHealthCache.consecutiveFailures = 0;
+      DockerHealthCache.circuitOpenUntil = 0;
+      DockerHealthCache.lastHealthyAt = Date.now();
+      DockerHealthCache.lastHealthyValue = lastRes;
+      return lastRes;
+    }
+
+    DockerHealthCache.consecutiveFailures += 1;
+    // Do not flap immediately to Offline on a single transient failure within 30s of healthy check
+    if (
+      DockerHealthCache.consecutiveFailures < 2 &&
+      DockerHealthCache.lastHealthyValue &&
+      Date.now() - DockerHealthCache.lastHealthyAt < 30_000
+    ) {
+      return {
+        ...DockerHealthCache.lastHealthyValue,
+        statusLabel: "Reconnecting",
+        message: "Verifying compiler engine connection...",
+      };
+    }
+
+    if (DockerHealthCache.consecutiveFailures >= 3) {
+      DockerHealthCache.circuitOpenUntil = Date.now() + 12_000;
+    }
+    return lastRes;
   }
 
   private async performHealthCheck(): Promise<ProviderHealth> {
@@ -68,7 +110,7 @@ export class DockerCompilerProvider implements CodeExecutionProvider {
 
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4000);
+      const timer = setTimeout(() => controller.abort(), 7000);
       const res = await fetch(`${getEngineUrl()}/health`, {
         signal: controller.signal,
       }).finally(() => clearTimeout(timer));

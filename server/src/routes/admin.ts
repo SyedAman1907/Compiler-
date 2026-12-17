@@ -12,6 +12,15 @@ import {
   getPlatformSettings,
   updatePlatformSetting,
 } from "../controllers/admin.controller";
+import {
+  createAdminContest,
+  updateAdminContest,
+  publishAdminContest,
+  cancelAdminContest,
+  getAdminContestDetails,
+  addQuestionToAdminContest,
+  assignEligibleStudentsToContest,
+} from "../controllers/adminContest.controller";
 import { authenticate, requireAuth, authorize, AuthRequest } from "../middleware/auth";
 
 const router = Router();
@@ -22,6 +31,13 @@ router.get("/dashboard", getDashboardStats);
 router.get("/activity", getRecentActivity);
 router.get("/suspicious", getSuspiciousActivities);
 router.get("/contests", listContests);
+router.post("/contests", createAdminContest);
+router.put("/contests/:contestId", updateAdminContest);
+router.post("/contests/:contestId/publish", publishAdminContest);
+router.post("/contests/:contestId/cancel", cancelAdminContest);
+router.get("/contests/:contestId/details", getAdminContestDetails);
+router.post("/contests/:contestId/questions", addQuestionToAdminContest);
+router.post("/contests/:contestId/assign-students", assignEligibleStudentsToContest);
 router.get("/proposals", listProposals);
 router.post("/proposals/:proposalId/process", processProposal);
 router.get("/audit-logs", getAuditLogs);

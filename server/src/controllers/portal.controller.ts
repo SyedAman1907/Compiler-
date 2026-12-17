@@ -8,6 +8,10 @@ import {
   getHodDashboard,
   getHodStudents,
   getHodAllocations,
+  getHodFacultyAllocationsSummary,
+  getHodFacultyGroupStudents,
+  getHodStudentWiseAllocations,
+  manageHodAllocation,
   revokeStudentSessionsByRegNo,
   generateAcademicReportBuffer,
   listHodFacultyCredentials,
@@ -123,6 +127,81 @@ export async function hodAllocationsHandler(req: AuthRequest, res: Response, nex
       search: req.query.search ? String(req.query.search) : undefined,
       subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
       group: req.query.group ? String(req.query.group) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodFacultyAllocationsSummaryHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodFacultyAllocationsSummary({
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodFacultyGroupStudentsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const facultyId = String(req.query.facultyId || "");
+    const subjectCode = String(req.query.subjectCode || "");
+    const group = String(req.query.group || "");
+    if (!facultyId || !subjectCode || !group) {
+      throw new ApiError("facultyId, subjectCode, and group are required", 400);
+    }
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+    const data = await getHodFacultyGroupStudents({
+      facultyId,
+      subjectCode,
+      group,
+      section: req.query.section ? String(req.query.section) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      page,
+      limit,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodStudentWiseAllocationsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+    const data = await getHodStudentWiseAllocations({
+      page,
+      limit,
+      search: req.query.search ? String(req.query.search) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function manageHodAllocationHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const { registrationNumber, subjectCode, facultyId, group } = req.body || {};
+    if (!registrationNumber || !subjectCode || !facultyId) {
+      throw new ApiError("registrationNumber, subjectCode, and facultyId are required", 400);
+    }
+    const data = await manageHodAllocation({
+      registrationNumber: String(registrationNumber),
+      subjectCode: String(subjectCode).toUpperCase() as "ML" | "CNS",
+      facultyId: String(facultyId),
+      group: group ? (String(group).toUpperCase() as "A" | "B") : undefined,
+      actorUserId: req.user!.id,
     });
     res.json({ success: true, data });
   } catch (err) {

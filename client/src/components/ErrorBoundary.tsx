@@ -30,29 +30,48 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   reset = () => {
+    const msg = this.state.error?.message || "";
+    const isChunkError =
+      /Failed to fetch dynamically imported module|ChunkLoadError|Importing a module script failed|Loading chunk/i.test(
+        msg
+      );
+    if (isChunkError) {
+      try {
+        sessionStorage.removeItem("rgmcse_chunk_reload_v1");
+      } catch {}
+      window.location.reload();
+      return;
+    }
     this.setState({ hasError: false, error: null });
   };
 
   render() {
     if (this.state.hasError) {
+      const msg = this.state.error?.message || "";
+      const isChunkError =
+        /Failed to fetch dynamically imported module|ChunkLoadError|Importing a module script failed|Loading chunk/i.test(
+          msg
+        );
       const fallback = this.props.fallback || (
-        <div className="flex min-h-screen items-center justify-center bg-background px-4">
+        <div className="flex min-h-[60vh] items-center justify-center bg-background px-4">
           <Card className="w-full max-w-md">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <AlertCircle className="h-5 w-5 text-destructive" />
-                Something went wrong
+                {isChunkError ? "Application update available" : "Something went wrong"}
               </CardTitle>
             </CardHeader>
             <CardContent>
               <p className="text-sm text-muted-foreground">
-                {this.state.error?.message || "An unexpected error occurred."}
+                {isChunkError
+                  ? "A newer version of RGMCSE Compiler was deployed. Reload to fetch the latest page."
+                  : msg || "An unexpected error occurred."}
               </p>
             </CardContent>
-            <CardFooter>
+            <CardFooter className="flex gap-2">
               <Button onClick={this.reset} className="w-full">
                 <RefreshCw className="mr-2 h-4 w-4" />
-                Try again
+                {isChunkError ? "Reload Page" : "Try again"}
               </Button>
             </CardFooter>
           </Card>

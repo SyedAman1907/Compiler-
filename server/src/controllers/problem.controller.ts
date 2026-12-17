@@ -7,6 +7,7 @@ import {
 } from "../validators/problem.validator";
 import { ApiError } from "../middleware/error";
 import { AuthRequest } from "../middleware/auth";
+import { prisma } from "../lib/prisma";
 
 export async function createProblem(req: Request, res: Response, next: NextFunction) {
   try {
@@ -55,8 +56,54 @@ export async function approveProblem(req: Request, res: Response, next: NextFunc
 export async function getProblemForStudent(req: Request, res: Response, next: NextFunction) {
   try {
     const { problemId } = req.params;
-    const problem = await problemService.getProblemForStudent(problemId);
-    res.json({ success: true, data: problem });
+    const authReq = req as AuthRequest;
+    try {
+      const problem = await problemService.getProblemForStudent(problemId);
+      res.json({ success: true, data: problem });
+      return;
+    } catch {
+      // Fall back to published Question records (ML / CNS Lab questions)
+      const q = await prisma.question.findUnique({
+        where: { id: problemId },
+        include: {
+          subject: { select: { id: true, code: true, name: true } },
+        },
+      });
+      const isStaff = authReq.user?.role === "FACULTY" || authReq.user?.role === "ADMIN" || authReq.user?.role === "SUPER_ADMIN";
+      if (!q || (!q.isPublished && !isStaff)) {
+        throw new ApiError("Question not found", 404);
+      }
+      const rawTests = Array.isArray((q as any).testCases) ? ((q as any).testCases as any[]) : [];
+      const publicTestCases = rawTests
+        .filter((tc: any) => !tc?.isHidden)
+        .map((tc: any, idx: number) => ({
+          id: tc?.id || `tc-${idx + 1}`,
+          input: tc?.input ?? "",
+          expectedOutput: tc?.expectedOutput ?? tc?.output ?? "",
+          explanation: tc?.explanation ?? null,
+        }));
+      res.json({
+        success: true,
+        data: {
+          id: q.id,
+          title: q.title,
+          slug: q.id,
+          difficulty: q.difficulty,
+          description: q.description,
+          inputFormat: q.inputFormat,
+          outputFormat: q.outputFormat,
+          constraints: q.constraints,
+          marks: q.marks,
+          points: q.marks,
+          category: q.subject?.name || "Laboratory",
+          subjectCode: q.subject?.code || null,
+          subjectName: q.subject?.name || null,
+          starterCode: (q as any).starterCode || {},
+          testCases: publicTestCases,
+          isPublished: q.isPublished,
+        },
+      });
+    }
   } catch (err) {
     next(err);
   }
@@ -75,9 +122,121 @@ export async function getProblemFull(req: Request, res: Response, next: NextFunc
 
 export async function listProblems(req: Request, res: Response, next: NextFunction) {
   try {
+    const authReq = req as AuthRequest;
+    const userId = authReq.user?.id;
     const filter = listProblemsSchema.parse(req.query);
-    const result = await problemService.listProblems(filter);
-    res.json({ success: true, data: result });
+    const subjectCode = req.query.subjectCode ? String(req.query.subjectCode).toUpperCase() : "";
+    const statusFilter = req.query.status ? String(req.query.status).toLowerCase() : "";
+
+    const [probResult, questions] = await Promise.all([
+      problemService.listProblems({ ...filter, page: 1, limit: 200 }),
+      prisma.question.findMany({
+        where: {
+          isPublished: true,
+          ...(filter.difficulty ? { difficulty: filter.difficulty as any } : {}),
+          ...(subjectCode ? { subject: { code: subjectCode } } : {}),
+          ...(filter.search
+            ? {
+                OR: [
+                  { title: { contains: filter.search, mode: "insensitive" } },
+                  { description: { contains: filter.search, mode: "insensitive" } },
+                ],
+              }
+            : {}),
+        },
+        include: {
+          subject: { select: { code: true, name: true } },
+        },
+        orderBy: { createdAt: "asc" },
+      }),
+    ]);
+
+    // Compute real submission stats per problem/question
+    const userSubs = userId
+      ? await prisma.submission.findMany({
+          where: { userId },
+          select: { problemId: true, status: true },
+        })
+      : [];
+    const solvedSet = new Set(userSubs.filter((s) => s.status === "ACCEPTED").map((s) => s.problemId));
+    const attemptedSet = new Set(userSubs.map((s) => s.problemId));
+
+    const totalSubsByProb = await prisma.submission.groupBy({
+      by: ["problemId"],
+      _count: { id: true },
+    });
+    const acceptedSubsByProb = await prisma.submission.groupBy({
+      by: ["problemId"],
+      where: { status: "ACCEPTED" },
+      _count: { id: true },
+    });
+    const totalMap = new Map(totalSubsByProb.map((r) => [r.problemId, r._count.id]));
+    const accMap = new Map(acceptedSubsByProb.map((r) => [r.problemId, r._count.id]));
+
+    const mappedProblems = (probResult.problems || []).map((p: any) => {
+      const totalS = totalMap.get(p.id) || 0;
+      const accS = accMap.get(p.id) || 0;
+      return {
+        id: p.id,
+        title: p.title,
+        difficulty: p.difficulty,
+        points: p.marks || 100,
+        marks: p.marks || 100,
+        category: "Practice",
+        subjectCode: "PRACTICE",
+        subjectName: "Practice",
+        acceptanceRate: totalS > 0 ? Math.round((accS / totalS) * 100) : null,
+        totalSubmissions: totalS,
+        userStatus: solvedSet.has(p.id) ? "SOLVED" : attemptedSet.has(p.id) ? "ATTEMPTED" : "UNSOLVED",
+      };
+    });
+
+    const mappedQuestions = questions.map((q) => {
+      const totalS = totalMap.get(q.id) || 0;
+      const accS = accMap.get(q.id) || 0;
+      return {
+        id: q.id,
+        title: q.title,
+        difficulty: q.difficulty,
+        points: q.marks,
+        marks: q.marks,
+        category: q.subject?.name || "Laboratory",
+        subjectCode: q.subject?.code || "LAB",
+        subjectName: q.subject?.name || "Laboratory",
+        acceptanceRate: totalS > 0 ? Math.round((accS / totalS) * 100) : null,
+        totalSubmissions: totalS,
+        userStatus: solvedSet.has(q.id) ? "SOLVED" : attemptedSet.has(q.id) ? "ATTEMPTED" : "UNSOLVED",
+      };
+    });
+
+    let combined = subjectCode ? mappedQuestions : [...mappedQuestions, ...mappedProblems];
+    if (statusFilter === "solved") {
+      combined = combined.filter((item) => item.userStatus === "SOLVED");
+    } else if (statusFilter === "attempted") {
+      combined = combined.filter((item) => item.userStatus === "ATTEMPTED");
+    } else if (statusFilter === "unsolved") {
+      combined = combined.filter((item) => item.userStatus === "UNSOLVED");
+    }
+
+    const page = filter.page ?? 1;
+    const limit = filter.limit ?? 20;
+    const total = combined.length;
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const offset = (page - 1) * limit;
+    const paged = combined.slice(offset, offset + limit).map((item, idx) => ({
+      ...item,
+      questionNumber: offset + idx + 1,
+    }));
+
+    res.json({
+      success: true,
+      data: {
+        problems: paged,
+        total,
+        page,
+        totalPages,
+      },
+    });
   } catch (err) {
     next(err);
   }

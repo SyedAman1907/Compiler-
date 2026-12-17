@@ -13,9 +13,9 @@ import { authenticate, requireAuth, authorize } from "../middleware/auth";
 
 const router = Router();
 
-// Public / student view of published problems
-router.get("/", listProblems);
-router.get("/:problemId", getProblemForStudent);
+// Public / student view of published problems (optional auth populates user progress)
+router.get("/", authenticate, listProblems);
+router.get("/:problemId", authenticate, getProblemForStudent);
 
 // Authenticated / organizer routes
 router.use(authenticate, requireAuth);

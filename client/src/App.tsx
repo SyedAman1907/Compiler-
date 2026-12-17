@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { ComponentType, lazy, Suspense } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router-dom";
 import { AppShell } from "@/layouts/AppShell";
 import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
@@ -9,146 +9,180 @@ import { VerifyEmail } from "@/pages/auth/VerifyEmail";
 import { ProfileComplete } from "@/pages/student/ProfileComplete";
 import { PageSkeleton } from "@/components/skeletons/Skeletons";
 
+const CHUNK_RELOAD_KEY = "rgmcse_chunk_reload_v1";
+
+function lazyWithRetry<T extends ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      const mod = await factory();
+      try {
+        sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      } catch {}
+      return mod;
+    } catch (err: any) {
+      const msg = String(err?.message || err || "");
+      const isChunkError =
+        /Failed to fetch dynamically imported module|ChunkLoadError|Importing a module script failed|Loading chunk/i.test(
+          msg
+        );
+      if (isChunkError) {
+        let alreadyReloaded = false;
+        try {
+          alreadyReloaded = sessionStorage.getItem(CHUNK_RELOAD_KEY) === "1";
+          if (!alreadyReloaded) {
+            sessionStorage.setItem(CHUNK_RELOAD_KEY, "1");
+            window.location.reload();
+            return await new Promise<{ default: T }>(() => {});
+          }
+        } catch {}
+      }
+      throw err;
+    }
+  });
+}
+
 // Lazy-loaded Student pages
-const StudentDashboardPage = lazy(() =>
+const StudentDashboardPage = lazyWithRetry(() =>
   import("@/features/student/StudentDashboardPage").then((m) => ({ default: m.StudentDashboardPage }))
 );
-const StudentLabsPage = lazy(() =>
+const StudentLabsPage = lazyWithRetry(() =>
   import("@/features/student/StudentLabsPage").then((m) => ({ default: m.StudentLabsPage }))
 );
-const PracticeProblemsPage = lazy(() =>
+const PracticeProblemsPage = lazyWithRetry(() =>
   import("@/features/student/PracticeProblemsPage").then((m) => ({ default: m.PracticeProblemsPage }))
 );
-const CompilerWorkspacePage = lazy(() =>
+const CompilerWorkspacePage = lazyWithRetry(() =>
   import("@/features/student/CompilerWorkspacePage").then((m) => ({ default: m.CompilerWorkspacePage }))
 );
-const StudentContestsPage = lazy(() =>
+const StudentContestsPage = lazyWithRetry(() =>
   import("@/features/student/StudentContestsPage").then((m) => ({ default: m.StudentContestsPage }))
 );
-const StudentAttendancePage = lazy(() =>
+const StudentAttendancePage = lazyWithRetry(() =>
   import("@/features/student/StudentAcademicsPages").then((m) => ({ default: m.StudentAttendancePage }))
 );
-const StudentPerformancePage = lazy(() =>
+const StudentPerformancePage = lazyWithRetry(() =>
   import("@/features/student/StudentAcademicsPages").then((m) => ({ default: m.StudentPerformancePage }))
 );
-const MyProfile = lazy(() =>
+const MyProfile = lazyWithRetry(() =>
   import("@/pages/student/MyProfile").then((m) => ({ default: m.MyProfile }))
 );
 
-const HodCompilerMonitoringPage = lazy(() =>
+const HodCompilerMonitoringPage = lazyWithRetry(() =>
   import("@/features/admin/HodCompilerMonitoring").then((m) => ({
     default: m.HodCompilerMonitoringPage,
   }))
 );
 
 // Lazy-loaded Discussions & Shared pages
-const DiscussionFeed = lazy(() =>
+const DiscussionFeed = lazyWithRetry(() =>
   import("@/pages/discussions/Feed").then((m) => ({ default: m.DiscussionFeed }))
 );
-const CreateDiscussion = lazy(() =>
+const CreateDiscussion = lazyWithRetry(() =>
   import("@/pages/discussions/Create").then((m) => ({ default: m.CreateDiscussion }))
 );
-const DiscussionDetails = lazy(() =>
+const DiscussionDetails = lazyWithRetry(() =>
   import("@/pages/discussions/Detail").then((m) => ({ default: m.DiscussionDetails }))
 );
-const MyDiscussionsPage = lazy(() =>
+const MyDiscussionsPage = lazyWithRetry(() =>
   import("@/features/shared/SharedPortalPages").then((m) => ({ default: m.MyDiscussionsPage }))
 );
-const MyBookmarksPage = lazy(() =>
+const MyBookmarksPage = lazyWithRetry(() =>
   import("@/features/shared/SharedPortalPages").then((m) => ({ default: m.MyBookmarksPage }))
 );
-const AcademicLeaderboardPage = lazy(() =>
+const AcademicLeaderboardPage = lazyWithRetry(() =>
   import("@/features/shared/SharedPortalPages").then((m) => ({ default: m.AcademicLeaderboardPage }))
 );
-const CommunityLeaderboardPage = lazy(() =>
+const CommunityLeaderboardPage = lazyWithRetry(() =>
   import("@/features/shared/SharedPortalPages").then((m) => ({ default: m.CommunityLeaderboardPage }))
 );
-const NotificationsPage = lazy(() =>
+const NotificationsPage = lazyWithRetry(() =>
   import("@/features/shared/SharedPortalPages").then((m) => ({ default: m.NotificationsPage }))
 );
 
 // Lazy-loaded Faculty pages
-const FacultyDashboardPage = lazy(() =>
+const FacultyDashboardPage = lazyWithRetry(() =>
   import("@/features/faculty/FacultyPortalPages").then((m) => ({ default: m.FacultyDashboardPage }))
 );
-const FacultyStudentsPage = lazy(() =>
+const FacultyStudentsPage = lazyWithRetry(() =>
   import("@/features/faculty/FacultyPortalPages").then((m) => ({ default: m.FacultyStudentsPage }))
 );
-const FacultyReportsPage = lazy(() =>
+const FacultyReportsPage = lazyWithRetry(() =>
   import("@/features/faculty/FacultyPortalPages").then((m) => ({ default: m.FacultyReportsPage }))
 );
-const FacultySubmissions = lazy(() =>
+const FacultySubmissions = lazyWithRetry(() =>
   import("@/pages/faculty/FacultySubmissions").then((m) => ({ default: m.FacultySubmissions }))
 );
-const FacultyLabSessions = lazy(() =>
+const FacultyLabSessions = lazyWithRetry(() =>
   import("@/pages/faculty/FacultyLabSessions").then((m) => ({ default: m.FacultyLabSessions }))
 );
-const FacultyQuestionBank = lazy(() =>
+const FacultyQuestionBank = lazyWithRetry(() =>
   import("@/pages/faculty/FacultyQuestionBank").then((m) => ({ default: m.FacultyQuestionBank }))
 );
-const FacultyAttendance = lazy(() =>
+const FacultyAttendance = lazyWithRetry(() =>
   import("@/pages/faculty/FacultyAttendance").then((m) => ({ default: m.FacultyAttendance }))
 );
-const FacultyMarks = lazy(() =>
+const FacultyMarks = lazyWithRetry(() =>
   import("@/pages/faculty/FacultyMarks").then((m) => ({ default: m.FacultyMarks }))
 );
-const FacultyViolations = lazy(() =>
+const FacultyViolations = lazyWithRetry(() =>
   import("@/pages/faculty/FacultyViolations").then((m) => ({ default: m.FacultyViolations }))
 );
-const FacultyFeedback = lazy(() =>
+const FacultyFeedback = lazyWithRetry(() =>
   import("@/pages/faculty/FacultyFeedback").then((m) => ({ default: m.FacultyFeedback }))
 );
-const FacultyLabRecordsPage = lazy(() =>
+const FacultyLabRecordsPage = lazyWithRetry(() =>
   import("@/features/shared/LabRecordsManagementPages").then((m) => ({ default: m.FacultyLabRecordsPage }))
 );
-const HodLabRecordsPage = lazy(() =>
+const HodLabRecordsPage = lazyWithRetry(() =>
   import("@/features/shared/LabRecordsManagementPages").then((m) => ({ default: m.HodLabRecordsPage }))
 );
 
 // Lazy-loaded Admin / HOD pages
-const HodDashboardPage = lazy(() =>
+const HodDashboardPage = lazyWithRetry(() =>
   import("@/features/admin/HodPortalPages").then((m) => ({ default: m.HodDashboardPage }))
 );
-const HodStudentsPage = lazy(() =>
+const HodStudentsPage = lazyWithRetry(() =>
   import("@/features/admin/HodPortalPages").then((m) => ({ default: m.HodStudentsPage }))
 );
-const HodAllocationsPage = lazy(() =>
+const HodAllocationsPage = lazyWithRetry(() =>
   import("@/features/admin/HodPortalPages").then((m) => ({ default: m.HodAllocationsPage }))
 );
-const HodFacultyPage = lazy(() =>
+const HodFacultyPage = lazyWithRetry(() =>
   import("@/features/admin/HodPortalPages").then((m) => ({ default: m.HodFacultyPage }))
 );
-const HodReportsPage = lazy(() =>
+const HodReportsPage = lazyWithRetry(() =>
   import("@/features/admin/HodPortalPages").then((m) => ({ default: m.HodReportsPage }))
 );
-const HodAuditLogsPage = lazy(() =>
+const HodAuditLogsPage = lazyWithRetry(() =>
   import("@/features/admin/HodPortalPages").then((m) => ({ default: m.HodAuditLogsPage }))
 );
-const StudentCredentialImport = lazy(() =>
+const StudentCredentialImport = lazyWithRetry(() =>
   import("@/pages/admin/StudentCredentialImport").then((m) => ({ default: m.StudentCredentialImport }))
 );
-const AdminLiveLabs = lazy(() =>
+const AdminLiveLabs = lazyWithRetry(() =>
   import("@/pages/admin/AdminLiveLabs").then((m) => ({ default: m.AdminLiveLabs }))
 );
-const AdminQuestionBank = lazy(() =>
+const AdminQuestionBank = lazyWithRetry(() =>
   import("@/pages/admin/AdminQuestionBank").then((m) => ({ default: m.AdminQuestionBank }))
 );
-const AdminContests = lazy(() =>
+const AdminContests = lazyWithRetry(() =>
   import("@/pages/admin/AdminContests").then((m) => ({ default: m.AdminContests }))
 );
-const AdminAttendance = lazy(() =>
+const AdminAttendance = lazyWithRetry(() =>
   import("@/pages/admin/AdminAttendance").then((m) => ({ default: m.AdminAttendance }))
 );
-const AdminViolations = lazy(() =>
+const AdminViolations = lazyWithRetry(() =>
   import("@/pages/admin/AdminViolations").then((m) => ({ default: m.AdminViolations }))
 );
-const AdminFeedback = lazy(() =>
+const AdminFeedback = lazyWithRetry(() =>
   import("@/pages/admin/AdminFeedback").then((m) => ({ default: m.AdminFeedback }))
 );
-const AdminSettings = lazy(() =>
+const AdminSettings = lazyWithRetry(() =>
   import("@/pages/admin/AdminSettings").then((m) => ({ default: m.AdminSettings }))
 );
-const AdminImport = lazy(() =>
+const AdminImport = lazyWithRetry(() =>
   import("@/pages/admin/AdminImport").then((m) => ({ default: m.AdminImport }))
 );
 

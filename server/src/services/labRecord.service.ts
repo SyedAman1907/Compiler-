@@ -4,6 +4,7 @@ import crypto from "crypto";
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { logger } from "../lib/logger";
+import { formatFacultyName } from "../utils/formatters";
 
 function loadPDFDocument(): any {
   return require("pdfkit");
@@ -176,7 +177,7 @@ export async function syncStudentLabCompletions(studentUserId: string) {
     records.push({
       ...record,
       facultyName: alloc.faculty
-        ? `${alloc.faculty.title ? alloc.faculty.title + " " : ""}${alloc.faculty.fullName}`
+        ? formatFacultyName(alloc.faculty.title, alloc.faculty.fullName)
         : "Not Available",
       registrationNumber: studentMaster.registrationNumber,
     });
@@ -320,7 +321,7 @@ export async function generateLabRecordPdf(recordId: string) {
     doc.moveDown(1);
 
     const facultyName = alloc.faculty
-      ? `${alloc.faculty.title ? alloc.faculty.title + " " : ""}${alloc.faculty.fullName}`
+      ? formatFacultyName(alloc.faculty.title, alloc.faculty.fullName)
       : "Not Available";
 
     const metaRows: Array<[string, string]> = [

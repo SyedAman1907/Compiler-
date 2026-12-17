@@ -23,6 +23,7 @@ import {
 } from "recharts";
 import { api } from "@/services/api";
 import { toast } from "@/components/ui/sonner";
+import { HodAllocationsWorkspace } from "./HodAllocationsWorkspace";
 import { DashboardSkeleton, TableSkeleton } from "@/components/skeletons/Skeletons";
 import { EmptyState, ErrorState } from "@/components/feedback/States";
 import { DataTable, type Column } from "@/components/tables/DataTable";
@@ -475,116 +476,7 @@ export function HodStudentsPage() {
 }
 
 export function HodAllocationsPage() {
-  const [search, setSearch] = useState("");
-  const [subjectCode, setSubjectCode] = useState("");
-  const [group, setGroup] = useState("");
-  const [page, setPage] = useState(1);
-
-  const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["hod-allocations", page, search, subjectCode, group],
-    queryFn: async () => {
-      const params = new URLSearchParams();
-      params.set("page", String(page));
-      params.set("limit", "25");
-      if (search.trim()) params.set("search", search.trim());
-      if (subjectCode) params.set("subjectCode", subjectCode);
-      if (group) params.set("group", group);
-      const res = await api.get(`/portal/hod/allocations?${params.toString()}`);
-      return res.data.data;
-    },
-  });
-
-  if (isError) return <ErrorState onRetry={() => refetch()} />;
-
-  const columns: Column<any>[] = [
-    {
-      key: "reg",
-      header: "Reg Number",
-      render: (a) => <span className="font-mono text-xs font-semibold">{a.student.registrationNumber}</span>,
-    },
-    { key: "student", header: "Student", render: (a) => a.student.fullName },
-    {
-      key: "subject",
-      header: "Laboratory",
-      render: (a) => (
-        <span className="text-xs">
-          <StatusBadge label={a.subjectCode} variant="accent" className="mr-1.5" />
-          {a.subjectName}
-        </span>
-      ),
-    },
-    { key: "group", header: "Group", render: (a) => `Group ${a.group}` },
-    {
-      key: "faculty",
-      header: "Assigned Faculty",
-      render: (a) => (
-        <span className="text-xs font-medium">
-          {a.faculty.title ? `${a.faculty.title} ` : ""}
-          {a.faculty.fullName}
-        </span>
-      ),
-    },
-  ];
-
-  return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight">Official Laboratory Allocations</h1>
-        <p className="text-xs text-muted-foreground mt-0.5">
-          Machine Learning & Cryptography and Network Security laboratory mappings
-        </p>
-      </div>
-
-      <div className="flex flex-wrap gap-3">
-        <SearchField
-          value={search}
-          onChange={(v) => {
-            setSearch(v);
-            setPage(1);
-          }}
-          placeholder="Search student or faculty..."
-          className="w-full sm:w-72"
-        />
-        <select
-          value={subjectCode}
-          onChange={(e) => {
-            setSubjectCode(e.target.value);
-            setPage(1);
-          }}
-          aria-label="Filter by subject"
-          className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-        >
-          <option value="">All Laboratories</option>
-          <option value="ML">Machine Learning Lab (ML)</option>
-          <option value="CNS">Cryptography & Network Security Lab (CNS)</option>
-        </select>
-        <select
-          value={group}
-          onChange={(e) => {
-            setGroup(e.target.value);
-            setPage(1);
-          }}
-          aria-label="Filter by group"
-          className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-        >
-          <option value="">All Groups</option>
-          <option value="A">Group A</option>
-          <option value="B">Group B</option>
-        </select>
-      </div>
-
-      <DataTable
-        columns={columns}
-        data={data?.allocations || []}
-        rowKey={(a) => a.id}
-        loading={isLoading}
-        page={data?.page || 1}
-        totalPages={data?.totalPages || 1}
-        totalItems={data?.total}
-        onPageChange={setPage}
-      />
-    </div>
-  );
+  return <HodAllocationsWorkspace />;
 }
 
 export function HodReportsPage() {

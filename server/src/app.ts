@@ -264,11 +264,29 @@ forumRoutes.forEach(({ method, path, handler }) => {
         index: false,
         maxAge: "1y",
         immutable: true,
+        fallthrough: false,
       })
     );
-    app.use(express.static(clientDist, { index: false, maxAge: "1h" }));
-    app.get(/^\/(?!api\/|api-docs|socket\.io|health|ready).*/, (_req, res) => {
-      res.setHeader("Cache-Control", "no-cache");
+    app.use(
+      express.static(clientDist, {
+        index: false,
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith(".html")) {
+            res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+            res.setHeader("Pragma", "no-cache");
+          } else {
+            res.setHeader("Cache-Control", "public, max-age=3600");
+          }
+        },
+      })
+    );
+    // Return 404 for missing asset/file requests instead of serving index.html
+    app.get(/\.(js|mjs|css|map|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|json)$/i, (_req, res) => {
+      res.status(404).type("text/plain").send("Asset not found");
+    });
+    app.get(/^\/(?!api\/|api-docs|socket\.io|health|ready|assets\/).*/, (_req, res) => {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+      res.setHeader("Pragma", "no-cache");
       res.sendFile(path.join(clientDist, "index.html"));
     });
   }
