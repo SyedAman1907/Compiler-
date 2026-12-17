@@ -190,14 +190,32 @@ export class DockerExecutionProvider {
     content: string
   ): Promise<void> {
     const b64 = Buffer.from(content, "utf8").toString("base64");
-    const res = await this.runExecInContainer(
-      container,
-      ["sh", "-c", `printf '%s' '${b64}' | base64 -d > "${filePath}"`],
-      5000,
-      4096
-    );
-    if (res.exitCode !== 0) {
-      throw new Error(`Failed to write ${filePath} in container: ${res.stderr || res.exitCode}`);
+    const chunkSize = 16384;
+    if (b64.length === 0) {
+      const res = await this.runExecInContainer(
+        container,
+        ["sh", "-c", `: > "${filePath}"`],
+        5000,
+        4096
+      );
+      if (res.exitCode !== 0) {
+        throw new Error(`Failed to write ${filePath} in container: ${res.stderr || res.exitCode}`);
+      }
+      return;
+    }
+
+    for (let i = 0; i < b64.length; i += chunkSize) {
+      const slice = b64.slice(i, i + chunkSize);
+      const op = i === 0 ? ">" : ">>";
+      const res = await this.runExecInContainer(
+        container,
+        ["sh", "-c", `printf '%s' '${slice}' | base64 -d ${op} "${filePath}"`],
+        5000,
+        4096
+      );
+      if (res.exitCode !== 0) {
+        throw new Error(`Failed to write ${filePath} in container: ${res.stderr || res.exitCode}`);
+      }
     }
   }
 
@@ -327,14 +345,11 @@ export class DockerExecutionProvider {
 
       await container.start();
 
-      // Transfer source file & stdin atomically via tar archive (zero shell interpolation, supports up to 64KB UTF-8)
+      // Transfer source file & normalized stdin via exec stdin stream (compatible with ReadonlyRootfs: true)
       const sourceName = SOURCE_FILENAME[req.language];
       const normalizedStdin = (req.stdin ?? "").replace(/\r\n/g, "\n");
-      const tarBuf = await createTarBuffer([
-        { name: sourceName, content: req.code },
-        { name: "stdin.txt", content: normalizedStdin },
-      ]);
-      await container.putArchive(tarBuf, { path: "/workspace" });
+      await this.writeFileInContainer(container, `/workspace/${sourceName}`, req.code);
+      await this.writeFileInContainer(container, "/workspace/stdin.txt", normalizedStdin);
 
       let compileOutput: string | null = null;
       if (req.language === "C" || req.language === "CPP" || req.language === "JAVA") {
