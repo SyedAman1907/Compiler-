@@ -127,6 +127,10 @@ router.get("/lab-sessions", async (_req: AuthRequest, res: Response, next: NextF
 router.get("/submissions", async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const scope = await getAssignedStudentScope(req.user!.id, req.user?.role);
+    if (scope.regNumbers !== null && scope.regNumbers.length === 0) {
+      res.json({ success: true, data: [] });
+      return;
+    }
     const submissions = await prisma.submission.findMany({
       where:
         scope.regNumbers !== null
