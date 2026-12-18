@@ -412,8 +412,15 @@ model ContestRegistration {
   isAttended     Boolean  @default(false)
   score          Int      @default(0)
   rank           Int?
-  problemsSolved Int      @default(0)
-  totalPenalty   Int      @default(0)
+  problemsSolved     Int       @default(0)
+  totalPenalty       Int       @default(0)
+  violationCount     Int       @default(0)
+  isSuspended        Boolean   @default(false)
+  suspensionReason   String?
+  suspensionAt       DateTime?
+  activeAttemptToken String?
+  lastHeartbeatAt    DateTime?
+  autoSubmittedAt    DateTime?
 
   contest Contest @relation(fields: [contestId], references: [id], onDelete: Cascade)
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -962,8 +969,15 @@ model BattleParticipant {
   battleId       String   @db.Uuid
   userId         String   @db.Uuid
   score          Int      @default(0)
-  problemsSolved Int      @default(0)
-  totalPenalty   Int      @default(0)
+  problemsSolved     Int       @default(0)
+  totalPenalty       Int       @default(0)
+  violationCount     Int       @default(0)
+  isSuspended        Boolean   @default(false)
+  suspensionReason   String?
+  suspensionAt       DateTime?
+  activeAttemptToken String?
+  lastHeartbeatAt    DateTime?
+  autoSubmittedAt    DateTime?
   joinedAt       DateTime @default(now())
   isWinner       Boolean  @default(false)
 
@@ -2303,6 +2317,9 @@ model LabParticipant {
   violationCount     Int              @default(0)
   lastActivityAt     DateTime?
   isOnline           Boolean          @default(false)
+  activeAttemptToken String?
+  lastHeartbeatAt    DateTime?
+  autoSubmittedAt    DateTime?
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
 
@@ -2368,7 +2385,8 @@ model Attendance {
 
 model Violation {
   id            String                @id @default(uuid()) @db.Uuid
-  labScheduleId String                @db.Uuid
+  labScheduleId String?               @db.Uuid
+  contestId     String?               @db.Uuid
   studentId     String                @db.Uuid
   type          ViolationType
   description   String?
@@ -2377,11 +2395,13 @@ model Violation {
   reviewedBy    String?               @db.Uuid // faculty who reviewed
   reviewedAt    DateTime?
   reviewNotes   String?
+  actionTaken   String?
+  attemptId     String?
   eventId       String // unique event id for deduplication
   timestamp     DateTime              @default(now())
   createdAt     DateTime              @default(now())
 
-  labSchedule LabSchedule    @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
+  labSchedule LabSchedule?   @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
   student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@unique([eventId])

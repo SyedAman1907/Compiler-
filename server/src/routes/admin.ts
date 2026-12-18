@@ -1,6 +1,7 @@
 import { Router, Response, NextFunction } from "express";
 import { prisma } from "../lib/prisma";
 import { listLabPrograms, updateLabProgram, deleteLabProgram } from "../services/labProgramLibrary.service";
+import { analyzeSubmissionSimilarity } from "../services/plagiarism.service";
 import {
   getDashboardStats,
   getRecentActivity,
@@ -141,23 +142,39 @@ router.get("/violations", async (_req, res, next) => {
     const rows = await prisma.violation.findMany({
       include: {
         student: { include: { user: { select: { fullName: true, registrationNumber: true } } } },
-        labSchedule: { select: { title: true } },
+        labSchedule: { select: { title: true, subject: { select: { code: true } } } },
       },
       orderBy: { createdAt: "desc" },
-      take: 100,
+      take: 200,
     });
     res.json({
       success: true,
       data: rows.map((v) => ({
         id: v.id,
+        attemptId: v.attemptId,
         studentName: v.student?.user?.fullName || "Student",
         registrationNumber: v.student?.user?.registrationNumber || "-",
-        sessionTitle: v.labSchedule?.title || "Assessment",
+        subjectCode: v.labSchedule?.subject?.code || (v.contestId ? "CONTEST" : "LAB"),
+        sessionTitle: v.labSchedule?.title || (v.contestId ? "Coding Contest" : "Assessment"),
         type: v.type,
+        severity: v.severity,
+        reviewStatus: v.reviewStatus,
+        reviewNotes: v.reviewNotes,
+        actionTaken: v.actionTaken,
         description: v.description,
+        timestamp: v.timestamp,
         createdAt: v.createdAt,
       })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/plagiarism/:questionId", async (req, res, next) => {
+  try {
+    const data = await analyzeSubmissionSimilarity(req.params.questionId);
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

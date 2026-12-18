@@ -34,6 +34,7 @@ import { toast } from "@/components/ui/sonner";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { CodeEditorPane } from "./compiler/CodeEditorPane";
 import { useCompilerStatus } from "./compiler/useCompilerStatus";
+import { useAssessmentGuard } from "@/hooks/useAssessmentGuard";
 import { FullscreenArtifactModal, type ArtifactItem } from "./compiler/FullscreenArtifactModal";
 import type { ExecutionHistoryEntry } from "./compiler/ExecutionHistoryPanel";
 
@@ -177,17 +178,19 @@ export function CompilerWorkspacePage() {
   const isPracticeMonitored = mode === "PRACTICE" && Boolean(policy?.antiCheatingEnabled);
   const allowAi = !isRestricted && policy?.allowAi !== false;
 
-  const [violationCount, setViolationCount] = useState(0);
-  const [isSuspended, setIsSuspended] = useState(false);
-  const [violationBanner, setViolationBanner] = useState<string | null>(null);
-  const lastViolationTsRef = useRef<number>(0);
-
-  useEffect(() => {
-    if (policy) {
-      setViolationCount(policy.violationCount || 0);
-      setIsSuspended(Boolean(policy.isSuspended));
-    }
-  }, [policy]);
+  const {
+    violationCount,
+    isSuspended,
+    violationBanner,
+    needsFullscreenGate,
+    enterFullscreen,
+  } = useAssessmentGuard({
+    policy,
+    code,
+    language,
+    problemId,
+    isExecuting: running || submitting,
+  });
 
   useEffect(() => {
     if (!allowAi && aiOpen) setAiOpen(false);
@@ -210,59 +213,6 @@ export function CompilerWorkspacePage() {
       );
     } catch {}
   }, [language, fontSize, wordWrap, leftWidthPct, leftCollapsed, consoleHeightPx, consoleCollapsed, activeTab]);
-
-  // Anti-cheating listeners (LAB/CONTEST and HOD-configured Practice monitoring)
-  useEffect(() => {
-    if (!policy?.antiCheatingEnabled || isSuspended) return;
-
-    const reportViolation = async (type: string, description: string) => {
-      const now = Date.now();
-      if (now - lastViolationTsRef.current < 3000) return;
-      lastViolationTsRef.current = now;
-      try {
-        const res = await api.post("/portal/assessment/violation", {
-          eventId: `${policy.sessionId}-${now}`,
-          type,
-          description,
-        });
-        const d = res.data?.data;
-        if (d) {
-          setViolationCount(d.violationCount);
-          if (d.isSuspended) {
-            setIsSuspended(true);
-            setViolationBanner("Session paused/suspended after 3 confirmed violations.");
-          } else if (d.action === "FINAL_WARNING") {
-            setViolationBanner("Final Warning (2/3): Next violation will pause this session.");
-          } else if (d.action === "WARNING") {
-            setViolationBanner("Warning (1/3): Tab switching is monitored during this session.");
-          }
-        }
-      } catch {}
-    };
-
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        void reportViolation("TAB_SWITCH", "Switched browser tab during monitored session");
-      }
-    };
-    const onClipboard = (e: ClipboardEvent) => {
-      if (policy.allowClipboard === false) {
-        e.preventDefault();
-        toast.warning("Copy/Paste is restricted in this session.");
-      }
-    };
-
-    document.addEventListener("visibilitychange", onVisibility);
-    document.addEventListener("copy", onClipboard);
-    document.addEventListener("paste", onClipboard);
-    document.addEventListener("cut", onClipboard);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      document.removeEventListener("copy", onClipboard);
-      document.removeEventListener("paste", onClipboard);
-      document.removeEventListener("cut", onClipboard);
-    };
-  }, [policy, isSuspended]);
 
   // Code load & debounced autosave
   const storageKey = `rgmcse-code-${problemId || "sandbox"}-${language}`;
@@ -657,6 +607,15 @@ export function CompilerWorkspacePage() {
             <span className="font-semibold">{policy?.title || "RGMCSE Monitored Session"}</span>
           </div>
           <div className="flex items-center gap-3">
+            {needsFullscreenGate && (
+              <button
+                type="button"
+                onClick={() => void enterFullscreen()}
+                className="rounded bg-[#FF6D24] px-2.5 py-0.5 text-[11px] font-semibold text-white"
+              >
+                Enter Fullscreen
+              </button>
+            )}
             {typeof policy?.remainingSeconds === "number" && (
               <span className="flex items-center gap-1 font-mono font-semibold">
                 <Clock className="h-3.5 w-3.5 text-[#FF6D24]" />

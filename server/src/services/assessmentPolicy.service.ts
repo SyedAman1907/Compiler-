@@ -1,5 +1,8 @@
+import crypto from "crypto";
+import { Language, SubmissionStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
+import { enqueueSubmissionProcessing } from "./submission.service";
 
 export type AssessmentMode = "PRACTICE" | "LAB" | "CONTEST";
 
@@ -19,20 +22,105 @@ export interface AssessmentPolicy {
   violationCount: number;
   isSuspended: boolean;
   remainingSeconds: number | null;
+  autoSubmittedAt: string | null;
 }
 
 const recentViolationWindow = new Map<string, number>();
 
+async function getAssessmentThresholds() {
+  const row = await prisma.platformSettings
+    .findUnique({ where: { key: "assessment_policy_config" } })
+    .catch(() => null);
+  const val = (row?.value as Record<string, any> | null) || {};
+  return {
+    maxLabViolations: Math.max(2, Math.min(5, Number(val.maxLabViolations || 3))),
+    maxContestViolations: Math.max(2, Math.min(5, Number(val.maxContestViolations || 3))),
+    gracePeriodMs: Math.max(1000, Math.min(10000, Number(val.gracePeriodMs || 3000))),
+  };
+}
+
+export async function getHodAntiCheatingPolicy() {
+  const [cfg, practice] = await Promise.all([
+    prisma.platformSettings.findUnique({ where: { key: "assessment_policy_config" } }).catch(() => null),
+    prisma.platformSettings.findUnique({ where: { key: "practice_anti_cheating" } }).catch(() => null),
+  ]);
+  const cVal = (cfg?.value as Record<string, any> | null) || {};
+  const pVal = (practice?.value as Record<string, any> | null) || {};
+  return {
+    maxLabViolations: Number(cVal.maxLabViolations || 3),
+    maxContestViolations: Number(cVal.maxContestViolations || 3),
+    gracePeriodMs: Number(cVal.gracePeriodMs || 3000),
+    practiceStrictEnabled: Boolean(pVal.enabled),
+    practiceMaxViolations: Number(pVal.maxViolations || 3),
+    practiceRequireFullscreen: Boolean(pVal.requireFullscreen),
+    practiceAllowClipboard: pVal.allowClipboard !== false,
+  };
+}
+
+export async function updateHodAntiCheatingPolicy(
+  actorId: string,
+  input: {
+    maxLabViolations?: number;
+    maxContestViolations?: number;
+    gracePeriodMs?: number;
+    practiceStrictEnabled?: boolean;
+    practiceMaxViolations?: number;
+    practiceRequireFullscreen?: boolean;
+    practiceAllowClipboard?: boolean;
+  }
+) {
+  const current = await getHodAntiCheatingPolicy();
+  const nextCfg = {
+    maxLabViolations: Math.max(2, Math.min(5, Number(input.maxLabViolations ?? current.maxLabViolations))),
+    maxContestViolations: Math.max(2, Math.min(5, Number(input.maxContestViolations ?? current.maxContestViolations))),
+    gracePeriodMs: Math.max(1000, Math.min(10000, Number(input.gracePeriodMs ?? current.gracePeriodMs))),
+  };
+  const nextPractice = {
+    enabled: input.practiceStrictEnabled ?? current.practiceStrictEnabled,
+    maxViolations: Math.max(2, Math.min(5, Number(input.practiceMaxViolations ?? current.practiceMaxViolations))),
+    requireFullscreen: input.practiceRequireFullscreen ?? current.practiceRequireFullscreen,
+    allowClipboard: input.practiceAllowClipboard ?? current.practiceAllowClipboard,
+    showWatermark: input.practiceStrictEnabled ?? current.practiceStrictEnabled,
+  };
+
+  await Promise.all([
+    prisma.platformSettings.upsert({
+      where: { key: "assessment_policy_config" },
+      create: { key: "assessment_policy_config", value: nextCfg, updatedBy: actorId },
+      update: { value: nextCfg, updatedBy: actorId },
+    }),
+    prisma.platformSettings.upsert({
+      where: { key: "practice_anti_cheating" },
+      create: { key: "practice_anti_cheating", value: nextPractice, updatedBy: actorId },
+      update: { value: nextPractice, updatedBy: actorId },
+    }),
+    prisma.auditLog.create({
+      data: {
+        actorId,
+        action: "HOD_ANTI_CHEATING_POLICY_UPDATED",
+        resource: "PlatformSettings",
+        resourceId: "assessment_policy_config",
+        details: { nextCfg, nextPractice },
+      },
+    }),
+  ]);
+
+  return getHodAntiCheatingPolicy();
+}
+
 export async function getActiveAssessmentPolicy(userId: string): Promise<AssessmentPolicy> {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: {
-      id: true,
-      role: true,
-      registrationNumber: true,
-      studentProfile: { select: { id: true } },
-    },
-  });
+  const [user, thresholds] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        role: true,
+        registrationNumber: true,
+        studentProfile: { select: { id: true } },
+      },
+    }),
+    getAssessmentThresholds(),
+  ]);
 
   const practiceDefault: AssessmentPolicy = {
     mode: "PRACTICE",
@@ -50,6 +138,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
     violationCount: 0,
     isSuspended: false,
     remainingSeconds: null,
+    autoSubmittedAt: null,
   };
 
   if (!user || user.role !== "STUDENT" || !user.studentProfile?.id) {
@@ -93,7 +182,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       title: activeLabPart.labSchedule.subject?.name || activeLabPart.labSchedule.title,
       registrationNumber: user.registrationNumber || activeLabPart.registrationNumber,
       antiCheatingEnabled: true,
-      maxViolations: 3,
+      maxViolations: thresholds.maxLabViolations,
       requireFullscreen: true,
       allowClipboard: false,
       showWatermark: true,
@@ -102,6 +191,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       violationCount: activeLabPart.violationCount,
       isSuspended: activeLabPart.isSuspended,
       remainingSeconds,
+      autoSubmittedAt: activeLabPart.autoSubmittedAt?.toISOString() || null,
     };
   }
 
@@ -142,15 +232,16 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       title: activeContestReg.contest.title,
       registrationNumber: user.registrationNumber || null,
       antiCheatingEnabled: restricted,
-      maxViolations: 3,
+      maxViolations: thresholds.maxContestViolations,
       requireFullscreen: restricted,
       allowClipboard: !restricted,
       showWatermark: restricted,
       allowAi: false,
       allowDiscussions: false,
-      violationCount: 0,
-      isSuspended: false,
+      violationCount: activeContestReg.violationCount,
+      isSuspended: activeContestReg.isSuspended,
       remainingSeconds,
+      autoSubmittedAt: activeContestReg.autoSubmittedAt?.toISOString() || null,
     };
   }
 
@@ -172,12 +263,13 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
     return {
       ...practiceDefault,
       sessionId: `practice-${user.id}`,
-      title: "Monitored Practice Session",
+      title: "Strict Practice Mode",
       antiCheatingEnabled: true,
       maxViolations: maxV,
       requireFullscreen: Boolean(pVal.requireFullscreen),
       allowClipboard: pVal.allowClipboard !== false,
       showWatermark: Boolean(pVal.showWatermark),
+      allowAi: false,
       violationCount: vCount,
       isSuspended: vCount >= maxV,
     };
@@ -186,19 +278,176 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
   return practiceDefault;
 }
 
-export async function recordAssessmentViolation(
+export async function acquireAssessmentLease(userId: string, tabId?: string) {
+  const policy = await getActiveAssessmentPolicy(userId);
+  const token = `${tabId || "tab"}-${crypto.randomUUID().slice(0, 8)}`;
+  if (!policy.sessionId || policy.mode === "PRACTICE") {
+    return { leaseToken: token, conflictDetected: false, policy };
+  }
+
+  const now = new Date();
+  const staleCutoff = new Date(Date.now() - 25_000);
+  let conflictDetected = false;
+
+  if (policy.mode === "LAB") {
+    const existing = await prisma.labParticipant.findUnique({
+      where: { id: policy.sessionId },
+      select: { activeAttemptToken: true, lastHeartbeatAt: true },
+    });
+    if (
+      existing?.activeAttemptToken &&
+      existing.lastHeartbeatAt &&
+      existing.lastHeartbeatAt > staleCutoff &&
+      tabId &&
+      !existing.activeAttemptToken.startsWith(`${tabId}-`)
+    ) {
+      conflictDetected = true;
+    }
+    await prisma.labParticipant.update({
+      where: { id: policy.sessionId },
+      data: {
+        activeAttemptToken: token,
+        lastHeartbeatAt: now,
+        lastActivityAt: now,
+        isOnline: true,
+      },
+    });
+  } else if (policy.mode === "CONTEST") {
+    const existing = await prisma.contestRegistration.findUnique({
+      where: { id: policy.sessionId },
+      select: { activeAttemptToken: true, lastHeartbeatAt: true },
+    });
+    if (
+      existing?.activeAttemptToken &&
+      existing.lastHeartbeatAt &&
+      existing.lastHeartbeatAt > staleCutoff &&
+      tabId &&
+      !existing.activeAttemptToken.startsWith(`${tabId}-`)
+    ) {
+      conflictDetected = true;
+    }
+    await prisma.contestRegistration.update({
+      where: { id: policy.sessionId },
+      data: {
+        activeAttemptToken: token,
+        lastHeartbeatAt: now,
+      },
+    });
+  }
+
+  return { leaseToken: token, conflictDetected, policy };
+}
+
+export async function heartbeatAssessmentLease(
   userId: string,
-  input: { eventId?: string; type?: string; description?: string }
+  leaseToken?: string,
+  _activity?: "CODING" | "EXECUTING" | "IDLE"
 ) {
   const policy = await getActiveAssessmentPolicy(userId);
+  if (!policy.sessionId || policy.mode === "PRACTICE") {
+    return { valid: true, policy };
+  }
+  const now = new Date();
+  if (policy.mode === "LAB") {
+    const part = await prisma.labParticipant.findUnique({
+      where: { id: policy.sessionId },
+      select: { activeAttemptToken: true },
+    });
+    if (leaseToken && part?.activeAttemptToken && part.activeAttemptToken !== leaseToken) {
+      return { valid: false, displaced: true, policy };
+    }
+    await prisma.labParticipant.update({
+      where: { id: policy.sessionId },
+      data: { lastHeartbeatAt: now, lastActivityAt: now, isOnline: true },
+    });
+  } else if (policy.mode === "CONTEST") {
+    const reg = await prisma.contestRegistration.findUnique({
+      where: { id: policy.sessionId },
+      select: { activeAttemptToken: true },
+    });
+    if (leaseToken && reg?.activeAttemptToken && reg.activeAttemptToken !== leaseToken) {
+      return { valid: false, displaced: true, policy };
+    }
+    await prisma.contestRegistration.update({
+      where: { id: policy.sessionId },
+      data: { lastHeartbeatAt: now },
+    });
+  }
+  return { valid: true, displaced: false, policy };
+}
+
+async function performAutoSubmission(params: {
+  userId: string;
+  policy: AssessmentPolicy;
+  code?: string;
+  language?: string;
+  problemId?: string;
+  reason: string;
+}) {
+  if (!params.code?.trim() || !params.problemId) return null;
+  const lang = (["C", "CPP", "JAVA", "PYTHON", "JAVASCRIPT"].includes(String(params.language).toUpperCase())
+    ? String(params.language).toUpperCase()
+    : "PYTHON") as Language;
+
+  const [problemRow, questionRow] = await Promise.all([
+    prisma.problem.findUnique({ where: { id: params.problemId }, select: { id: true } }),
+    prisma.question.findUnique({ where: { id: params.problemId }, select: { id: true } }),
+  ]);
+  if (!problemRow && !questionRow) return null;
+
+  const sub = await prisma.submission.create({
+    data: {
+      userId: params.userId,
+      problemId: problemRow ? params.problemId : null,
+      questionId: questionRow ? params.problemId : null,
+      contestId: params.policy.mode === "CONTEST" ? params.policy.scheduleOrContestId : null,
+      labScheduleId: params.policy.mode === "LAB" ? params.policy.scheduleOrContestId : null,
+      language: lang,
+      code: params.code,
+      status: SubmissionStatus.QUEUED,
+      score: 0,
+      obtainedMarks: 0,
+      totalTestCases: 0,
+      passedTestCases: 0,
+    },
+  });
+
+  // Enqueue evaluation safely; never penalize student if compiler is unavailable
+  enqueueSubmissionProcessing({
+    submissionId: sub.id,
+    code: params.code,
+    language: lang,
+    problemId: params.problemId,
+    userId: params.userId,
+    contestId: params.policy.mode === "CONTEST" ? params.policy.scheduleOrContestId || undefined : undefined,
+  }).catch(() => {});
+
+  return sub.id;
+}
+
+export async function recordAssessmentViolation(
+  userId: string,
+  input: {
+    eventId?: string;
+    type?: string;
+    description?: string;
+    code?: string;
+    language?: string;
+    problemId?: string;
+  }
+) {
+  const [policy, thresholds] = await Promise.all([
+    getActiveAssessmentPolicy(userId),
+    getAssessmentThresholds(),
+  ]);
   if (!policy.antiCheatingEnabled || !policy.sessionId) {
     throw new ApiError("Violation tracking is disabled in unrestricted practice mode", 400);
   }
 
-  // Deduplicate rapid browser visibility + blur events within 3 seconds
+  // Deduplicate rapid browser visibility + blur + fullscreen events within grace window
   const dedupeKey = `${userId}:${policy.sessionId}`;
   const lastAt = recentViolationWindow.get(dedupeKey);
-  if (lastAt && Date.now() - lastAt < 3000) {
+  if (lastAt && Date.now() - lastAt < thresholds.gracePeriodMs) {
     return {
       deduplicated: true,
       violationCount: policy.violationCount,
@@ -216,7 +465,7 @@ export async function recordAssessmentViolation(
         action: "PRACTICE_VIOLATION",
         resource: "PracticeSession",
         resourceId: policy.sessionId,
-        details: { type: input.type || "TAB_SWITCH", description: input.description || "Monitored practice violation" },
+        details: { type: input.type || "TAB_SWITCH", description: input.description || "Strict practice violation" },
       },
     });
     const nextCount = policy.violationCount + 1;
@@ -224,34 +473,40 @@ export async function recordAssessmentViolation(
     return {
       deduplicated: false,
       violationCount: nextCount,
+      maxViolations: policy.maxViolations,
       isSuspended,
-      action: isSuspended ? "SUSPENDED" : nextCount === 2 ? "FINAL_WARNING" : "WARNING",
+      action: isSuspended ? "SUSPENDED" : nextCount >= policy.maxViolations - 1 ? "FINAL_WARNING" : "WARNING",
     };
   }
 
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { studentProfile: { select: { id: true } } },
+  });
+  const studentProfileId = user?.studentProfile?.id;
+  if (!studentProfileId) throw new ApiError("Student profile not found", 404);
+
+  const eventId = input.eventId || `${dedupeKey}-${Date.now()}`;
+  const existingEvent = await prisma.violation.findUnique({ where: { eventId } });
+  if (existingEvent) {
+    return {
+      deduplicated: true,
+      violationCount: policy.violationCount,
+      maxViolations: policy.maxViolations,
+      isSuspended: policy.isSuspended,
+      action: "IGNORED_DUPLICATE",
+    };
+  }
+
+  const nextCount = policy.violationCount + 1;
+  const shouldSuspend = nextCount >= policy.maxViolations;
+  const actionTaken = shouldSuspend
+    ? "AUTO_SUBMITTED_AND_LOCKED"
+    : nextCount >= policy.maxViolations - 1
+    ? "FINAL_WARNING"
+    : "WARNING";
+
   if (policy.mode === "LAB" && policy.scheduleOrContestId) {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { studentProfile: { select: { id: true } } },
-    });
-    const studentProfileId = user?.studentProfile?.id;
-    if (!studentProfileId) throw new ApiError("Student profile not found", 404);
-
-    const eventId = input.eventId || `${dedupeKey}-${Date.now()}`;
-    const existingEvent = await prisma.violation.findUnique({ where: { eventId } });
-    if (existingEvent) {
-      return {
-        deduplicated: true,
-        violationCount: policy.violationCount,
-        maxViolations: policy.maxViolations,
-        isSuspended: policy.isSuspended,
-        action: "IGNORED_DUPLICATE",
-      };
-    }
-
-    const nextCount = policy.violationCount + 1;
-    const shouldSuspend = nextCount >= policy.maxViolations;
-
     await prisma.$transaction([
       prisma.violation.create({
         data: {
@@ -261,6 +516,8 @@ export async function recordAssessmentViolation(
           description: input.description || "Tab switch / focus loss detected",
           severity: shouldSuspend ? "HIGH" : nextCount === 2 ? "MEDIUM" : "LOW",
           eventId,
+          actionTaken,
+          attemptId: policy.sessionId,
         },
       }),
       prisma.labParticipant.update({
@@ -270,37 +527,120 @@ export async function recordAssessmentViolation(
           ...(shouldSuspend
             ? {
                 isSuspended: true,
-                suspensionReason: "Exceeded maximum allowed assessment violations (3)",
+                status: "COMPLETED",
+                suspensionReason: `Exceeded maximum allowed assessment violations (${policy.maxViolations})`,
                 suspensionAt: new Date(),
+                autoSubmittedAt: new Date(),
               }
             : {}),
         },
       }),
     ]);
+  } else if (policy.mode === "CONTEST" && policy.scheduleOrContestId) {
+    await prisma.$transaction([
+      prisma.violation.create({
+        data: {
+          contestId: policy.scheduleOrContestId,
+          studentId: studentProfileId,
+          type: (input.type as any) || "TAB_SWITCH",
+          description: input.description || "Contest tab switch / focus loss detected",
+          severity: shouldSuspend ? "HIGH" : nextCount === 2 ? "MEDIUM" : "LOW",
+          eventId,
+          actionTaken,
+          attemptId: policy.sessionId,
+        },
+      }),
+      prisma.contestRegistration.update({
+        where: { id: policy.sessionId },
+        data: {
+          violationCount: nextCount,
+          ...(shouldSuspend
+            ? {
+                isSuspended: true,
+                suspensionReason: `Exceeded maximum allowed contest violations (${policy.maxViolations})`,
+                suspensionAt: new Date(),
+                autoSubmittedAt: new Date(),
+              }
+            : {}),
+        },
+      }),
+    ]);
+  }
 
-    return {
-      deduplicated: false,
-      violationCount: nextCount,
-      maxViolations: policy.maxViolations,
-      isSuspended: shouldSuspend,
-      action: shouldSuspend
-        ? "SUSPENDED"
-        : nextCount === 2
-        ? "FINAL_WARNING"
-        : "WARNING",
-    };
+  let autoSubmissionId: string | null = null;
+  if (shouldSuspend && !policy.autoSubmittedAt) {
+    autoSubmissionId = await performAutoSubmission({
+      userId,
+      policy,
+      code: input.code,
+      language: input.language,
+      problemId: input.problemId,
+      reason: `Auto-submitted after ${nextCount} confirmed violations`,
+    });
   }
 
   return {
     deduplicated: false,
-    violationCount: policy.violationCount,
+    violationCount: nextCount,
     maxViolations: policy.maxViolations,
-    isSuspended: policy.isSuspended,
-    action: "WARNING",
+    isSuspended: shouldSuspend,
+    autoSubmissionId,
+    action: shouldSuspend
+      ? "SUSPENDED"
+      : nextCount >= policy.maxViolations - 1
+      ? "FINAL_WARNING"
+      : "WARNING",
   };
 }
 
-export async function reactivateLabSession(participantId: string, actorId: string) {
+export async function reviewViolationRecord(
+  violationId: string,
+  actorId: string,
+  input: { action: "DISMISS" | "CONFIRM"; notes?: string }
+) {
+  const v = await prisma.violation.findUnique({ where: { id: violationId } });
+  if (!v) throw new ApiError("Violation not found", 404);
+
+  const nextStatus = input.action === "DISMISS" ? "DISMISSED" : "CONFIRMED";
+  const updated = await prisma.violation.update({
+    where: { id: violationId },
+    data: {
+      reviewStatus: nextStatus as any,
+      reviewedBy: actorId,
+      reviewedAt: new Date(),
+      reviewNotes: input.notes || null,
+    },
+  });
+
+  // If dismissing a previously non-dismissed violation, decrement participant counter safely
+  if (input.action === "DISMISS" && v.reviewStatus !== "DISMISSED") {
+    if (v.labScheduleId) {
+      await prisma.labParticipant.updateMany({
+        where: { labScheduleId: v.labScheduleId, studentId: v.studentId, violationCount: { gt: 0 } },
+        data: { violationCount: { decrement: 1 } },
+      });
+    } else if (v.contestId && v.attemptId) {
+      await prisma.contestRegistration.updateMany({
+        where: { id: v.attemptId, violationCount: { gt: 0 } },
+        data: { violationCount: { decrement: 1 } },
+      });
+    }
+  }
+
+  await prisma.auditLog.create({
+    data: {
+      actorId,
+      action: `VIOLATION_${nextStatus}`,
+      resource: "Violation",
+      resourceId: violationId,
+      details: { notes: input.notes || null },
+    },
+  });
+
+  return updated;
+}
+
+export async function reactivateLabSession(participantId: string, actorId: string, reason?: string) {
   const updated = await prisma.labParticipant.update({
     where: { id: participantId },
     data: {
@@ -316,6 +656,30 @@ export async function reactivateLabSession(participantId: string, actorId: strin
       action: "LAB_SESSION_REACTIVATED",
       resource: "LabParticipant",
       resourceId: participantId,
+      details: { reason: reason || "Reactivated by faculty/HOD" },
+    },
+  });
+
+  return updated;
+}
+
+export async function suspendLabSession(participantId: string, actorId: string, reason: string) {
+  const updated = await prisma.labParticipant.update({
+    where: { id: participantId },
+    data: {
+      isSuspended: true,
+      suspensionReason: reason || "Suspended by faculty/HOD",
+      suspensionAt: new Date(),
+    },
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      actorId,
+      action: "LAB_SESSION_SUSPENDED",
+      resource: "LabParticipant",
+      resourceId: participantId,
+      details: { reason },
     },
   });
 

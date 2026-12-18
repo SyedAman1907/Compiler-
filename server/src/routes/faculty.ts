@@ -8,6 +8,7 @@ import {
   updateLabProgram,
   deleteLabProgram,
 } from "@/services/labProgramLibrary.service";
+import { analyzeSubmissionSimilarity } from "@/services/plagiarism.service";
 
 const router = Router();
 router.use(authenticate, requireAuth, authorize("FACULTY", "ADMIN", "SUPER_ADMIN"));
@@ -296,28 +297,119 @@ router.patch("/marks/:id", async (req: AuthRequest, res: Response, next: NextFun
 });
 
 // GET /api/faculty/violations
-router.get("/violations", async (_req: AuthRequest, res: Response, next: NextFunction) => {
+router.get("/violations", async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
+    const scope = await getAssignedStudentScope(req.user!.id, req.user?.role);
     const rows = await prisma.violation.findMany({
+      where:
+        scope.isAdmin || !scope.regNumbers || scope.regNumbers.length === 0
+          ? {}
+          : { student: { registrationNumber: { in: scope.regNumbers } } },
       include: {
         student: { include: { user: { select: { fullName: true, registrationNumber: true } } } },
-        labSchedule: { select: { title: true } },
+        labSchedule: { select: { id: true, title: true } },
       },
       orderBy: { createdAt: "desc" },
-      take: 100,
+      take: 150,
     });
     res.json({
       success: true,
       data: rows.map((v) => ({
         id: v.id,
+        attemptId: v.attemptId,
         studentName: v.student?.user?.fullName || "Student",
         registrationNumber: v.student?.user?.registrationNumber || "-",
-        sessionTitle: v.labSchedule?.title || "Assessment",
+        sessionTitle: v.labSchedule?.title || (v.contestId ? "Coding Contest" : "Assessment"),
         type: v.type,
+        severity: v.severity,
+        reviewStatus: v.reviewStatus,
+        reviewNotes: v.reviewNotes,
+        actionTaken: v.actionTaken,
         description: v.description,
+        timestamp: v.timestamp,
         createdAt: v.createdAt,
       })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/faculty/live-monitoring
+router.get("/live-monitoring", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const scope = await getAssignedStudentScope(req.user!.id, req.user?.role);
+    const regFilter =
+      scope.isAdmin || !scope.regNumbers || scope.regNumbers.length === 0
+        ? {}
+        : { registrationNumber: { in: scope.regNumbers } };
+
+    const [participants, pendingEvals] = await Promise.all([
+      prisma.labParticipant.findMany({
+        where: {
+          ...regFilter,
+          labSchedule: { status: "ACTIVE" },
+        },
+        include: {
+          student: { include: { user: { select: { fullName: true, registrationNumber: true } } } },
+          labSchedule: { select: { id: true, title: true } },
+        },
+        orderBy: { updatedAt: "desc" },
+      }),
+      prisma.submission.count({
+        where: {
+          status: { in: ["QUEUED", "PROCESSING"] },
+          ...(scope.isAdmin || !scope.regNumbers || scope.regNumbers.length === 0
+            ? {}
+            : { user: { registrationNumber: { in: scope.regNumbers } } }),
+        },
+      }),
+    ]);
+
+    const staleCutoff = Date.now() - 35_000;
+    const active = participants.filter((p) => p.lastHeartbeatAt && p.lastHeartbeatAt.getTime() > staleCutoff && !p.isSuspended).length;
+    const disconnected = participants.filter((p) => !p.lastHeartbeatAt || p.lastHeartbeatAt.getTime() <= staleCutoff).length;
+    const withWarnings = participants.filter((p) => p.violationCount > 0 && !p.isSuspended).length;
+    const locked = participants.filter((p) => p.isSuspended).length;
+    const submitted = participants.filter((p) => p.status === "COMPLETED" || Boolean(p.autoSubmittedAt)).length;
+
+    res.json({
+      success: true,
+      data: {
+        summary: {
+          totalAssigned: scope.regNumbers?.length || participants.length,
+          active,
+          coding: active,
+          submitted,
+          withWarnings,
+          locked,
+          disconnected,
+          pendingEvaluations: pendingEvals,
+        },
+        participants: participants.map((p) => ({
+          id: p.id,
+          registrationNumber: p.registrationNumber,
+          studentName: p.student?.user?.fullName || p.registrationNumber,
+          sessionTitle: p.labSchedule?.title || "Active Lab",
+          status: p.status,
+          violationCount: p.violationCount,
+          isSuspended: p.isSuspended,
+          suspensionReason: p.suspensionReason,
+          isOnline: Boolean(p.lastHeartbeatAt && p.lastHeartbeatAt.getTime() > staleCutoff),
+          lastHeartbeatAt: p.lastHeartbeatAt,
+        })),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/faculty/plagiarism/:questionId
+router.get("/plagiarism/:questionId", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const data = await analyzeSubmissionSimilarity(req.params.questionId);
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

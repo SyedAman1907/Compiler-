@@ -31,7 +31,13 @@ import {
   verifyLabRecordHandler,
   getAssessmentPolicyHandler,
   reportAssessmentViolationHandler,
+  acquireAssessmentLeaseHandler,
+  heartbeatAssessmentLeaseHandler,
   reactivateAssessmentSessionHandler,
+  suspendAssessmentSessionHandler,
+  reviewViolationHandler,
+  getHodAntiCheatingPolicyHandler,
+  updateHodAntiCheatingPolicyHandler,
 } from "../controllers/portal.controller";
 
 const router = Router();
@@ -86,7 +92,13 @@ router.get("/lab-records/:recordId/verify", authorize("FACULTY", "ADMIN", "SUPER
 
 // Server-authorized Assessment Policy & Violation Tracking
 router.get("/assessment/policy", getAssessmentPolicyHandler);
+router.post("/assessment/lease", authorize("STUDENT"), acquireAssessmentLeaseHandler);
+router.post("/assessment/heartbeat", authorize("STUDENT"), heartbeatAssessmentLeaseHandler);
 router.post("/assessment/violation", authorize("STUDENT"), reportAssessmentViolationHandler);
 router.post("/assessment/reactivate/:participantId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), reactivateAssessmentSessionHandler);
+router.post("/assessment/suspend/:participantId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), suspendAssessmentSessionHandler);
+router.post("/violations/:violationId/review", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), reviewViolationHandler);
+router.get("/hod/anti-cheating/policy", authorize("ADMIN", "SUPER_ADMIN"), getHodAntiCheatingPolicyHandler);
+router.put("/hod/anti-cheating/policy", authorize("ADMIN", "SUPER_ADMIN"), updateHodAntiCheatingPolicyHandler);
 
 export default router;

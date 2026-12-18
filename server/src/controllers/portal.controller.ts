@@ -33,6 +33,12 @@ import {
   getActiveAssessmentPolicy,
   recordAssessmentViolation,
   reactivateLabSession,
+  suspendLabSession,
+  acquireAssessmentLease,
+  heartbeatAssessmentLease,
+  reviewViolationRecord,
+  getHodAntiCheatingPolicy,
+  updateHodAntiCheatingPolicy,
 } from "../services/assessmentPolicy.service";
 
 export async function studentDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
@@ -431,6 +437,9 @@ export async function reportAssessmentViolationHandler(req: AuthRequest, res: Re
       eventId: req.body?.eventId,
       type: req.body?.type,
       description: req.body?.description,
+      code: req.body?.code,
+      language: req.body?.language,
+      problemId: req.body?.problemId,
     });
     res.json({ success: true, data: result });
   } catch (err) {
@@ -438,10 +447,70 @@ export async function reportAssessmentViolationHandler(req: AuthRequest, res: Re
   }
 }
 
+export async function acquireAssessmentLeaseHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await acquireAssessmentLease(req.user!.id, req.body?.tabId);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function heartbeatAssessmentLeaseHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await heartbeatAssessmentLease(req.user!.id, req.body?.leaseToken, req.body?.activity);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function reactivateAssessmentSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const updated = await reactivateLabSession(req.params.participantId, req.user!.id);
+    const updated = await reactivateLabSession(req.params.participantId, req.user!.id, req.body?.reason);
     res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function suspendAssessmentSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const reason = String(req.body?.reason || "").trim();
+    if (!reason) throw new ApiError("A suspension reason is required", 400);
+    const updated = await suspendLabSession(req.params.participantId, req.user!.id, reason);
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function reviewViolationHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const action = req.body?.action === "DISMISS" ? "DISMISS" : "CONFIRM";
+    const updated = await reviewViolationRecord(req.params.violationId, req.user!.id, {
+      action,
+      notes: req.body?.notes,
+    });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getHodAntiCheatingPolicyHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodAntiCheatingPolicy();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateHodAntiCheatingPolicyHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await updateHodAntiCheatingPolicy(req.user!.id, req.body || {});
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

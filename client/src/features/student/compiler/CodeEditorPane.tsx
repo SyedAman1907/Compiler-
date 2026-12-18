@@ -1,6 +1,7 @@
 import React, { Component, useEffect, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { ensureMonacoConfigured } from "./monacoSetup";
+import { toast } from "@/components/ui/sonner";
 
 ensureMonacoConfigured();
 
@@ -60,8 +61,10 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
   const [useFallback, setUseFallback] = useState(false);
   const runRef = useRef(onRunShortcut);
   const saveRef = useRef(onSaveShortcut);
+  const allowClipboardRef = useRef(allowClipboard);
   runRef.current = onRunShortcut;
   saveRef.current = onSaveShortcut;
+  allowClipboardRef.current = allowClipboard;
 
   useEffect(() => {
     if (monacoMounted || useFallback) return;
@@ -79,6 +82,29 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
     });
     editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, () => {
       saveRef.current();
+    });
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyV, () => {
+      if (!allowClipboardRef.current) {
+        toast.warning("External paste is restricted in this assessment.");
+      } else {
+        editor.trigger("keyboard", "editor.action.clipboardPasteAction", null);
+      }
+    });
+    editor.addCommand(
+      monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.KeyV,
+      () => {
+        if (!allowClipboardRef.current) {
+          toast.warning("External paste is restricted in this assessment.");
+        } else {
+          editor.trigger("keyboard", "editor.action.clipboardPasteAction", null);
+        }
+      }
+    );
+    editor.onDidPaste(() => {
+      if (!allowClipboardRef.current) {
+        editor.trigger("guard", "undo", null);
+        toast.warning("External paste is restricted in this assessment.");
+      }
     });
   };
 
@@ -156,7 +182,18 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
 
   return (
     <EditorErrorBoundary fallback={fallbackEditor}>
-      <div className="relative h-full w-full">
+      <div
+        className="relative h-full w-full"
+        onDrop={(e) => {
+          if (!allowClipboard) {
+            e.preventDefault();
+            toast.warning("Drag-and-drop is restricted in this assessment.");
+          }
+        }}
+        onContextMenu={(e) => {
+          if (!allowClipboard) e.preventDefault();
+        }}
+      >
         <Editor
           height="100%"
           language={MONACO_LANG_MAP[language] || "python"}
