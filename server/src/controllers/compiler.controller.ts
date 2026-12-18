@@ -44,13 +44,21 @@ const getSubmissionSchema = z.object({
 // Prevent duplicate identical submissions within 5 seconds
 const recentRuns = new Map<string, number>();
 
+function getActiveDemoAllowlist(): string | undefined {
+  const provider = (process.env.COMPILER_PROVIDER || "judge0").toLowerCase();
+  if (provider === "judge0" && process.env.COMPILER_REQUIRE_DEMO_ALLOWLIST !== "true") {
+    return undefined;
+  }
+  return process.env.COMPILER_DEMO_ALLOWLIST?.trim() || undefined;
+}
+
 export async function compilerHealth(req: Request, res: Response, next: NextFunction) {
   try {
     const provider = getExecutionProvider();
     const health = await provider.healthCheck();
 
     let authorizedForUser = true;
-    const rawAllowlist = process.env.COMPILER_DEMO_ALLOWLIST?.trim();
+    const rawAllowlist = getActiveDemoAllowlist();
     if (rawAllowlist) {
       const token = req.cookies?.accessToken || req.headers.authorization?.split(" ")[1];
       if (token) {
@@ -119,7 +127,7 @@ export async function listLanguages(_req: Request, res: Response, next: NextFunc
  * Run code without saving (dry run).
  */
 async function assertDemoAllowlisted(authReq: AuthRequest) {
-  const raw = process.env.COMPILER_DEMO_ALLOWLIST?.trim();
+  const raw = getActiveDemoAllowlist();
   if (!raw) return;
   const role = authReq.user?.role;
   if (role === "ADMIN" || role === "SUPER_ADMIN") return;
