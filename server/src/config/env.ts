@@ -30,9 +30,11 @@ const envSchema = z.object({
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   COOKIE_SECURE: z.string().default("false").transform((v) => v === "true"),
 
-  // --- Compiler (Independent Docker Execution Engine) ---
-  COMPILER_PROVIDER: z.string().default("docker"),
-  COMPILER_ENGINE_URL: z.string().url().default("http://localhost:4000"),
+  // --- Compiler (Hosted Judge0 Cloud primary, Docker optional) ---
+  COMPILER_PROVIDER: z.string().default("judge0"),
+  COMPILER_ENGINE_URL: z.string().url().optional().or(z.literal("")),
+  JUDGE0_CE_URL: z.string().url().default("https://ce.judge0.com"),
+  JUDGE0_EXTRA_CE_URL: z.string().url().default("https://extra-ce.judge0.com"),
   COMPILER_ENGINE_API_KEY: z.string().optional(),
   COMPILER_EXECUTION_ENABLED: z.string().default("false").transform((v) => v === "true"),
   COMPILER_MAX_CONCURRENT_CONTAINERS: z.string().default("2").transform((v) => parseInt(v, 10) || 2),
