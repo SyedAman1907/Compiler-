@@ -10,8 +10,8 @@ export function About() {
       <nav className="border-b border-border bg-background/80 backdrop-blur sticky top-0 z-50">
         <div className="flex items-center justify-between px-6 py-4">
           <Link to="/" className="flex items-center gap-2">
-            <div className="h-8 w-8 rounded-lg bg-dark-espresso flex items-center justify-center text-white text-sm font-bold">C</div>
-            <span className="font-bold text-xl tracking-tight">CYNEX CodeArena</span>
+            <div className="h-8 w-8 rounded-lg bg-dark-espresso flex items-center justify-center text-white text-sm font-bold">R</div>
+            <span className="font-bold text-xl tracking-tight">RGMCSE Compiler</span>
           </Link>
           <Link to="/" className="px-4 py-2 rounded-md border border-input hover:bg-dark-espresso hover:text-white transition">Back Home</Link>
         </div>

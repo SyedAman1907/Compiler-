@@ -354,17 +354,23 @@ export function AppShell() {
       ? "/faculty/dashboard"
       : "/student/profile";
 
+  const isFocusedLabMode =
+    location.pathname === "/student/compiler" &&
+    new URLSearchParams(location.search).get("labMode") === "1";
+
   return (
     <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">
-      {/* Desktop Sidebar (in normal flex flow — never overlaps main content) */}
-      <aside
-        className={cn(
-          "hidden md:block shrink-0 border-r border-border transition-all duration-200",
-          collapsed ? "w-16" : "w-60"
-        )}
-      >
-        {renderSidebarContent(false)}
-      </aside>
+      {/* Desktop Sidebar (hidden in dedicated fullscreen laboratory mode) */}
+      {!isFocusedLabMode && (
+        <aside
+          className={cn(
+            "hidden md:block shrink-0 border-r border-border transition-all duration-200",
+            collapsed ? "w-16" : "w-60"
+          )}
+        >
+          {renderSidebarContent(false)}
+        </aside>
+      )}
 
       {/* Mobile Drawer */}
       {mobileOpen && (
@@ -382,7 +388,8 @@ export function AppShell() {
 
       {/* Main Content Area */}
       <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
-        <header className="h-13 shrink-0 border-b border-border bg-card px-4 py-2 flex items-center justify-between gap-3">
+        {!isFocusedLabMode && (
+          <header className="h-13 shrink-0 border-b border-border bg-card px-4 py-2 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <Button
               type="button"
@@ -452,8 +459,9 @@ export function AppShell() {
             </DropdownMenu>
           </div>
         </header>
+        )}
 
-        <main className="flex-1 overflow-y-auto p-4 md:p-6">
+        <main className={cn("flex-1 overflow-y-auto", isFocusedLabMode ? "p-2" : "p-4 md:p-6")}>
           <ErrorBoundary key={location.pathname}>
             <Suspense fallback={<PageSkeleton />}>
               <Outlet />

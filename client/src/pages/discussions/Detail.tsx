@@ -76,7 +76,7 @@ const TYPE_LABELS: Record<string, string> = {
 export function DiscussionDetails() {
   const { topicId } = useParams();
   const navigate = useNavigate();
-  const { user, token } = useAuthStore();
+  const { user } = useAuthStore();
   const [topic, setTopic] = useState<TopicDetail | null>(null);
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -106,34 +106,76 @@ export function DiscussionDetails() {
     loadTopic();
   }, [loadTopic]);
 
-  const authHeaders = { Authorization: `Bearer ${token || ""}` };
-
   async function upvoteTarget(targetType: "TOPIC" | "ANSWER", targetId: string) {
     if (upvoting.has(targetId)) return;
     setUpvoting((prev) => new Set([...prev, targetId]));
+
+    // Optimistic update with rollback
+    const prevTopic = topic;
+    const prevAnswers = answers;
+    if (targetType === "TOPIC" && topic) {
+      const nextVoted = !topic.myUpvote;
+      setTopic({
+        ...topic,
+        myUpvote: nextVoted,
+        upvoteCount: Math.max(0, topic.upvoteCount + (nextVoted ? 1 : -1)),
+      });
+    } else if (targetType === "ANSWER") {
+      setAnswers((curr) =>
+        curr.map((a) =>
+          a.id === targetId
+            ? {
+                ...a,
+                myUpvote: !a.myUpvote,
+                upvoteCount: Math.max(0, a.upvoteCount + (!a.myUpvote ? 1 : -1)),
+              }
+            : a
+        )
+      );
+    }
+
     try {
-      await api.post(`/forum/${targetType.toLowerCase()}s/${targetId}/upvote`, {}, { headers: authHeaders });
-      await loadTopic();
+      const res = await api.post(`/forum/${targetType.toLowerCase()}s/${targetId}/upvote`, {});
+      const d = res.data?.data;
+      if (d && typeof d.upvoteCount === "number") {
+        if (targetType === "TOPIC") {
+          setTopic((curr) => (curr ? { ...curr, myUpvote: Boolean(d.voted), upvoteCount: d.upvoteCount } : curr));
+        } else {
+          setAnswers((curr) =>
+            curr.map((a) => (a.id === targetId ? { ...a, myUpvote: Boolean(d.voted), upvoteCount: d.upvoteCount } : a))
+          );
+        }
+      }
     } catch (err: any) {
+      setTopic(prevTopic);
+      setAnswers(prevAnswers);
       toast.error(err.response?.data?.error || "Upvote failed");
     } finally {
-      setUpvoting((prev) => { const n = new Set(prev); n.delete(targetId); return n; });
+      setUpvoting((prev) => {
+        const n = new Set(prev);
+        n.delete(targetId);
+        return n;
+      });
     }
   }
 
   async function toggleBookmark() {
-    if (!topicId) return;
+    if (!topicId || !topic) return;
+    const prev = topic;
+    setTopic({ ...topic, myBookmark: !topic.myBookmark });
     try {
-      await api.post(`/forum/topics/${topicId}/bookmark`, {}, { headers: authHeaders });
-      await loadTopic();
+      const res = await api.post(`/forum/topics/${topicId}/bookmark`, {});
+      const d = res.data?.data;
+      if (d) setTopic((curr) => (curr ? { ...curr, myBookmark: Boolean(d.bookmarked) } : curr));
     } catch (err: any) {
+      setTopic(prev);
       toast.error(err.response?.data?.error || "Bookmark failed");
     }
   }
 
   async function acceptAnswer(answerId: string) {
     try {
-      await api.post(`/forum/answers/${answerId}/accept`, {}, { headers: authHeaders });
+      await api.post(`/forum/answers/${answerId}/accept`, {});
       await loadTopic();
     } catch (err: any) {
       toast.error(err.response?.data?.error || "Failed to accept answer");
@@ -144,7 +186,7 @@ export function DiscussionDetails() {
     if (!topicId) return;
     setSubmittingAnswer(true);
     try {
-      await api.post(`/forum/topics/${topicId}/answers`, values, { headers: authHeaders });
+      await api.post(`/forum/topics/${topicId}/answers`, values);
       form.reset();
       await loadTopic();
     } catch (err: any) {

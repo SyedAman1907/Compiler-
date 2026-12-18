@@ -370,39 +370,73 @@ export async function upvoteTarget({
   targetType: "TOPIC" | "ANSWER" | "COMMENT";
   targetId: string;
 }) {
-  // Verify target exists
-  if (targetType === "TOPIC") {
-    const t = await prisma.forumTopic.findUnique({ where: { id: targetId }, select: { id: true } });
-    if (!t) throw new ApiError("Topic not found", 404);
-  } else if (targetType === "ANSWER") {
-    const a = await prisma.forumAnswer.findUnique({ where: { id: targetId }, select: { id: true } });
-    if (!a) throw new ApiError("Answer not found", 404);
-  }
+  return prisma.$transaction(async (tx) => {
+    let authorId: string | null = null;
+    if (targetType === "TOPIC") {
+      const t = await tx.forumTopic.findUnique({ where: { id: targetId }, select: { id: true, authorId: true } });
+      if (!t) throw new ApiError("Topic not found", 404);
+      authorId = t.authorId;
+    } else if (targetType === "ANSWER") {
+      const a = await tx.forumAnswer.findUnique({ where: { id: targetId }, select: { id: true, authorId: true } });
+      if (!a) throw new ApiError("Answer not found", 404);
+      authorId = a.authorId;
+    }
 
-  const where = { userId_targetType_targetId: { userId, targetType, targetId } };
-  const existing = await prisma.forumVote.findUnique({ where });
-  if (existing) {
-    // Remove upvote (toggle off)
-    await prisma.forumVote.delete({ where });
-    if (targetType === "TOPIC") {
-      await prisma.forumTopic.update({ where: { id: targetId }, data: { upvoteCount: { decrement: 1 } } });
-    } else if (targetType === "ANSWER") {
-      await prisma.forumAnswer.update({ where: { id: targetId }, data: { upvoteCount: { decrement: 1 } } });
+    const where = { userId_targetType_targetId: { userId, targetType, targetId } };
+    const existing = await tx.forumVote.findUnique({ where });
+    let voted = false;
+    let upvoteCount = 0;
+
+    if (existing) {
+      await tx.forumVote.delete({ where });
+      if (targetType === "TOPIC") {
+        const updated = await tx.forumTopic.update({
+          where: { id: targetId },
+          data: { upvoteCount: { decrement: 1 } },
+          select: { upvoteCount: true },
+        });
+        upvoteCount = Math.max(0, updated.upvoteCount);
+      } else if (targetType === "ANSWER") {
+        const updated = await tx.forumAnswer.update({
+          where: { id: targetId },
+          data: { upvoteCount: { decrement: 1 } },
+          select: { upvoteCount: true },
+        });
+        upvoteCount = Math.max(0, updated.upvoteCount);
+      }
+      if (authorId && authorId !== userId) {
+        await tx.communityPointsLedger.create({
+          data: { userId: authorId, userType: "STUDENT", action: "UNVOTE", points: -2, referenceType: targetType, referenceId: targetId },
+        });
+      }
+      voted = false;
+    } else {
+      await tx.forumVote.create({ data: { userId, targetType, targetId } });
+      if (targetType === "TOPIC") {
+        const updated = await tx.forumTopic.update({
+          where: { id: targetId },
+          data: { upvoteCount: { increment: 1 } },
+          select: { upvoteCount: true },
+        });
+        upvoteCount = updated.upvoteCount;
+      } else if (targetType === "ANSWER") {
+        const updated = await tx.forumAnswer.update({
+          where: { id: targetId },
+          data: { upvoteCount: { increment: 1 } },
+          select: { upvoteCount: true },
+        });
+        upvoteCount = updated.upvoteCount;
+      }
+      if (authorId && authorId !== userId) {
+        await tx.communityPointsLedger.create({
+          data: { userId: authorId, userType: "STUDENT", action: "UPVOTE", points: 2, referenceType: targetType, referenceId: targetId },
+        });
+      }
+      voted = true;
     }
-    return { voted: false };
-  } else {
-    await prisma.forumVote.create({ data: { userId, targetType, targetId } });
-    if (targetType === "TOPIC") {
-      await prisma.forumTopic.update({ where: { id: targetId }, data: { upvoteCount: { increment: 1 } } });
-    } else if (targetType === "ANSWER") {
-      await prisma.forumAnswer.update({ where: { id: targetId }, data: { upvoteCount: { increment: 1 } } });
-    }
-    // Community points
-    await prisma.communityPointsLedger.create({
-      data: { userId, userType: "STUDENT", action: "UPVOTE", points: 0, referenceType: targetType, referenceId: targetId },
-    });
-    return { voted: true };
-  }
+
+    return { voted, upvoteCount };
+  });
 }
 
 export async function bookmarkTopic({ userId, topicId }: { userId: string; topicId: string }) {

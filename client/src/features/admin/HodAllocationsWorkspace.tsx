@@ -42,6 +42,22 @@ export function HodAllocationsWorkspace() {
   const [drawerFaculty, setDrawerFaculty] = useState<any | null>(null);
   const [drawerPage, setDrawerPage] = useState(1);
   const [drawerSearch, setDrawerSearch] = useState("");
+  const [reconcileOpen, setReconcileOpen] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
+  const [reconcileData, setReconcileData] = useState<any | null>(null);
+
+  const handleReconcile = async () => {
+    setReconcileOpen(true);
+    setReconciling(true);
+    try {
+      const res = await api.get("/portal/hod/allocations/reconcile");
+      setReconcileData(res.data?.data || res.data);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || "Failed to reconcile allocations");
+    } finally {
+      setReconciling(false);
+    }
+  };
 
   const [manageOpen, setManageOpen] = useState(false);
   const [manageRegNo, setManageRegNo] = useState("");
@@ -236,6 +252,14 @@ export function HodAllocationsWorkspace() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => void handleReconcile()}
+          >
+            {reconciling ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Users className="h-3.5 w-3.5 mr-1.5" />}
+            Reconcile Mappings
+          </Button>
           <Button
             size="sm"
             variant="outline"
@@ -665,6 +689,74 @@ export function HodAllocationsWorkspace() {
               {savingManage && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save Allocation
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={reconcileOpen} onOpenChange={setReconcileOpen}>
+        <DialogContent className="max-w-2xl max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Academic Mapping Reconciliation</DialogTitle>
+          </DialogHeader>
+          {reconciling ? (
+            <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+              <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Auditing student, faculty, and group allocations...
+            </div>
+          ) : reconcileData ? (
+            <div className="space-y-4 text-sm">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[
+                  { label: "Total Students", value: reconcileData.counts?.totalStudents ?? 0 },
+                  { label: "Total Faculty", value: reconcileData.counts?.totalFaculty ?? 0 },
+                  { label: "Active Allocations", value: reconcileData.counts?.totalActiveAllocations ?? 0 },
+                  { label: "Unassigned Students", value: reconcileData.counts?.unassignedStudentsCount ?? 0 },
+                  { label: "Duplicate Mappings", value: reconcileData.counts?.duplicateAssignmentsCount ?? 0 },
+                  { label: "Faculty w/o Students", value: reconcileData.counts?.facultyWithoutStudentsCount ?? 0 },
+                  { label: "Group Mismatches", value: reconcileData.counts?.groupMismatchesCount ?? 0 },
+                  { label: "Placeholder Faculty", value: reconcileData.counts?.placeholderFacultyCount ?? 0 },
+                ].map((stat) => (
+                  <div key={stat.label} className="rounded-lg border p-2.5 bg-muted/30">
+                    <div className="text-[11px] text-muted-foreground">{stat.label}</div>
+                    <div className="text-lg font-bold">{stat.value}</div>
+                  </div>
+                ))}
+              </div>
+              {reconcileData.unassignedStudents?.length > 0 && (
+                <div className="rounded-lg border p-3 space-y-1">
+                  <div className="font-semibold text-xs text-amber-600">Unassigned Students ({reconcileData.unassignedStudents.length})</div>
+                  <div className="max-h-28 overflow-y-auto text-xs text-muted-foreground space-y-0.5">
+                    {reconcileData.unassignedStudents.slice(0, 20).map((s: any) => (
+                      <div key={s.id || s.rollNumber}>{s.rollNumber} — {s.name} ({s.section})</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {reconcileData.duplicateAssignments?.length > 0 && (
+                <div className="rounded-lg border p-3 space-y-1">
+                  <div className="font-semibold text-xs text-rose-600">Duplicate Assignments ({reconcileData.duplicateAssignments.length})</div>
+                  <div className="max-h-28 overflow-y-auto text-xs text-muted-foreground space-y-0.5">
+                    {reconcileData.duplicateAssignments.slice(0, 20).map((d: any, i: number) => (
+                      <div key={i}>{d.rollNumber || d.studentId} — {d.subjectCode} ({d.count}x)</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {reconcileData.groupMismatches?.length > 0 && (
+                <div className="rounded-lg border p-3 space-y-1">
+                  <div className="font-semibold text-xs text-amber-600">Group Mismatches ({reconcileData.groupMismatches.length})</div>
+                  <div className="max-h-28 overflow-y-auto text-xs text-muted-foreground space-y-0.5">
+                    {reconcileData.groupMismatches.slice(0, 20).map((g: any, i: number) => (
+                      <div key={i}>{g.rollNumber} — {g.subjectCode} (Student: {g.studentGroup}, Alloc: {g.allocationGroup})</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="py-6 text-center text-sm text-muted-foreground">No reconciliation data loaded.</div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReconcileOpen(false)}>Close</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

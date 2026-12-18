@@ -10,8 +10,8 @@ export function Landing() {
       <nav className="border-b border-border bg-background/80 backdrop-blur sticky top-0 z-50">
         <div className="flex items-center justify-between px-6 py-4">
           <div className="flex items-center gap-2">
-            <div className="h-8 w-8 rounded-lg bg-dark-espresso flex items-center justify-center text-white text-sm font-bold">C</div>
-            <span className="font-bold text-xl tracking-tight text-dark-espresso">CYNEX CodeArena</span>
+            <div className="h-8 w-8 rounded-lg bg-dark-espresso flex items-center justify-center text-white text-sm font-bold">R</div>
+            <span className="font-bold text-xl tracking-tight text-dark-espresso">RGMCSE Compiler</span>
           </div>
           <div className="hidden md:flex gap-6 text-sm text-muted-foreground">
             <Link to="/about" className="hover:text-dark-espresso">About</Link>

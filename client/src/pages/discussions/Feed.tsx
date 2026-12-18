@@ -212,10 +212,37 @@ export function DiscussionFeed() {
                       {t.categoryName && <span>{t.categoryName}</span>}
                       <span>{new Date(t.createdAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}</span>
                       <span className="ml-auto flex items-center gap-3">
-                        <span className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async (e) => {
+                            e.stopPropagation();
+                            const prev = topics;
+                            setTopics((curr) =>
+                              curr.map((item) =>
+                                item.id === t.id ? { ...item, upvoteCount: item.upvoteCount + 1 } : item
+                              )
+                            );
+                            try {
+                              const res = await api.post(`/forum/topics/${t.id}/upvote`, {});
+                              const d = res.data?.data;
+                              if (d && typeof d.upvoteCount === "number") {
+                                setTopics((curr) =>
+                                  curr.map((item) =>
+                                    item.id === t.id ? { ...item, upvoteCount: d.upvoteCount } : item
+                                  )
+                                );
+                              }
+                            } catch {
+                              setTopics(prev);
+                              toast.error("Could not update like");
+                            }
+                          }}
+                          className="flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-muted hover:text-accent transition-colors"
+                          aria-label="Upvote topic"
+                        >
                           <ThumbsUp className="h-3.5 w-3.5" />
                           {t.upvoteCount}
-                        </span>
+                        </button>
                         <span className="flex items-center gap-1">
                           <MessageCircle className="h-3.5 w-3.5" />
                           {t.answerCount}

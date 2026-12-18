@@ -1456,3 +1456,84 @@ export async function revokeFacultySessions(facultyId: string, adminUserId: stri
   });
   return { revoked: true, employeeId: faculty.employeeId };
 }
+
+export async function getHodAllocationReconciliation() {
+  const [students, facultyList, activeAllocs] = await Promise.all([
+    prisma.studentMaster.findMany({
+      where: { isActive: true },
+      select: { id: true, registrationNumber: true, fullName: true, group: true, section: true },
+    }),
+    prisma.facultyMaster.findMany({
+      where: { isActive: true },
+      select: { id: true, employeeId: true, title: true, fullName: true, email: true },
+    }),
+    prisma.labAllocation.findMany({
+      where: { isActive: true },
+      include: {
+        student: { select: { registrationNumber: true, fullName: true, group: true } },
+        faculty: { select: { id: true, employeeId: true, title: true, fullName: true } },
+      },
+    }),
+  ]);
+
+  const allocsByStudent = new Map<string, typeof activeAllocs>();
+  const allocsByFaculty = new Map<string, number>();
+  const groupMismatches: Array<{ registrationNumber: string; subjectCode: string; allocGroup: string; studentGroup: string }> = [];
+  const duplicateAssignments: Array<{ registrationNumber: string; subjectCode: string; count: number }> = [];
+
+  for (const a of activeAllocs) {
+    const arr = allocsByStudent.get(a.studentId) || [];
+    arr.push(a);
+    allocsByStudent.set(a.studentId, arr);
+    allocsByFaculty.set(a.facultyId, (allocsByFaculty.get(a.facultyId) || 0) + 1);
+    if (a.student?.group && a.group !== a.student.group) {
+      groupMismatches.push({
+        registrationNumber: a.student.registrationNumber,
+        subjectCode: a.subjectCode,
+        allocGroup: a.group,
+        studentGroup: a.student.group,
+      });
+    }
+  }
+
+  const unassignedStudents: Array<{ registrationNumber: string; fullName: string; missingSubjects: string[] }> = [];
+  for (const s of students) {
+    const sAllocs = allocsByStudent.get(s.id) || [];
+    const mlCount = sAllocs.filter((a) => a.subjectCode === "ML").length;
+    const cnsCount = sAllocs.filter((a) => a.subjectCode === "CNS").length;
+    const missing: string[] = [];
+    if (mlCount === 0) missing.push("ML");
+    if (cnsCount === 0) missing.push("CNS");
+    if (missing.length > 0) {
+      unassignedStudents.push({ registrationNumber: s.registrationNumber, fullName: s.fullName, missingSubjects: missing });
+    }
+    if (mlCount > 1) duplicateAssignments.push({ registrationNumber: s.registrationNumber, subjectCode: "ML", count: mlCount });
+    if (cnsCount > 1) duplicateAssignments.push({ registrationNumber: s.registrationNumber, subjectCode: "CNS", count: cnsCount });
+  }
+
+  const facultyWithoutStudents = facultyList
+    .filter((f) => (allocsByFaculty.get(f.id) || 0) === 0)
+    .map((f) => ({ employeeId: f.employeeId, name: formatFacultyName(f.title, f.fullName), email: f.email }));
+
+  const placeholderFaculty = facultyList
+    .filter((f) => !f.email || f.email.endsWith("@college.edu") || /^EMP100\d$/i.test(f.employeeId))
+    .map((f) => ({ employeeId: f.employeeId, name: formatFacultyName(f.title, f.fullName), email: f.email }));
+
+  return {
+    counts: {
+      totalStudents: students.length,
+      totalFaculty: facultyList.length,
+      totalActiveAllocations: activeAllocs.length,
+      unassignedStudentsCount: unassignedStudents.length,
+      duplicateAssignmentsCount: duplicateAssignments.length,
+      facultyWithoutStudentsCount: facultyWithoutStudents.length,
+      groupMismatchesCount: groupMismatches.length,
+      placeholderFacultyCount: placeholderFaculty.length,
+    },
+    unassignedStudents: unassignedStudents.slice(0, 100),
+    duplicateAssignments,
+    facultyWithoutStudents,
+    groupMismatches: groupMismatches.slice(0, 100),
+    placeholderFaculty,
+  };
+}

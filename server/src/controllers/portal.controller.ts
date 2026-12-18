@@ -12,6 +12,7 @@ import {
   getHodFacultyGroupStudents,
   getHodStudentWiseAllocations,
   manageHodAllocation,
+  getHodAllocationReconciliation,
   revokeStudentSessionsByRegNo,
   generateAcademicReportBuffer,
   listHodFacultyCredentials,
@@ -209,6 +210,15 @@ export async function manageHodAllocationHandler(req: AuthRequest, res: Response
       group: group ? (String(group).toUpperCase() as "A" | "B") : undefined,
       actorUserId: req.user!.id,
     });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodAllocationReconcileHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodAllocationReconciliation();
     res.json({ success: true, data });
   } catch (err) {
     next(err);

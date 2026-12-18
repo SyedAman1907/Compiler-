@@ -173,10 +173,18 @@ export function CompilerWorkspacePage() {
     retry: 1,
   });
 
-  const mode: "PRACTICE" | "LAB" | "CONTEST" = policy?.mode || "PRACTICE";
+  const isLabModeParam = searchParams.get("labMode") === "1";
+  const subjectParam = (searchParams.get("subject") || "").toUpperCase();
+  const mode: "PRACTICE" | "LAB" | "CONTEST" = policy?.mode === "CONTEST" ? "CONTEST" : policy?.mode === "LAB" || isLabModeParam ? "LAB" : "PRACTICE";
   const isRestricted = mode === "LAB" || mode === "CONTEST";
   const isPracticeMonitored = mode === "PRACTICE" && Boolean(policy?.antiCheatingEnabled);
   const allowAi = !isRestricted && policy?.allowAi !== false;
+
+  useEffect(() => {
+    if (subjectParam === "ML") {
+      setLanguage("PYTHON");
+    }
+  }, [subjectParam]);
 
   const {
     violationCount,
@@ -625,6 +633,20 @@ export function CompilerWorkspacePage() {
             <span>
               Violations: <strong>{violationCount}</strong> / {policy?.maxViolations || 3}
             </span>
+            {mode === "LAB" && (
+              <Link
+                to="/student/labs"
+                onClick={() => {
+                  try {
+                    if (document.fullscreenElement) void document.exitFullscreen();
+                  } catch {}
+                }}
+                className="rounded border px-2 py-0.5 text-[11px] font-semibold hover:border-[#FF6D24]"
+                style={{ borderColor: palette.border }}
+              >
+                Finish Lab
+              </Link>
+            )}
           </div>
         </div>
       )}
@@ -1094,29 +1116,37 @@ export function CompilerWorkspacePage() {
                         className="rounded border p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                         style={{ borderColor: palette.border, backgroundColor: palette.surface }}
                       >
-                        <div>
-                          <span className="font-semibold">Status: </span>
-                          <span
-                            style={{
-                              color:
-                                execResult.status === "ACCEPTED" ? palette.success : palette.error,
-                            }}
-                          >
-                            {mapExecStateLabel(execResult.status)}
-                          </span>
-                        </div>
-                        <div>
-                          <span className="font-semibold">Passed: </span>
-                          {execResult.passedTestCases ?? 0} / {execResult.totalTestCases ?? 0}
-                          {" • "}
-                          <span className="font-semibold">Failed: </span>
-                          {Math.max(0, (execResult.totalTestCases ?? 0) - (execResult.passedTestCases ?? 0))}
-                        </div>
-                        <div>
-                          <span className="font-semibold">Marks: </span>
-                          {execResult.obtainedMarks ?? execResult.score ?? 0} /{" "}
-                          {execResult.maxMarks ?? problem?.maxMarks ?? problem?.marks ?? 100}
-                        </div>
+                        {execResult.status === "SYSTEM_ERROR" ? (
+                          <div className="w-full text-amber-600 dark:text-amber-400 font-medium">
+                            Evaluation Pending — Compiler temporarily unavailable. Your submission has been safely saved for automatic retry.
+                          </div>
+                        ) : (
+                          <>
+                            <div>
+                              <span className="font-semibold">Status: </span>
+                              <span
+                                style={{
+                                  color:
+                                    execResult.status === "ACCEPTED" ? palette.success : palette.error,
+                                }}
+                              >
+                                {mapExecStateLabel(execResult.status)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="font-semibold">Passed: </span>
+                              {execResult.passedTestCases ?? 0} / {execResult.totalTestCases ?? 0}
+                              {" • "}
+                              <span className="font-semibold">Failed: </span>
+                              {Math.max(0, (execResult.totalTestCases ?? 0) - (execResult.passedTestCases ?? 0))}
+                            </div>
+                            <div>
+                              <span className="font-semibold">Marks: </span>
+                              {execResult.obtainedMarks ?? execResult.score ?? 0} /{" "}
+                              {execResult.maxMarks ?? problem?.maxMarks ?? problem?.marks ?? 100}
+                            </div>
+                          </>
+                        )}
                       </div>
                     )}
                     {Array.isArray(execResult?.testResults) && execResult.testResults.length > 0 ? (

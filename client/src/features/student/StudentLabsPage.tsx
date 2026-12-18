@@ -109,13 +109,18 @@ export function StudentLabsPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {laboratories.map((lab: any) => {
-            const rec = (Array.isArray(labRecords) ? labRecords : []).find(
-              (r: any) => r.labAllocationId === lab.id || r.subjectCode === lab.subjectCode
+            const labProgs = (Array.isArray(publishedPrograms) ? publishedPrograms : []).filter(
+              (p: any) => p.subjectCode === lab.subjectCode
             );
-            const totalPrograms = rec?.totalPrograms ?? 0;
+            const rec = (Array.isArray(labRecords) ? labRecords : []).find(
+              (r: any) => r.subjectCode === lab.subjectCode
+            );
+            const totalPrograms =
+              rec?.totalPrograms && rec.totalPrograms > 0 ? rec.totalPrograms : labProgs.length;
             const completedPrograms = rec?.completedPrograms ?? 0;
-            const pendingPrograms = rec?.pendingPrograms ?? 0;
-            const pct = rec?.completionPct ?? 0;
+            const pendingPrograms = Math.max(0, totalPrograms - completedPrograms);
+            const pct =
+              totalPrograms > 0 ? Math.min(100, Math.round((completedPrograms / totalPrograms) * 100)) : 0;
             const pdfStatus = rec?.pdfStatus ?? "NOT_ELIGIBLE";
             const fileName = `${student.registrationNumber}_${lab.subjectCode}_Lab_Record.pdf`;
 
@@ -142,9 +147,6 @@ export function StudentLabsPage() {
               <div className="rounded-xl border border-border bg-muted/10 p-3 space-y-2 text-xs">
                 <span className="font-semibold text-foreground">Published Programs</span>
                 {(() => {
-                  const labProgs = (Array.isArray(publishedPrograms) ? publishedPrograms : []).filter(
-                    (p: any) => p.subjectCode === lab.subjectCode
-                  );
                   if (labProgs.length === 0) {
                     return (
                       <p className="text-muted-foreground">
@@ -157,8 +159,16 @@ export function StudentLabsPage() {
                       {labProgs.map((p: any) => (
                         <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
                           <span className="truncate font-medium">{p.title}</span>
-                          <Link to="/student/compiler" className="shrink-0 text-accent font-semibold hover:underline">
-                            Open →
+                          <Link
+                            to={`/student/compiler?problemId=${p.id}&labMode=1&subject=${lab.subjectCode}`}
+                            onClick={() => {
+                              try {
+                                void document.documentElement.requestFullscreen?.();
+                              } catch {}
+                            }}
+                            className="shrink-0 text-accent font-semibold hover:underline"
+                          >
+                            Open Lab →
                           </Link>
                         </div>
                       ))}

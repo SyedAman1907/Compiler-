@@ -209,6 +209,8 @@ export function PracticeProblemsPage() {
         data={problems}
         rowKey={(p) => p.id}
         loading={isLoading}
+        emptyTitle="No practice questions available yet."
+        emptyDescription="No practice questions available yet. You can use the coding workspace to practice."
         page={data?.page || 1}
         totalPages={totalPages}
         totalItems={total}
