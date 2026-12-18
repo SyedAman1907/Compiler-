@@ -24,6 +24,7 @@ class EditorErrorBoundary extends Component<ErrorBoundaryProps, { hasError: bool
 }
 
 export interface CodeEditorPaneProps {
+  modelPath: string;
   language: string;
   value: string;
   onChange: (next: string) => void;
@@ -46,6 +47,7 @@ const MONACO_LANG_MAP: Record<string, string> = {
 };
 
 export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
+  modelPath,
   language,
   value,
   onChange,
@@ -196,6 +198,8 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
       >
         <Editor
           height="100%"
+          path={modelPath}
+          saveViewState={false}
           language={MONACO_LANG_MAP[language] || "python"}
           value={value}
           onChange={(v) => onChange(v ?? "")}

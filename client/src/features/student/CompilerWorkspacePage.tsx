@@ -56,16 +56,18 @@ const LANGUAGES = [
   { id: "JAVASCRIPT", label: "JavaScript", ext: "js", apiLang: "JAVASCRIPT" },
 ] as const;
 
-const STARTER_CODE: Record<string, string> = {
-  PYTHON: `# RGMCSE Compiler - Python 3\ndef main():\n    print("Hello, RGMCSE Compiler!")\n\nif __name__ == "__main__":\n    main()\n`,
-  PYTHON_ML: `# RGMCSE Compiler - Python Machine Learning\nimport numpy as np\nimport pandas as pd\nimport matplotlib\nmatplotlib.use("Agg")\nimport matplotlib.pyplot as plt\n\nx = np.array([1, 2, 3, 4, 5])\ndf = pd.DataFrame({"x": x, "y": x ** 2})\nprint(df.to_string(index=False))\n\nplt.figure(figsize=(5, 3))\nplt.plot(df["x"], df["y"], marker="o")\nplt.title("y = x^2")\nplt.tight_layout()\nplt.savefig("plot.png")\n`,
-  CPP: `// RGMCSE Compiler - C++17\n#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello, RGMCSE Compiler!" << endl;\n    return 0;\n}\n`,
-  C: `// RGMCSE Compiler - C\n#include <stdio.h>\n\nint main() {\n    printf("Hello, RGMCSE Compiler!\\n");\n    return 0;\n}\n`,
-  JAVA: `// RGMCSE Compiler - Java 21\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello, RGMCSE Compiler!");\n    }\n}\n`,
-  JAVASCRIPT: `// RGMCSE Compiler - JavaScript (Node.js)\nconsole.log("Hello, RGMCSE Compiler!");\n`,
-};
-
 const LAYOUT_PREF_KEY = "rgmcse-compiler-layout-v2";
+
+function getStarterCodeForContext(problemObj: any, lang: string, hasProblemId: boolean): string {
+  if (!hasProblemId) return "";
+  const sc = problemObj?.starterCode;
+  if (!sc) return "";
+  if (typeof sc === "string") return sc;
+  if (typeof sc === "object") {
+    return sc[lang] || sc[lang.toUpperCase()] || sc[lang.toLowerCase()] || "";
+  }
+  return "";
+}
 
 function loadLayoutPrefs() {
   try {
@@ -114,10 +116,24 @@ export function CompilerWorkspacePage() {
 
   const initialPrefs = useRef(loadLayoutPrefs()).current;
 
-  const [language, setLanguage] = useState<string>(initialPrefs.language || "PYTHON");
+  const isLabModeParam = searchParams.get("labMode") === "1";
+  const subjectParam = (searchParams.get("subject") || "").toUpperCase();
+  const studentKey = student?.id || user?.id || "anon";
+  const workspaceScope = isLabModeParam ? "lab" : "practice";
+  const problemScope = problemId || "sandbox";
+
+  const [language, setLanguage] = useState<string>(() => {
+    if (subjectParam === "ML") return "PYTHON_ML";
+    return initialPrefs.language || "PYTHON";
+  });
+  const getStorageKey = useCallback(
+    (lang: string) => `rgmcse-code-${studentKey}-${workspaceScope}-${problemScope}-${lang}`,
+    [studentKey, workspaceScope, problemScope]
+  );
   const [code, setCode] = useState<string>(() => {
-    const key = `rgmcse-code-${problemId || "sandbox"}-${initialPrefs.language || "PYTHON"}`;
-    return localStorage.getItem(key) ?? STARTER_CODE[initialPrefs.language || "PYTHON"] ?? "";
+    const initLang = subjectParam === "ML" ? "PYTHON_ML" : initialPrefs.language || "PYTHON";
+    const key = `rgmcse-code-${student?.id || user?.id || "anon"}-${isLabModeParam ? "lab" : "practice"}-${problemId || "sandbox"}-${initLang}`;
+    return localStorage.getItem(key) ?? "";
   });
   const [batchStdin, setBatchStdin] = useState<string>("");
   const [fontSize, setFontSize] = useState<number>(Number(initialPrefs.fontSize) || 14);
@@ -173,18 +189,30 @@ export function CompilerWorkspacePage() {
     retry: 1,
   });
 
-  const isLabModeParam = searchParams.get("labMode") === "1";
-  const subjectParam = (searchParams.get("subject") || "").toUpperCase();
   const mode: "PRACTICE" | "LAB" | "CONTEST" = policy?.mode === "CONTEST" ? "CONTEST" : policy?.mode === "LAB" || isLabModeParam ? "LAB" : "PRACTICE";
   const isRestricted = mode === "LAB" || mode === "CONTEST";
   const isPracticeMonitored = mode === "PRACTICE" && Boolean(policy?.antiCheatingEnabled);
   const allowAi = !isRestricted && policy?.allowAi !== false;
 
-  useEffect(() => {
-    if (subjectParam === "ML") {
-      setLanguage("PYTHON");
+  const availableLanguages = LANGUAGES.filter((l) => {
+    if (Array.isArray(problem?.allowedLanguages) && problem.allowedLanguages.length > 0) {
+      const allowedSet = new Set(problem.allowedLanguages.map((x: string) => x.toUpperCase()));
+      if (allowedSet.has("PYTHON") && l.id === "PYTHON_ML") return subjectParam === "ML";
+      return allowedSet.has(l.id) || allowedSet.has(l.apiLang);
     }
-  }, [subjectParam]);
+    if (subjectParam === "ML") {
+      return l.id === "PYTHON_ML" || l.id === "PYTHON";
+    }
+    return true;
+  });
+
+  useEffect(() => {
+    if (subjectParam === "ML" && language !== "PYTHON_ML" && language !== "PYTHON") {
+      setLanguage("PYTHON_ML");
+    } else if (availableLanguages.length > 0 && !availableLanguages.some((l) => l.id === language)) {
+      setLanguage(availableLanguages[0].id);
+    }
+  }, [subjectParam, problem?.id]);
 
   const {
     violationCount,
@@ -222,19 +250,51 @@ export function CompilerWorkspacePage() {
     } catch {}
   }, [language, fontSize, wordWrap, leftWidthPct, leftCollapsed, consoleHeightPx, consoleCollapsed, activeTab]);
 
-  // Code load & debounced autosave
-  const storageKey = `rgmcse-code-${problemId || "sandbox"}-${language}`;
+  // Code load & debounced autosave (scoped by student + workspace + problem + language)
+  const storageKey = getStorageKey(language);
   useEffect(() => {
+    if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
     const saved = localStorage.getItem(storageKey);
-    setCode(saved !== null ? saved : STARTER_CODE[language] || "");
-  }, [storageKey, language]);
+    setCode(saved !== null ? saved : getStarterCodeForContext(problem, language, Boolean(problemId)));
+  }, [storageKey, language, problem?.id, problemId]);
+
+  useEffect(() => {
+    setConsoleText("");
+    setExecResult(null);
+    setExecError(null);
+    setExecState("Ready");
+  }, [problemId]);
+
+  const handleLanguageChange = useCallback(
+    (nextLang: string) => {
+      if (nextLang === language) return;
+      if (autosaveTimerRef.current) {
+        window.clearTimeout(autosaveTimerRef.current);
+        autosaveTimerRef.current = null;
+      }
+      localStorage.setItem(getStorageKey(language), code);
+      setLanguage(nextLang);
+      const nextSaved = localStorage.getItem(getStorageKey(nextLang));
+      setCode(
+        nextSaved !== null
+          ? nextSaved
+          : getStarterCodeForContext(problem, nextLang, Boolean(problemId))
+      );
+      setConsoleText("");
+      setExecResult(null);
+      setExecError(null);
+      setExecState("Ready");
+    },
+    [language, code, getStorageKey, problem, problemId]
+  );
 
   const handleCodeChange = useCallback(
     (next: string) => {
       setCode(next);
+      const targetKey = storageKey;
       if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
       autosaveTimerRef.current = window.setTimeout(() => {
-        localStorage.setItem(storageKey, next);
+        localStorage.setItem(targetKey, next);
         setSavedAt(new Date().toLocaleTimeString());
       }, 400);
     },
@@ -249,7 +309,7 @@ export function CompilerWorkspacePage() {
   }, [storageKey, code]);
 
   function handleReset() {
-    const starter = STARTER_CODE[language] || "";
+    const starter = getStarterCodeForContext(problem, language, Boolean(problemId));
     setCode(starter);
     localStorage.setItem(storageKey, starter);
     setConsoleText("");
@@ -681,11 +741,11 @@ export function CompilerWorkspacePage() {
           <select
             aria-label="Programming language"
             value={language}
-            onChange={(e) => setLanguage(e.target.value)}
+            onChange={(e) => handleLanguageChange(e.target.value)}
             className="rounded border px-2 py-1 text-xs font-medium outline-none focus:border-[#FF6D24]"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg, color: palette.text }}
           >
-            {LANGUAGES.map((l) => (
+            {availableLanguages.map((l) => (
               <option key={l.id} value={l.id}>
                 {l.label}
               </option>
@@ -898,6 +958,7 @@ export function CompilerWorkspacePage() {
         <div className="flex flex-1 flex-col overflow-hidden">
           <div className="min-h-[200px] flex-1 overflow-hidden">
             <CodeEditorPane
+              modelPath={`file:///rgmcse/${studentKey}/${workspaceScope}/${problemScope}/${language}.${(LANGUAGES.find((l) => l.id === language) || LANGUAGES[0]).ext}`}
               language={language}
               value={code}
               onChange={handleCodeChange}
