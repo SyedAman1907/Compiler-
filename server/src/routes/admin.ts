@@ -3,6 +3,12 @@ import { prisma } from "../lib/prisma";
 import { listLabPrograms, updateLabProgram, deleteLabProgram } from "../services/labProgramLibrary.service";
 import { analyzeSubmissionSimilarity } from "../services/plagiarism.service";
 import {
+  scanDemoData,
+  previewDemoCleanup,
+  clearDemoData,
+  getDemoCleanupHistory,
+} from "../services/demoData.service";
+import {
   getDashboardStats,
   getRecentActivity,
   getSuspiciousActivities,
@@ -200,6 +206,54 @@ router.get("/feedback", async (_req, res, next) => {
         createdAt: f.submittedAt,
       })),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/demo-data/scan", async (_req, res, next) => {
+  try {
+    const data = await scanDemoData();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/demo-data/preview", async (req, res, next) => {
+  try {
+    const categories = Array.isArray(req.body?.categories) ? req.body.categories : undefined;
+    const data = await previewDemoCleanup(categories);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/demo-data/clear", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { password, confirmation, categories } = req.body || {};
+    const data = await clearDemoData({
+      actorId: req.user!.id,
+      password: String(password || ""),
+      confirmation: String(confirmation || ""),
+      categories: Array.isArray(categories) ? categories : undefined,
+      ipAddress: req.ip,
+    });
+    res.json({ success: true, data });
+  } catch (err: any) {
+    if (err?.statusCode) {
+      res.status(err.statusCode).json({ success: false, message: err.message });
+      return;
+    }
+    next(err);
+  }
+});
+
+router.get("/demo-data/history", async (_req, res, next) => {
+  try {
+    const data = await getDemoCleanupHistory();
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

@@ -4,6 +4,9 @@ import argon2 from "argon2";
 const prisma = new PrismaClient();
 
 async function main() {
+  if (process.env.NODE_ENV === "production" && process.env.ALLOW_DEMO_SEED !== "true") {
+    throw new Error("[Seed] Refusing to run demo seed in production without ALLOW_DEMO_SEED=true");
+  }
   console.log("[Seed] Starting development seed...");
 
   const adminEmail = process.env.ADMIN_EMAIL || "admin@cynex.org";

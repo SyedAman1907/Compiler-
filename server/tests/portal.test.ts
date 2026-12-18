@@ -81,9 +81,13 @@ describe("API Health & Security Guards", () => {
     const r2 = await request(app).get("/api/portal/hod/dashboard");
     const r3 = await request(app).get("/api/student/profile");
     const r4 = await request(app).get("/api/forum/topics");
+    const r5 = await request(app).get("/api/admin/demo-data/scan");
+    const r6 = await request(app).post("/api/admin/demo-data/clear").send({});
     expect(r1.status).toBe(401);
     expect(r2.status).toBe(401);
     expect(r3.status).toBe(401);
     expect(r4.status).toBe(401);
+    expect(r5.status).toBe(401);
+    expect(r6.status).toBe(401);
   });
 });
