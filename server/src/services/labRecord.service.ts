@@ -527,67 +527,105 @@ export async function listHodLabRecords(params: {
   pdfStatus?: string;
   approvalStatus?: string;
 }) {
-  const where: any = {};
-  if (params.subjectCode) where.subjectCode = params.subjectCode;
-  if (params.pdfStatus) where.pdfStatus = params.pdfStatus;
-  if (params.approvalStatus) where.approvalStatus = params.approvalStatus;
+  const allocWhere: any = { isActive: true };
+  if (params.subjectCode) allocWhere.subjectCode = params.subjectCode;
+  if (params.search?.trim()) {
+    const q = params.search.trim();
+    allocWhere.student = {
+      OR: [
+        { registrationNumber: { contains: q, mode: "insensitive" } },
+        { fullName: { contains: q, mode: "insensitive" } },
+      ],
+    };
+  }
+  if (params.pdfStatus && params.pdfStatus !== "NOT_ELIGIBLE") {
+    allocWhere.labRecords = { some: { pdfStatus: params.pdfStatus } };
+  }
+  if (params.approvalStatus && params.approvalStatus !== "PENDING") {
+    allocWhere.labRecords = { some: { approvalStatus: params.approvalStatus } };
+  }
 
-  const [totalStudents, totalRecords, completedRecords, readyPdfs, approvedRecords, pendingApproval, records] =
-    await Promise.all([
-      prisma.studentMaster.count(),
-      prisma.laboratoryRecord.count(),
-      prisma.laboratoryRecord.count({ where: { completionStatus: "COMPLETED" } }),
-      prisma.laboratoryRecord.count({ where: { pdfStatus: "READY" } }),
-      prisma.laboratoryRecord.count({ where: { approvalStatus: "APPROVED" } }),
-      prisma.laboratoryRecord.count({ where: { pdfStatus: "READY", approvalStatus: "PENDING" } }),
-      prisma.laboratoryRecord.findMany({
-        where,
-        skip: (params.page - 1) * params.limit,
-        take: params.limit,
-        orderBy: { updatedAt: "desc" },
-      }),
-    ]);
+  const [
+    totalStudents,
+    totalAllocations,
+    filteredTotal,
+    completedRecords,
+    readyPdfs,
+    approvedRecords,
+    pendingApproval,
+    allocs,
+    mlProgsCount,
+    cnsProgsCount,
+  ] = await Promise.all([
+    prisma.studentMaster.count(),
+    prisma.labAllocation.count({ where: { isActive: true } }),
+    prisma.labAllocation.count({ where: allocWhere }),
+    prisma.laboratoryRecord.count({ where: { completionStatus: "COMPLETED" } }),
+    prisma.laboratoryRecord.count({ where: { pdfStatus: "READY" } }),
+    prisma.laboratoryRecord.count({ where: { approvalStatus: "APPROVED" } }),
+    prisma.laboratoryRecord.count({ where: { pdfStatus: "READY", approvalStatus: "PENDING" } }),
+    prisma.labAllocation.findMany({
+      where: allocWhere,
+      skip: (params.page - 1) * params.limit,
+      take: params.limit,
+      orderBy: [{ student: { registrationNumber: "asc" } }, { subjectCode: "asc" }],
+      include: {
+        student: { select: { id: true, registrationNumber: true, fullName: true, section: true, group: true } },
+        faculty: { select: { fullName: true, employeeId: true } },
+      },
+    }),
+    getAssignedProblemsForSubject("ML", "Machine Learning Lab").then((p) => p.length),
+    getAssignedProblemsForSubject("CNS", "Cryptography and Network Security Lab").then((p) => p.length),
+  ]);
 
-  const studentIds = Array.from(new Set(records.map((r) => r.studentMasterId)));
-  const students = await prisma.studentMaster.findMany({
-    where: { id: { in: studentIds } },
-    select: { id: true, registrationNumber: true, fullName: true, section: true, group: true },
+  const existingRecs = await prisma.laboratoryRecord.findMany({
+    where: { labAllocationId: { in: allocs.map((a) => a.id) } },
+    orderBy: { updatedAt: "desc" },
   });
-  const studentMap = new Map(students.map((s) => [s.id, s]));
+  const recMap = new Map(existingRecs.map((r) => [r.labAllocationId, r]));
 
-  const rows = records
-    .map((r) => {
-      const s = studentMap.get(r.studentMasterId);
-      return {
-        ...r,
-        registrationNumber: s?.registrationNumber || "N/A",
-        studentName: s?.fullName || "N/A",
-        section: s?.section || "-",
-        group: s?.group || "-",
-      };
-    })
-    .filter((r) => {
-      if (!params.search) return true;
-      const q = params.search.toLowerCase();
-      return (
-        r.registrationNumber.toLowerCase().includes(q) ||
-        r.studentName.toLowerCase().includes(q)
-      );
-    });
+  const rows = allocs.map((a) => {
+    const rec = recMap.get(a.id);
+    const defaultTotal = a.subjectCode === "ML" ? mlProgsCount : a.subjectCode === "CNS" ? cnsProgsCount : 0;
+    const totalPrograms = rec?.totalPrograms && rec.totalPrograms > 0 ? rec.totalPrograms : defaultTotal;
+    const completedPrograms = rec?.completedPrograms ?? 0;
+    const completionPct =
+      totalPrograms > 0 ? Math.min(100, Math.round((completedPrograms / totalPrograms) * 100)) : 0;
+
+    return {
+      id: rec?.id || null,
+      labAllocationId: a.id,
+      studentMasterId: a.student.id,
+      registrationNumber: a.student.registrationNumber,
+      studentName: a.student.fullName,
+      section: a.student.section || "-",
+      group: a.student.group || "-",
+      subjectCode: a.subjectCode,
+      subjectName: a.subjectName,
+      facultyName: a.faculty.fullName || a.faculty.employeeId,
+      completedPrograms,
+      totalPrograms,
+      completionPct,
+      completionStatus: rec?.completionStatus ?? (totalPrograms === 0 ? "NO_PROGRAMS" : "IN_PROGRESS"),
+      pdfStatus: rec?.pdfStatus ?? "NOT_ELIGIBLE",
+      generatedAt: rec?.generatedAt ?? null,
+      approvalStatus: rec?.approvalStatus ?? "PENDING",
+    };
+  });
 
   return {
     stats: {
       totalStudents,
-      totalRecords,
+      totalRecords: totalAllocations,
       completedRecords,
       readyPdfs,
       approvedRecords,
       pendingApproval,
     },
     records: rows,
-    total: totalRecords,
+    total: filteredTotal,
     page: params.page,
-    totalPages: Math.max(1, Math.ceil(totalRecords / params.limit)),
+    totalPages: Math.max(1, Math.ceil(filteredTotal / params.limit)),
   };
 }
 

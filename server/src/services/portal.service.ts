@@ -1095,17 +1095,17 @@ export async function manageHodAllocation(params: {
 // =============================================================================
 
 export async function generateAcademicReportBuffer(params: {
-  type: "students" | "allocations" | "community";
-  format: "xlsx" | "pdf";
+  type: "students" | "allocations" | "community" | "marks" | "attendance";
+  format: "xlsx" | "pdf" | "csv";
   facultyUserId?: string;
 }): Promise<{ buffer: Buffer; mimeType: string; filename: string }> {
-  let title = "CYNEX CodeArena Academic Report";
+  let title = "RGMCSE Compiler Academic Report";
   let headers: string[] = [];
   let rows: Array<Array<string | number>> = [];
 
   if (params.type === "students") {
     title = "Official Student Master & Credential Status Report";
-    headers = ["Reg No", "Full Name", "Dept", "Year/Sem", "Section", "Group", "DOB Ready", "Profile Done", "Status"];
+    headers = ["S.No", "Reg No", "Full Name", "Dept", "Year/Sem", "Section", "Group", "Profile Done", "Status"];
     const students = await prisma.studentMaster.findMany({
       orderBy: { registrationNumber: "asc" },
       take: 1000,
@@ -1117,25 +1117,24 @@ export async function generateAcademicReportBuffer(params: {
         semester: true,
         section: true,
         group: true,
-        dobConfigured: true,
         profileCompleted: true,
         isActive: true,
       },
     });
-    rows = students.map((s) => [
+    rows = students.map((s, idx) => [
+      idx + 1,
       s.registrationNumber,
       s.fullName,
       s.department || "-",
       `${s.year}/${s.semester}`,
       s.section || "-",
       s.group,
-      s.dobConfigured ? "Yes" : "No",
       s.profileCompleted ? "Yes" : "No",
       s.isActive ? "Active" : "Suspended",
     ]);
   } else if (params.type === "allocations") {
-    title = "Laboratory Allocations Report";
-    headers = ["Reg No", "Student Name", "Group", "Subject Code", "Subject Name", "Faculty"];
+    title = "Official Laboratory Allocations Report";
+    headers = ["S.No", "Reg No", "Student Name", "Group", "Subject Code", "Subject Name", "Faculty"];
     let facultyFilter: string | undefined;
     if (params.facultyUserId) {
       const ctx = await resolveFacultyContext(params.facultyUserId);
@@ -1153,7 +1152,8 @@ export async function generateAcademicReportBuffer(params: {
         faculty: { select: { fullName: true, employeeId: true } },
       },
     });
-    rows = allocs.map((a) => [
+    rows = allocs.map((a, idx) => [
+      idx + 1,
       a.student.registrationNumber,
       a.student.fullName,
       a.student.group,
@@ -1161,9 +1161,46 @@ export async function generateAcademicReportBuffer(params: {
       a.subjectName,
       a.faculty.fullName || a.faculty.employeeId,
     ]);
+  } else if (params.type === "marks") {
+    title = "Academic Laboratory Marks Report";
+    headers = ["S.No", "Reg No", "Student Name", "Problem", "Language", "Status", "Score"];
+    const subs = await prisma.submission.findMany({
+      orderBy: { submittedAt: "desc" },
+      take: 1000,
+      include: {
+        user: { select: { registrationNumber: true, fullName: true } },
+        problem: { select: { title: true } },
+      },
+    });
+    rows = subs.map((s, idx) => [
+      idx + 1,
+      s.user.registrationNumber || "-",
+      s.user.fullName || "-",
+      s.problem?.title || "-",
+      s.language,
+      s.status,
+      s.score ?? 0,
+    ]);
+  } else if (params.type === "attendance") {
+    title = "Laboratory Session Attendance Report";
+    headers = ["S.No", "Reg No", "Schedule ID", "Status", "Marked At"];
+    const att = await prisma.attendance.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 1000,
+      include: {
+        student: { select: { registrationNumber: true } },
+      },
+    });
+    rows = att.map((a, idx) => [
+      idx + 1,
+      a.student.registrationNumber || a.studentId,
+      a.labScheduleId,
+      a.status,
+      (a.markedAt || a.createdAt).toISOString(),
+    ]);
   } else {
     title = "Community Contribution Leaderboard Report";
-    headers = ["Name", "Reg No", "Role", "Points"];
+    headers = ["S.No", "Name", "Reg No", "Role", "Points"];
     const ledger = await prisma.communityPointsLedger.groupBy({
       by: ["userId"],
       _sum: { points: true },
@@ -1175,9 +1212,10 @@ export async function generateAcademicReportBuffer(params: {
       select: { id: true, fullName: true, registrationNumber: true, role: true },
     });
     const userMap = new Map(users.map((u) => [u.id, u]));
-    rows = ledger.map((l) => {
+    rows = ledger.map((l, idx) => {
       const u = userMap.get(l.userId);
       return [
+        idx + 1,
         u?.fullName || "User",
         u?.registrationNumber || "-",
         u?.role || "STUDENT",
@@ -1186,31 +1224,67 @@ export async function generateAcademicReportBuffer(params: {
     });
   }
 
+  const escapeCsv = (v: string | number) => {
+    let s = String(v ?? "");
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+
+  if (params.format === "csv") {
+    const csvLines = [
+      headers.map(escapeCsv).join(","),
+      ...rows.map((r) => r.map(escapeCsv).join(",")),
+    ].join("\r\n");
+    return {
+      buffer: Buffer.from(csvLines, "utf8"),
+      mimeType: "text/csv; charset=utf-8",
+      filename: `rgmcse-${params.type}-report.csv`,
+    };
+  }
+
   if (params.format === "xlsx") {
     try {
       const ExcelJS = loadExcelJS();
       const workbook = new ExcelJS.Workbook();
-      const sheet = workbook.addWorksheet("Report");
+      const sheet = workbook.addWorksheet("Report", {
+        views: [{ state: "frozen", ySplit: 4 }],
+      });
+      sheet.addRow(["Rajeev Gandhi Memorial College of Engineering & Technology (RGMCET) — CSE"]);
       sheet.addRow([title]);
-      sheet.addRow([`Generated: ${new Date().toISOString()}`]);
+      sheet.addRow([`Generated: ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST | Total Rows: ${rows.length}`]);
       sheet.addRow([]);
       const headerRow = sheet.addRow(headers);
       headerRow.font = { bold: true };
+      headerRow.eachCell((cell: any) => {
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
+        cell.border = {
+          top: { style: "thin" },
+          left: { style: "thin" },
+          bottom: { style: "thin" },
+          right: { style: "thin" },
+        };
+      });
       for (const r of rows) {
-        sheet.addRow(r);
+        const added = sheet.addRow(r);
+        added.eachCell((cell: any) => {
+          cell.border = {
+            top: { style: "thin" },
+            left: { style: "thin" },
+            bottom: { style: "thin" },
+            right: { style: "thin" },
+          };
+        });
       }
+      sheet.columns.forEach((col: any) => {
+        col.width = 20;
+      });
       const arrayBuffer = await workbook.xlsx.writeBuffer();
       return {
         buffer: Buffer.from(arrayBuffer),
         mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        filename: `cynex-${params.type}-report.xlsx`,
+        filename: `rgmcse-${params.type}-report.xlsx`,
       };
     } catch {
-      // Fallback to Excel-compatible CSV if exceljs native dependency has host corruption
-      const escapeCsv = (v: string | number) => {
-        const s = String(v ?? "");
-        return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-      };
       const csvLines = [
         headers.map(escapeCsv).join(","),
         ...rows.map((r) => r.map(escapeCsv).join(",")),
@@ -1218,14 +1292,14 @@ export async function generateAcademicReportBuffer(params: {
       return {
         buffer: Buffer.from(csvLines, "utf8"),
         mimeType: "text/csv; charset=utf-8",
-        filename: `cynex-${params.type}-report.csv`,
+        filename: `rgmcse-${params.type}-report.csv`,
       };
     }
   }
 
-  // PDF generation via pdfkit
+  // Landscape bordered PDF generation via pdfkit
   const PDFDocument = loadPDFDocument();
-  const doc = new PDFDocument({ margin: 40, size: "A4" });
+  const doc = new PDFDocument({ margin: 36, size: "A4", layout: "landscape" });
   const chunks: Buffer[] = [];
   return new Promise((resolve, reject) => {
     doc.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -1233,25 +1307,64 @@ export async function generateAcademicReportBuffer(params: {
       resolve({
         buffer: Buffer.concat(chunks),
         mimeType: "application/pdf",
-        filename: `cynex-${params.type}-report.pdf`,
+        filename: `rgmcse-${params.type}-report.pdf`,
       });
     });
     doc.on("error", reject);
 
-    doc.fontSize(14).text("CYNEX CodeArena — RGMCET", { align: "left" });
-    doc.fontSize(11).text(title, { align: "left" });
-    doc.fontSize(8).fillColor("#666666").text(`Generated at ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST`);
-    doc.moveDown(1);
-    doc.fillColor("#000000").fontSize(8);
+    const drawHeader = () => {
+      doc.font("Helvetica-Bold").fontSize(13).fillColor("#111827").text(
+        "Rajeev Gandhi Memorial College of Engineering & Technology (RGMCET)",
+        { align: "center" }
+      );
+      doc.font("Helvetica").fontSize(9.5).fillColor("#374151").text(
+        "Department of Computer Science and Engineering — RGMCSE Compiler",
+        { align: "center" }
+      );
+      doc.font("Helvetica-Bold").fontSize(11).fillColor("#111827").text(title, { align: "center" });
+      doc.font("Helvetica").fontSize(8).fillColor("#6B7280").text(
+        `Generated: ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST | Total Records: ${rows.length}`,
+        { align: "center" }
+      );
+      doc.moveDown(0.7);
+    };
 
-    doc.text(headers.join(" | "), { underline: true });
-    doc.moveDown(0.3);
-    for (const r of rows.slice(0, 250)) {
-      doc.text(r.join(" | "));
+    const pageW = doc.page.width - 72;
+    const colW = pageW / Math.max(1, headers.length);
+    const drawTableRow = (vals: Array<string | number>, isHeader: boolean, y: number) => {
+      const h = isHeader ? 20 : 18;
+      if (isHeader) {
+        doc.rect(36, y, pageW, h).fillAndStroke("#E5E7EB", "#9CA3AF");
+        doc.font("Helvetica-Bold").fontSize(8).fillColor("#111827");
+      } else {
+        doc.rect(36, y, pageW, h).stroke("#D1D5DB");
+        doc.font("Helvetica").fontSize(7.5).fillColor("#1F2937");
+      }
+      vals.forEach((v, idx) => {
+        doc.text(String(v ?? "-"), 40 + idx * colW, y + 5, {
+          width: colW - 8,
+          height: h - 4,
+          ellipsis: true,
+        });
+      });
+      return y + h;
+    };
+
+    drawHeader();
+    let y = doc.y;
+    y = drawTableRow(headers, true, y);
+    for (const r of rows.slice(0, 300)) {
+      if (y > doc.page.height - 60) {
+        doc.addPage();
+        drawHeader();
+        y = drawTableRow(headers, true, doc.y);
+      }
+      y = drawTableRow(r, false, y);
     }
-    if (rows.length > 250) {
-      doc.moveDown(0.5);
-      doc.text(`... and ${rows.length - 250} more rows (use Excel export for full dataset).`);
+    if (rows.length > 300) {
+      doc.moveDown(0.6).fontSize(8).fillColor("#6B7280").text(
+        `Showing first 300 of ${rows.length} rows. Use Excel export for full dataset.`
+      );
     }
     doc.end();
   });

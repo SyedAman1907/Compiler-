@@ -227,8 +227,8 @@ export async function hodAllocationReconcileHandler(_req: AuthRequest, res: Resp
 
 export async function exportReportHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const type = (req.query.type as "students" | "allocations" | "community") || "allocations";
-    const format = (req.query.format as "xlsx" | "pdf") || "xlsx";
+    const type = (req.query.type as "students" | "allocations" | "community" | "marks" | "attendance") || "allocations";
+    const format = (req.query.format as "xlsx" | "pdf" | "csv") || "xlsx";
     const isFaculty = req.user!.role === "FACULTY";
     const result = await generateAcademicReportBuffer({
       type: isFaculty && type === "students" ? "allocations" : type,
