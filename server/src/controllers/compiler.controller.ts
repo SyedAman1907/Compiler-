@@ -246,6 +246,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
           executionTime: outcome.executionTimeMs,
           memoryUsed: outcome.memoryUsedKb,
           timedOut: outcome.timedOut,
+          artifacts: outcome.artifacts || [],
         },
       });
       return;
