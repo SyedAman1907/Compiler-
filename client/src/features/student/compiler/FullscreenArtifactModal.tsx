@@ -164,6 +164,8 @@ export const FullscreenArtifactModal: React.FC<FullscreenArtifactModalProps> = (
             <img
               src={`data:${currentArt.mimeType || "image/png"};base64,${currentArt.base64}`}
               alt={currentArt.filename || "Visualization"}
+              loading="lazy"
+              decoding="async"
               style={{ transform: `scale(${zoom})`, transformOrigin: "center center" }}
               className="max-h-[82vh] max-w-full object-contain transition-transform"
             />

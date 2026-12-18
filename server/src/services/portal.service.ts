@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { revokeAllUserSessions } from "./auth.service";
 import { formatFacultyName } from "../utils/formatters";
+import { cacheAside, invalidateCachePrefix } from "../lib/cache";
 
 function loadExcelJS(): any {
   return require("exceljs");
@@ -18,6 +19,10 @@ function loadPDFDocument(): any {
 // =============================================================================
 
 export async function getStudentDashboard(userId: string) {
+  return cacheAside(`student:dashboard:${userId}`, 20, () => _getStudentDashboard(userId));
+}
+
+async function _getStudentDashboard(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -292,6 +297,10 @@ async function resolveFacultyContext(userId: string) {
 }
 
 export async function getFacultyDashboard(userId: string) {
+  return cacheAside(`faculty:dashboard:${userId}`, 20, () => _getFacultyDashboard(userId));
+}
+
+async function _getFacultyDashboard(userId: string) {
   const { user, facultyMaster } = await resolveFacultyContext(userId);
 
   const allocations = facultyMaster
@@ -460,6 +469,10 @@ export async function getFacultyStudents(
 // =============================================================================
 
 export async function getHodDashboard() {
+  return cacheAside("hod:dashboard", 30, () => _getHodDashboard());
+}
+
+async function _getHodDashboard() {
   const [
     totalStudents,
     dobConfigured,
@@ -691,6 +704,16 @@ export async function getHodAllocations(params: {
 }
 
 export async function getHodFacultyAllocationsSummary(params: {
+  subjectCode?: string;
+  group?: string;
+  section?: string;
+  search?: string;
+}) {
+  const cacheKey = `hod:faculty-summary:${params.subjectCode || ""}:${params.group || ""}:${params.section || ""}:${params.search || ""}`;
+  return cacheAside(cacheKey, 30, () => _getHodFacultyAllocationsSummary(params));
+}
+
+async function _getHodFacultyAllocationsSummary(params: {
   subjectCode?: string;
   group?: string;
   section?: string;
@@ -1081,6 +1104,12 @@ export async function manageHodAllocation(params: {
       },
     },
   });
+
+  await Promise.all([
+    invalidateCachePrefix("hod:"),
+    invalidateCachePrefix("faculty:"),
+    invalidateCachePrefix("student:"),
+  ]);
 
   return {
     registrationNumber: regNo,

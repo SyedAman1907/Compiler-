@@ -2,6 +2,7 @@ import bcrypt from "bcryptjs";
 import argon2 from "argon2";
 import { prisma } from "../lib/prisma";
 import { logger } from "../lib/logger";
+import { invalidateCachePrefix } from "../lib/cache";
 
 export type DemoCategory =
   | "testAccounts"
@@ -385,6 +386,12 @@ export async function clearDemoData(params: {
       update: { value: nextList as any, updatedBy: actor.id },
     });
   });
+
+  await Promise.all([
+    invalidateCachePrefix("hod:"),
+    invalidateCachePrefix("faculty:"),
+    invalidateCachePrefix("student:"),
+  ]);
 
   logger.info("[DemoData] Safe transactional cleanup executed", { actor: actor.email, summary });
 

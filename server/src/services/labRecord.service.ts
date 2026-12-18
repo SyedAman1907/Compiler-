@@ -75,54 +75,53 @@ export async function syncStudentLabCompletions(studentUserId: string) {
   });
   if (!studentMaster) return [];
 
+  // Batch-fetch assigned problems, student submissions, and existing records to eliminate N+1 queries
+  const [problemsByAlloc, existingRecs] = await Promise.all([
+    Promise.all(
+      studentMaster.allocations.map((alloc) =>
+        getAssignedProblemsForSubject(alloc.subjectCode, alloc.subjectName)
+      )
+    ),
+    prisma.laboratoryRecord.findMany({
+      where: { labAllocationId: { in: studentMaster.allocations.map((a) => a.id) } },
+    }),
+  ]);
+
+  const allProblemIds = Array.from(
+    new Set(problemsByAlloc.flatMap((list) => list.map((p) => p.id)))
+  );
+  const allSubs =
+    allProblemIds.length > 0
+      ? await prisma.submission.findMany({
+          where: { userId: user.id, problemId: { in: allProblemIds } },
+          select: { problemId: true, status: true },
+        })
+      : [];
+
+  const acceptedSet = new Set(
+    allSubs.filter((s) => s.status === "ACCEPTED" && s.problemId).map((s) => s.problemId!)
+  );
+  const attemptedSet = new Set(
+    allSubs.filter((s) => s.status !== "ACCEPTED" && s.problemId).map((s) => s.problemId!)
+  );
+  const existingMap = new Map(existingRecs.map((r) => [r.labAllocationId, r]));
+
   const records = [];
-  for (const alloc of studentMaster.allocations) {
-    const problems = await getAssignedProblemsForSubject(alloc.subjectCode, alloc.subjectName);
+  for (let i = 0; i < studentMaster.allocations.length; i++) {
+    const alloc = studentMaster.allocations[i];
+    const problems = problemsByAlloc[i];
     const totalPrograms = problems.length;
-    const problemIds = problems.map((p) => p.id);
-
-    let completedPrograms = 0;
-    let failedPrograms = 0;
-
-    if (problemIds.length > 0) {
-      const acceptedSubs = await prisma.submission.findMany({
-        where: {
-          userId: user.id,
-          problemId: { in: problemIds },
-          status: "ACCEPTED",
-        },
-        select: { problemId: true },
-        distinct: ["problemId"],
-      });
-      completedPrograms = acceptedSubs.length;
-
-      const failedSubs = await prisma.submission.findMany({
-        where: {
-          userId: user.id,
-          problemId: { in: problemIds },
-          status: { not: "ACCEPTED" },
-        },
-        select: { problemId: true },
-        distinct: ["problemId"],
-      });
-      const acceptedSet = new Set(acceptedSubs.map((s) => s.problemId));
-      failedPrograms = failedSubs.filter((s) => !acceptedSet.has(s.problemId)).length;
-    }
+    const completedPrograms = problems.filter((p) => acceptedSet.has(p.id)).length;
+    const failedPrograms = problems.filter(
+      (p) => !acceptedSet.has(p.id) && attemptedSet.has(p.id)
+    ).length;
 
     const pendingPrograms = Math.max(0, totalPrograms - completedPrograms);
     const completionPct =
       totalPrograms > 0 ? Math.round((completedPrograms / totalPrograms) * 100) : 0;
     const isCompleted = totalPrograms > 0 && completedPrograms === totalPrograms;
 
-    const existing = await prisma.laboratoryRecord.findUnique({
-      where: {
-        labAllocationId_academicYear_semester: {
-          labAllocationId: alloc.id,
-          academicYear: alloc.academicYear,
-          semester: alloc.semester,
-        },
-      },
-    });
+    const existing = existingMap.get(alloc.id);
 
     let pdfStatus = existing?.pdfStatus || "NOT_ELIGIBLE";
     if (!isCompleted) {

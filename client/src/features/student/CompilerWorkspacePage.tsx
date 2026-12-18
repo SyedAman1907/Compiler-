@@ -1299,6 +1299,8 @@ export function CompilerWorkspacePage() {
                           <img
                             src={`data:${art.mimeType || "image/png"};base64,${art.base64}`}
                             alt={art.filename || `Graph ${i + 1}`}
+                            loading="lazy"
+                            decoding="async"
                             className="max-h-40 object-contain"
                           />
                           <span className="mt-1 block text-[10px] text-stone-600">Click to zoom fullscreen</span>
