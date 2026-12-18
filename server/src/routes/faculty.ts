@@ -9,6 +9,7 @@ import {
   deleteLabProgram,
 } from "@/services/labProgramLibrary.service";
 import { analyzeSubmissionSimilarity } from "@/services/plagiarism.service";
+import { getFacultyDashboard, getFacultyStudents } from "@/services/portal.service";
 
 const router = Router();
 router.use(authenticate, requireAuth, authorize("FACULTY", "ADMIN", "SUPER_ADMIN"));
@@ -435,6 +436,101 @@ router.get("/feedback", async (_req: AuthRequest, res: Response, next: NextFunct
         comments: f.comments,
         createdAt: f.submittedAt,
       })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/faculty/dashboard
+router.get("/dashboard", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const data = await getFacultyDashboard(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/faculty/students
+router.get("/students", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const data = await getFacultyStudents(req.user!.id, {
+      search: (req.query.search as string) || undefined,
+      subjectCode: (req.query.subjectCode as string) || undefined,
+      group: (req.query.group as string) || undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      limit: req.query.limit ? Number(req.query.limit) : 50,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/faculty/leaderboard
+router.get("/leaderboard", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const scope = await getAssignedStudentScope(req.user!.id, req.user?.role);
+    const whereUser =
+      scope.isAdmin || !scope.regNumbers
+        ? { role: "STUDENT" as const, deletedAt: null }
+        : { role: "STUDENT" as const, deletedAt: null, registrationNumber: { in: scope.regNumbers } };
+    const students = await prisma.user.findMany({
+      where: whereUser,
+      select: {
+        id: true,
+        registrationNumber: true,
+        fullName: true,
+        section: true,
+        submissions: {
+          select: { status: true, score: true },
+        },
+      },
+      take: 100,
+    });
+    const ranked = students
+      .map((s) => {
+        const accepted = s.submissions.filter((sub) => sub.status === "ACCEPTED").length;
+        const totalMarks = s.submissions.reduce((acc, sub) => acc + (sub.score || 0), 0);
+        return {
+          id: s.id,
+          registrationNumber: s.registrationNumber,
+          fullName: s.fullName,
+          section: s.section,
+          solvedCount: accepted,
+          totalSubmissions: s.submissions.length,
+          totalMarks: Math.round(totalMarks * 100) / 100,
+        };
+      })
+      .sort((a, b) => b.totalMarks - a.totalMarks || b.solvedCount - a.solvedCount);
+    res.json({ success: true, data: ranked });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/faculty/reports
+router.get("/reports", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const scope = await getAssignedStudentScope(req.user!.id, req.user?.role);
+    const subWhere =
+      scope.isAdmin || !scope.regNumbers
+        ? {}
+        : { user: { registrationNumber: { in: scope.regNumbers } } };
+    const [totalSubmissions, acceptedSubmissions] = await Promise.all([
+      prisma.submission.count({ where: subWhere }),
+      prisma.submission.count({ where: { ...subWhere, status: "ACCEPTED" } }),
+    ]);
+    const acceptanceRate = totalSubmissions > 0 ? Math.round((acceptedSubmissions / totalSubmissions) * 100) : 0;
+    res.json({
+      success: true,
+      data: {
+        totalSubmissions,
+        acceptedSubmissions,
+        acceptanceRate,
+        assignedStudents: scope.regNumbers ? scope.regNumbers.length : await prisma.studentMaster.count(),
+      },
     });
   } catch (err) {
     next(err);

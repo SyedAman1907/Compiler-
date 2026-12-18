@@ -8,6 +8,7 @@ import {
   clearDemoData,
   getDemoCleanupHistory,
 } from "../services/demoData.service";
+import { getHodStudents, listHodFacultyCredentials } from "../services/portal.service";
 import {
   getDashboardStats,
   getRecentActivity,
@@ -205,6 +206,86 @@ router.get("/feedback", async (_req, res, next) => {
         comments: f.comments,
         createdAt: f.submittedAt,
       })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/students", async (req, res, next) => {
+  try {
+    const data = await getHodStudents({
+      search: (req.query.search as string) || undefined,
+      section: (req.query.section as string) || undefined,
+      group: (req.query.group as string) || undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      limit: req.query.limit ? Number(req.query.limit) : 50,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/faculty", async (_req, res, next) => {
+  try {
+    const data = await listHodFacultyCredentials();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/leaderboards", async (_req, res, next) => {
+  try {
+    const students = await prisma.user.findMany({
+      where: { role: "STUDENT", deletedAt: null },
+      select: {
+        id: true,
+        registrationNumber: true,
+        fullName: true,
+        section: true,
+        submissions: { select: { status: true, score: true } },
+      },
+      take: 100,
+    });
+    const ranked = students
+      .map((s) => ({
+        id: s.id,
+        registrationNumber: s.registrationNumber,
+        fullName: s.fullName,
+        section: s.section,
+        solvedCount: s.submissions.filter((sub) => sub.status === "ACCEPTED").length,
+        totalSubmissions: s.submissions.length,
+        totalMarks: Math.round(s.submissions.reduce((acc, sub) => acc + (sub.score || 0), 0) * 100) / 100,
+      }))
+      .sort((a, b) => b.totalMarks - a.totalMarks || b.solvedCount - a.solvedCount);
+    res.json({ success: true, data: ranked });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/reports", async (_req, res, next) => {
+  try {
+    const [totalSubmissions, acceptedSubmissions, totalStudents, totalFaculty, totalAllocations] = await Promise.all([
+      prisma.submission.count(),
+      prisma.submission.count({ where: { status: "ACCEPTED" } }),
+      prisma.studentMaster.count(),
+      prisma.facultyMaster.count({ where: { isActive: true } }),
+      prisma.labAllocation.count({ where: { isActive: true } }),
+    ]);
+    const acceptanceRate = totalSubmissions > 0 ? Math.round((acceptedSubmissions / totalSubmissions) * 100) : 0;
+    res.json({
+      success: true,
+      data: {
+        totalSubmissions,
+        acceptedSubmissions,
+        acceptanceRate,
+        totalStudents,
+        totalFaculty,
+        totalAllocations,
+      },
     });
   } catch (err) {
     next(err);

@@ -457,6 +457,7 @@ export async function queueStatus(req: Request, res: Response, next: NextFunctio
   try {
     const authReq = req as AuthRequest;
     if (
+      authReq.user?.role !== "ADMIN" &&
       authReq.user?.role !== "SUPER_ADMIN" &&
       authReq.user?.role !== "CLUB_MEMBER"
     ) {
@@ -501,8 +502,11 @@ import os from "os";
 
 export async function monitoringHandler(_req: Request, res: Response, next: NextFunction) {
   try {
-    const [engineMetrics, queue] = await Promise.all([
-      dockerCompiler.getMetrics(),
+    const activeProvider = getExecutionProvider();
+    const isJudge0 = activeProvider.name === "judge0";
+    const [engineMetrics, providerHealth, queue] = await Promise.all([
+      isJudge0 ? Promise.resolve(null) : dockerCompiler.getMetrics().catch(() => null),
+      isJudge0 ? activeProvider.healthCheck().catch(() => null) : Promise.resolve(null),
       getSubmissionQueue(),
     ]);
     let queueStats = { available: false, waiting: 0, active: 0, completed: 0, failed: 0 };
@@ -517,6 +521,37 @@ export async function monitoringHandler(_req: Request, res: Response, next: Next
     }
     const totalMem = os.totalmem();
     const freeMem = os.freemem();
+
+    if (isJudge0) {
+      const compilerAvailable = Boolean(
+        providerHealth?.healthy &&
+          providerHealth?.executionEnabled &&
+          process.env.COMPILER_EXECUTION_ENABLED === "true"
+      );
+      res.json({
+        success: true,
+        data: {
+          provider: "judge0",
+          activeTunnelProvider: "Hosted Judge0 CE & Extra CE",
+          cloudflareStatus: "Not Required (Cloud)",
+          sshFallbackStatus: "Not Required (Cloud)",
+          connectionType: "HTTPS Cloud API",
+          environmentMode: process.env.NODE_ENV === "production" ? "Production" : "Development",
+          compilerAvailable,
+          lastConnectivityCheckAt: new Date().toISOString(),
+          engineReachable: Boolean(providerHealth?.healthy),
+          engine: providerHealth,
+          redisQueue: queueStats,
+          host: {
+            cpuCount: os.cpus().length,
+            loadAvg1m: Number(os.loadavg()[0].toFixed(2)),
+            memoryUsedPercent: Math.round(((totalMem - freeMem) / totalMem) * 100),
+          },
+        },
+      });
+      return;
+    }
+
     const engineUrl = process.env.COMPILER_ENGINE_URL || "";
     const isCloudflare = engineUrl.includes("trycloudflare.com");
     const isSshFallback = engineUrl.includes("lhr.life") || engineUrl.includes("localhost.run");

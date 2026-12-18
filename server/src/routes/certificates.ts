@@ -17,6 +17,6 @@ router.use(authenticate, requireAuth);
 
 router.post("/", generateCertificate);
 router.get("/my", listMyCertificates);
-router.get("/", authorize("SUPER_ADMIN", "CLUB_MEMBER"), listCertificates);
+router.get("/", authorize("ADMIN", "SUPER_ADMIN", "CLUB_MEMBER"), listCertificates);
 
 export default router;

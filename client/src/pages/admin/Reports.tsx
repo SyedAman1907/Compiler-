@@ -1,9 +1,11 @@
 "use client";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Loader2, BarChart3, FileText, TrendingUp } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Loader2, BarChart3, FileText, TrendingUp, Download } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/services/api";
+import { toast } from "@/components/ui/sonner";
 
 export function Reports() {
   const { data, isLoading } = useQuery({
@@ -55,12 +57,40 @@ export function Reports() {
       </div>
       <Card>
         <CardHeader>
-          <CardTitle>Report Generator</CardTitle>
-          <CardDescription>Generate and export platform reports.</CardDescription>
+          <CardTitle>Academic Report Exports</CardTitle>
+          <CardDescription>Download verified database-driven reports in CSV, Excel, or PDF format.</CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-col items-center justify-center h-96 text-muted-foreground">
-          <BarChart3 className="h-12 w-12 mb-4 opacity-20" />
-          <p>Report generation coming soon.</p>
+        <CardContent className="grid sm:grid-cols-3 gap-4">
+          {[
+            { label: "Marks Report (CSV)", type: "marks", format: "csv" },
+            { label: "Attendance Report (CSV)", type: "attendance", format: "csv" },
+            { label: "Lab Allocations (XLSX)", type: "allocations", format: "xlsx" },
+          ].map((item) => (
+            <Button
+              key={item.type}
+              variant="outline"
+              className="justify-start"
+              onClick={async () => {
+                try {
+                  const res = await api.get(`/portal/reports/export?type=${item.type}&format=${item.format}`, {
+                    responseType: "blob",
+                  });
+                  const url = window.URL.createObjectURL(new Blob([res.data]));
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `${item.type}-report.${item.format}`;
+                  a.click();
+                  window.URL.revokeObjectURL(url);
+                  toast.success(`${item.label} downloaded`);
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.message || `Failed to export ${item.label}`);
+                }
+              }}
+            >
+              <Download className="h-4 w-4 mr-2" />
+              {item.label}
+            </Button>
+          ))}
         </CardContent>
       </Card>
     </div>

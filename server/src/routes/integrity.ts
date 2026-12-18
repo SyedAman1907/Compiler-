@@ -7,6 +7,6 @@ const router = Router();
 router.use(authenticate, requireAuth);
 
 router.post("/events", integrityController.logIntegrityEvent);
-router.get("/events", authorize("SUPER_ADMIN", "CLUB_MEMBER"), integrityController.listIntegrityEvents);
+router.get("/events", authorize("ADMIN", "SUPER_ADMIN", "CLUB_MEMBER"), integrityController.listIntegrityEvents);
 
 export default router;

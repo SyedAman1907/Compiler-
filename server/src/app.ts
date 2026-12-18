@@ -143,7 +143,7 @@ export function createApp(): AppWithIO {
     });
   });
 
-  app.get("/ready", async (_req, res) => {
+  app.get(["/ready", "/api/ready"], async (_req, res) => {
     const checks: Record<string, any> = {};
     let ready = true;
 
