@@ -639,6 +639,52 @@ export async function interactiveStartHandler(req: Request, res: Response, next:
     if (!userId) throw new ApiError("Authentication required", 401);
     await assertDemoAllowlisted(authReq);
     const data = runCodeSchema.parse(req.body);
+    const provider = getExecutionProvider();
+
+    if (provider.name === "judge0") {
+      const outcome = await provider.execute({
+        language: data.language,
+        code: data.code,
+        stdin: data.stdin || "",
+        timeoutMs: 10_000,
+        memoryLimitMb: 256,
+      });
+
+      const chunks: Array<{ seq: number; stream: "stdout" | "stderr"; text: string }> = [];
+      if (outcome.stdout) {
+        chunks.push({ seq: chunks.length, stream: "stdout", text: outcome.stdout });
+      }
+      if (outcome.stderr) {
+        chunks.push({ seq: chunks.length, stream: "stderr", text: outcome.stderr });
+      }
+
+      const mappedStatus =
+        outcome.status === SubmissionStatus.COMPILATION_ERROR
+          ? "COMPILATION_ERROR"
+          : outcome.status === SubmissionStatus.TIME_LIMIT_EXCEEDED
+          ? "TIMED_OUT"
+          : outcome.status === SubmissionStatus.RUNTIME_ERROR
+          ? "RUNTIME_ERROR"
+          : outcome.status === SubmissionStatus.SYSTEM_ERROR
+          ? "INFRASTRUCTURE_ERROR"
+          : "COMPLETED";
+
+      res.json({
+        success: true,
+        data: {
+          sessionId: null,
+          status: mappedStatus,
+          compileOutput: outcome.compileOutput,
+          chunks,
+          nextCursor: chunks.length,
+          exitCode: outcome.exitCode,
+          artifacts: outcome.artifacts || [],
+          executionTimeMs: outcome.executionTimeMs,
+        },
+      });
+      return;
+    }
+
     const { url, key } = getEngineBaseAndKey();
 
     const resp = await fetch(`${url}/interactive/start`, {

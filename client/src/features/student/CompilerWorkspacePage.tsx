@@ -398,6 +398,7 @@ export function CompilerWorkspacePage() {
       const startRes = await api.post("/compiler/interactive/start", {
         language: langMeta.apiLang,
         code,
+        stdin: batchStdin,
       });
       const data = startRes.data?.data;
       if (data?.status === "COMPILATION_ERROR") {
@@ -484,7 +485,7 @@ export function CompilerWorkspacePage() {
         setExecError(err?.response?.data?.message || err?.response?.data?.error || "Execution failed.");
       }
     }
-  }, [running, submitting, isSuspended, compilerStatus.canExecute, language, code, stopPolling]);
+  }, [running, submitting, isSuspended, compilerStatus.canExecute, language, code, batchStdin, stopPolling]);
 
   const handleSendTerminalInput = useCallback(
     async (eof = false) => {
@@ -1051,12 +1052,29 @@ export function CompilerWorkspacePage() {
                         <pre className="whitespace-pre-wrap">{consoleText}</pre>
                       ) : !execError ? (
                         <span style={{ color: palette.muted }}>
-                          Click <strong>Run</strong> (or Ctrl+Enter). Program prompts appear here live—type input below and press Enter.
+                          {compilerStatus.interactiveSupported
+                            ? <>Click <strong>Run</strong> (or Ctrl+Enter). Program prompts appear here live—type input below and press Enter.</>
+                            : <>Click <strong>Run</strong> (or Ctrl+Enter). If your program reads stdin (Scanner, input(), scanf), enter inputs in the Standard Input box below before clicking Run.</>}
                         </span>
                       ) : null}
                       <div ref={terminalEndRef} />
                     </div>
-                    {running && (
+                    {!compilerStatus.interactiveSupported && (
+                      <div className="border-t pt-2 space-y-1" style={{ borderColor: palette.border }}>
+                        <label className="block text-[11px] font-medium" style={{ color: palette.muted }}>
+                          Standard Input (Batch Mode — enter all inputs before clicking Run)
+                        </label>
+                        <textarea
+                          value={batchStdin}
+                          onChange={(e) => setBatchStdin(e.target.value)}
+                          rows={2}
+                          placeholder="e.g. 10&#10;20"
+                          className="w-full rounded border p-1.5 font-mono text-xs outline-none focus:border-[#FF6D24]"
+                          style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+                        />
+                      </div>
+                    )}
+                    {running && compilerStatus.interactiveSupported && (
                       <form
                         onSubmit={(e) => {
                           e.preventDefault();

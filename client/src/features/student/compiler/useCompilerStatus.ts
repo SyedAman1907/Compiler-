@@ -16,6 +16,8 @@ export interface CompilerStatusInfo {
   state: CompilerStatusState;
   message: string;
   canExecute: boolean;
+  provider?: string;
+  interactiveSupported: boolean;
   activeContainers: number;
   maxConcurrentContainers: number;
   lastCheckedAt: string | null;
@@ -29,6 +31,8 @@ export function useCompilerStatus(): CompilerStatusInfo {
   const [message, setMessage] = useState("Checking compiler availability...");
   const [activeContainers, setActiveContainers] = useState(0);
   const [maxConcurrentContainers, setMaxConcurrentContainers] = useState(2);
+  const [providerName, setProviderName] = useState<string>("judge0");
+  const [interactiveSupported, setInteractiveSupported] = useState<boolean>(false);
   const [lastCheckedAt, setLastCheckedAt] = useState<string | null>(null);
 
   const prevStateRef = useRef<CompilerStatusState>("Checking");
@@ -69,6 +73,8 @@ export function useCompilerStatus(): CompilerStatusInfo {
         const maxC = Number(d.maxConcurrentContainers ?? 2);
         setActiveContainers(active);
         setMaxConcurrentContainers(maxC);
+        if (d.provider) setProviderName(String(d.provider));
+        setInteractiveSupported(d.interactiveSupported === true || d.provider === "docker");
 
         if (!d.healthy) {
           throw new Error(d.message || "Compiler execution engine unreachable");
@@ -149,6 +155,8 @@ export function useCompilerStatus(): CompilerStatusInfo {
     state,
     message,
     canExecute: state === "Online" || state === "Busy",
+    provider: providerName,
+    interactiveSupported,
     activeContainers,
     maxConcurrentContainers,
     lastCheckedAt,
