@@ -40,6 +40,7 @@ import {
   reviewViolationRecord,
   getHodAntiCheatingPolicy,
   updateHodAntiCheatingPolicy,
+  startNewPracticeSession,
 } from "../services/assessmentPolicy.service";
 
 export async function studentDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
@@ -520,6 +521,15 @@ export async function getHodAntiCheatingPolicyHandler(_req: AuthRequest, res: Re
 export async function updateHodAntiCheatingPolicyHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const data = await updateHodAntiCheatingPolicy(req.user!.id, req.body || {});
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function startNewPracticeSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await startNewPracticeSession(req.user!.id);
     res.json({ success: true, data });
   } catch (err) {
     next(err);

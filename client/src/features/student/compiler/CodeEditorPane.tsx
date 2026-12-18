@@ -61,6 +61,8 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
 }) => {
   const [monacoMounted, setMonacoMounted] = useState(false);
   const [useFallback, setUseFallback] = useState(false);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const editorRef = useRef<any>(null);
   const runRef = useRef(onRunShortcut);
   const saveRef = useRef(onSaveShortcut);
   const allowClipboardRef = useRef(allowClipboard);
@@ -76,7 +78,18 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
     return () => window.clearTimeout(timer);
   }, [monacoMounted, useFallback]);
 
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      editorRef.current?.layout();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [monacoMounted]);
+
   const handleMount: OnMount = (editor, monacoInstance) => {
+    editorRef.current = editor;
     setMonacoMounted(true);
     setUseFallback(false);
     editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.Enter, () => {
@@ -185,6 +198,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
   return (
     <EditorErrorBoundary fallback={fallbackEditor}>
       <div
+        ref={containerRef}
         className="relative h-full w-full"
         onDrop={(e) => {
           if (!allowClipboard) {
@@ -219,6 +233,11 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
             autoIndent: "full",
             readOnly,
             padding: { top: 10, bottom: 10 },
+            stickyScroll: { enabled: false },
+            glyphMargin: false,
+            overviewRulerBorder: false,
+            hideCursorInOverviewRuler: true,
+            lightbulb: { enabled: "off" as any },
           }}
         />
       </div>

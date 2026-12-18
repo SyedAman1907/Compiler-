@@ -252,11 +252,17 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
   const pVal = (practiceSetting?.value as Record<string, any> | null) || null;
   if (pVal?.enabled) {
     const windowStart = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const latestReset = await prisma.auditLog.findFirst({
+      where: { actorId: user.id, action: "PRACTICE_SESSION_RESET", createdAt: { gte: windowStart } },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
+    });
+    const effectiveStart = latestReset && latestReset.createdAt > windowStart ? latestReset.createdAt : windowStart;
     const vCount = await prisma.auditLog.count({
       where: {
         actorId: user.id,
         action: "PRACTICE_VIOLATION",
-        createdAt: { gte: windowStart },
+        createdAt: { gte: effectiveStart },
       },
     });
     const maxV = Number(pVal.maxViolations || 3);
@@ -276,6 +282,22 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
   }
 
   return practiceDefault;
+}
+
+export async function startNewPracticeSession(userId: string) {
+  const policy = await getActiveAssessmentPolicy(userId);
+  if (policy.mode !== "PRACTICE") {
+    throw new ApiError("Cannot reset an active official laboratory or contest session. Contact faculty.", 403);
+  }
+  await prisma.auditLog.create({
+    data: {
+      actorId: userId,
+      action: "PRACTICE_SESSION_RESET",
+      resource: "PRACTICE_SESSION",
+      details: { previousViolations: policy.violationCount },
+    },
+  });
+  return getActiveAssessmentPolicy(userId);
 }
 
 export async function acquireAssessmentLease(userId: string, tabId?: string) {

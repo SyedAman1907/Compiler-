@@ -91,7 +91,7 @@ export function useAssessmentGuard({
       // Do not penalize while code execution / output modal / network is disconnected
       if (!navigator.onLine) return;
       const now = Date.now();
-      if (now - lastViolationTsRef.current < 3000) return;
+      if (now - lastViolationTsRef.current < 5000) return;
       lastViolationTsRef.current = now;
 
       try {
@@ -194,10 +194,22 @@ export function useAssessmentGuard({
       }
     };
 
+    let blurTimer: number | null = null;
     const onBlur = () => {
-      // Only treat blur as indicator if not already handled by visibilitychange
+      // Grace period (1500ms) so transient permission dialogs / Monaco widgets do not fire false violations
       if (document.visibilityState === "visible") {
-        void reportViolation("WINDOW_BLUR", "Window lost focus during monitored assessment");
+        if (blurTimer) window.clearTimeout(blurTimer);
+        blurTimer = window.setTimeout(() => {
+          if (!document.hasFocus() && document.visibilityState === "visible") {
+            void reportViolation("WINDOW_BLUR", "Window lost focus during monitored assessment");
+          }
+        }, 1500);
+      }
+    };
+    const onFocus = () => {
+      if (blurTimer) {
+        window.clearTimeout(blurTimer);
+        blurTimer = null;
       }
     };
 
@@ -217,15 +229,18 @@ export function useAssessmentGuard({
 
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("copy", onClipboard);
     document.addEventListener("paste", onClipboard);
     document.addEventListener("cut", onClipboard);
 
     return () => {
+      if (blurTimer) window.clearTimeout(blurTimer);
       document.removeEventListener("fullscreenchange", onFullscreenChange);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("copy", onClipboard);
       document.removeEventListener("paste", onClipboard);

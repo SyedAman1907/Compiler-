@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bot,
   Check,
@@ -108,6 +108,7 @@ function mapExecStateLabel(status?: string): string {
 }
 
 export function CompilerWorkspacePage() {
+  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const problemId = searchParams.get("problemId");
   const { theme, toggleTheme } = useThemeStore();
@@ -693,6 +694,23 @@ export function CompilerWorkspacePage() {
             <span>
               Violations: <strong>{violationCount}</strong> / {policy?.maxViolations || 3}
             </span>
+            {isSuspended && mode === "PRACTICE" && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await api.post("/portal/assessment/practice-reset");
+                    await queryClient.invalidateQueries({ queryKey: ["assessment-policy"] });
+                    toast.success("Started a new practice session");
+                  } catch (err: any) {
+                    toast.error(err?.response?.data?.message || "Failed to start new practice session");
+                  }
+                }}
+                className="rounded bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+              >
+                Start New Practice Session
+              </button>
+            )}
             {mode === "LAB" && (
               <Link
                 to="/student/labs"
@@ -869,7 +887,14 @@ export function CompilerWorkspacePage() {
           </button>
           <button
             type="button"
-            onClick={() => setFullscreen((f) => !f)}
+            onClick={() => {
+              if (!document.fullscreenElement) {
+                void enterFullscreen();
+              } else {
+                void document.exitFullscreen().catch(() => {});
+              }
+              setFullscreen((f) => !f);
+            }}
             className="inline-flex items-center rounded border p-1.5 hover:border-[#FF6D24]"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
             aria-label="Toggle fullscreen"
@@ -900,20 +925,6 @@ export function CompilerWorkspacePage() {
               <span>Word Wrap</span>
               <input type="checkbox" checked={wordWrap} onChange={(e) => setWordWrap(e.target.checked)} />
             </label>
-          </div>
-        )}
-        {isRestricted && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none select-none fixed inset-0 z-30 flex items-center justify-center overflow-hidden opacity-[0.045]"
-          >
-            <div className="-rotate-24 grid grid-cols-3 gap-16 text-xs font-mono tracking-widest uppercase">
-              {Array.from({ length: 6 }).map((_, idx) => (
-                <div key={idx} className="whitespace-nowrap">
-                  {student?.registrationNumber || user?.registrationNumber || "RGMCSE"} • {problemId || mode} • {new Date().toISOString().slice(0, 16)}
-                </div>
-              ))}
-            </div>
           </div>
         )}
       </div>

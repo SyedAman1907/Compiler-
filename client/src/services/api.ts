@@ -30,6 +30,30 @@ const AUTH_SKIP_REFRESH_PATHS = [
   "/auth/reset-password",
 ];
 
+let activeRefreshPromise: Promise<string | null> | null = null;
+
+async function refreshAccessTokenSingleFlight(): Promise<string | null> {
+  if (!activeRefreshPromise) {
+    activeRefreshPromise = axios
+      .post(`${API_BASE}/auth/refresh`, {}, { withCredentials: true })
+      .then((refreshRes) => {
+        const newAccessToken =
+          refreshRes.data?.data?.accessToken || refreshRes.data?.data?.token || null;
+        if (newAccessToken) {
+          const { user, student, setAuth } = useAuthStore.getState();
+          if (user) {
+            setAuth(user, newAccessToken, student);
+          }
+        }
+        return newAccessToken;
+      })
+      .finally(() => {
+        activeRefreshPromise = null;
+      });
+  }
+  return activeRefreshPromise;
+}
+
 api.interceptors.response.use(
   (res) => res,
   async (err) => {
@@ -40,18 +64,8 @@ api.interceptors.response.use(
     if (err.response?.status === 401 && !original?._retry && !isAuthEndpoint) {
       original._retry = true;
       try {
-        const refreshRes = await axios.post(
-          `${API_BASE}/auth/refresh`,
-          {},
-          { withCredentials: true }
-        );
-        const newAccessToken =
-          refreshRes.data?.data?.accessToken || refreshRes.data?.data?.token;
+        const newAccessToken = await refreshAccessTokenSingleFlight();
         if (newAccessToken) {
-          const { user, student, setAuth } = useAuthStore.getState();
-          if (user) {
-            setAuth(user, newAccessToken, student);
-          }
           original.headers.Authorization = `Bearer ${newAccessToken}`;
         }
         return api(original);

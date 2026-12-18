@@ -112,7 +112,13 @@ export function createApp(): AppWithIO {
   // (Vite dev server may pick a different port if 5173 is occupied).
   const corsOrigin = (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
     if (!origin) return callback(null, true);
-    const allowed = env.CORS_ORIGIN && origin === env.CORS_ORIGIN;
+    const railwayOrigin = process.env.RAILWAY_PUBLIC_DOMAIN
+      ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
+      : null;
+    const allowed =
+      (env.CORS_ORIGIN && origin === env.CORS_ORIGIN) ||
+      (env.CLIENT_URL && origin === env.CLIENT_URL) ||
+      (railwayOrigin && origin === railwayOrigin);
     const localhostMatch = /^http:\/\/localhost:\d+$/.test(origin);
     if (allowed || localhostMatch) {
       return callback(null, true);
