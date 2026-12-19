@@ -161,6 +161,11 @@ export function StudentLabsPage() {
                           <span className="truncate font-medium">{p.title}</span>
                           <Link
                             to={`/student/compiler?problemId=${p.id}&labMode=1&subject=${lab.subjectCode}`}
+                            onClick={() => {
+                              try {
+                                void document.documentElement.requestFullscreen?.().catch(() => {});
+                              } catch {}
+                            }}
                             className="shrink-0 text-accent font-semibold hover:underline"
                           >
                             Open Lab →
@@ -223,7 +228,16 @@ export function StudentLabsPage() {
                   Verified Official Allocation
                 </span>
                 <Button asChild variant="outline" size="sm">
-                  <Link to="/student/compiler">Open IDE</Link>
+                  <Link
+                    to="/student/compiler"
+                    onClick={() => {
+                      try {
+                        void document.documentElement.requestFullscreen?.().catch(() => {});
+                      } catch {}
+                    }}
+                  >
+                    Open IDE
+                  </Link>
                 </Button>
               </div>
             </div>

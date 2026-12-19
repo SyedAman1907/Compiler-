@@ -252,17 +252,45 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
   const pVal = (practiceSetting?.value as Record<string, any> | null) || null;
   if (pVal?.enabled) {
     const windowStart = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    const vCount = await prisma.auditLog.count({
+    const sessionId = `practice-${user.id}`;
+    const latestReactivated = await prisma.auditLog.findFirst({
       where: {
-        actorId: user.id,
-        action: "PRACTICE_VIOLATION",
+        action: "PRACTICE_SESSION_REACTIVATED",
+        resourceId: sessionId,
         createdAt: { gte: windowStart },
       },
+      orderBy: { createdAt: "desc" },
+      select: { createdAt: true },
     });
+    const effectiveStart =
+      latestReactivated && latestReactivated.createdAt > windowStart
+        ? latestReactivated.createdAt
+        : windowStart;
+
+    const studentProfile = await prisma.studentProfile.findUnique({
+      where: { userId: user.id },
+      select: { id: true },
+    });
+    const vCount = studentProfile
+      ? await prisma.violation.count({
+          where: {
+            studentId: studentProfile.id,
+            attemptId: sessionId,
+            reviewStatus: { not: "DISMISSED" },
+            createdAt: { gte: effectiveStart },
+          },
+        })
+      : await prisma.auditLog.count({
+          where: {
+            actorId: user.id,
+            action: "PRACTICE_VIOLATION",
+            createdAt: { gte: effectiveStart },
+          },
+        });
     const maxV = 3;
     return {
       ...practiceDefault,
-      sessionId: `practice-${user.id}`,
+      sessionId,
       title: "Strict Practice Mode",
       antiCheatingEnabled: true,
       maxViolations: maxV,
@@ -469,6 +497,14 @@ export async function recordAssessmentViolation(
   recentViolationWindow.set(dedupeKey, Date.now());
 
   if (policy.mode === "PRACTICE") {
+    const nextCount = policy.violationCount + 1;
+    const isSuspended = nextCount >= policy.maxViolations;
+    const eventId = input.eventId || `${dedupeKey}-${Date.now()}`;
+    const userRow = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { studentProfile: { select: { id: true } } },
+    });
+
     await prisma.auditLog.create({
       data: {
         actorId: userId,
@@ -478,8 +514,24 @@ export async function recordAssessmentViolation(
         details: { type: input.type || "TAB_SWITCH", description: input.description || "Strict practice violation" },
       },
     });
-    const nextCount = policy.violationCount + 1;
-    const isSuspended = nextCount >= policy.maxViolations;
+
+    if (userRow?.studentProfile?.id) {
+      await prisma.violation.upsert({
+        where: { eventId },
+        create: {
+          studentId: userRow.studentProfile.id,
+          attemptId: policy.sessionId,
+          eventId,
+          type: (input.type || "TAB_SWITCH") as any,
+          severity: isSuspended ? "HIGH" : "MEDIUM",
+          reviewStatus: "PENDING",
+          actionTaken: isSuspended ? "SESSION_LOCKED" : nextCount >= policy.maxViolations - 1 ? "FINAL_WARNING" : "WARNING",
+          description: input.description || "Strict practice violation",
+        },
+        update: {},
+      });
+    }
+
     return {
       deduplicated: false,
       violationCount: nextCount,
@@ -651,6 +703,19 @@ export async function reviewViolationRecord(
 }
 
 export async function reactivateLabSession(participantId: string, actorId: string, reason?: string) {
+  if (participantId.startsWith("practice-")) {
+    await prisma.auditLog.create({
+      data: {
+        actorId,
+        action: "PRACTICE_SESSION_REACTIVATED",
+        resource: "PracticeSession",
+        resourceId: participantId,
+        details: { reason: reason || "Authorized faculty/HOD reactivation" },
+      },
+    });
+    return { id: participantId, isSuspended: false };
+  }
+
   const updated = await prisma.labParticipant.update({
     where: { id: participantId },
     data: {

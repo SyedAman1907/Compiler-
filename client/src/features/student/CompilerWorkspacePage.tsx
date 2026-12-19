@@ -862,12 +862,23 @@ export function CompilerWorkspacePage() {
           </button>
           <button
             type="button"
-            onClick={() => setFullscreen((f) => !f)}
-            className="inline-flex items-center rounded border p-1.5 hover:border-[#FF6D24]"
+            onClick={() => {
+              try {
+                if (!document.fullscreenElement) {
+                  void document.documentElement.requestFullscreen?.().catch(() => {});
+                } else {
+                  void document.exitFullscreen?.().catch(() => {});
+                }
+              } catch {}
+              setFullscreen((f) => !f);
+            }}
+            className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-            aria-label="Toggle fullscreen"
+            aria-label={fullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+            title={fullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
           >
             {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            <span className="hidden xl:inline">{fullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}</span>
           </button>
         </div>
 

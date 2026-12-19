@@ -61,41 +61,68 @@ export async function getGlobalLeaderboard(filter: {
   limit?: number;
 }) {
   const page = filter.page || 1;
-  const limit = Math.min(filter.limit || 50, 200);
+  const limit = Math.min(filter.limit || 50, 500);
   const skip = (page - 1) * limit;
 
-  const profiles = await prisma.studentProfile.findMany({
-    include: {
-      user: {
-        select: {
-          id: true,
-          fullName: true,
-          registrationNumber: true,
-          section: true,
-          year: true,
-          department: true,
-        },
+  // Authoritative base dataset: all active official StudentMaster records (431+)
+  const [students, total] = await Promise.all([
+    prisma.studentMaster.findMany({
+      where: { isActive: true },
+      orderBy: [{ registrationNumber: "asc" }],
+      skip,
+      take: limit,
+      select: {
+        id: true,
+        registrationNumber: true,
+        fullName: true,
+        section: true,
+        group: true,
+        year: true,
+        department: true,
+      },
+    }),
+    prisma.studentMaster.count({ where: { isActive: true } }),
+  ]);
+
+  const regNos = students.map((s) => s.registrationNumber);
+  const users = await prisma.user.findMany({
+    where: { registrationNumber: { in: regNos }, deletedAt: null },
+    select: {
+      id: true,
+      registrationNumber: true,
+      studentProfile: {
+        select: { totalXp: true, level: true, problemsSolved: true, totalScore: true },
       },
     },
-    orderBy: { totalXp: "desc" },
-    skip,
-    take: limit,
+  });
+  const userMap = new Map(users.map((u) => [u.registrationNumber, u]));
+
+  const rows = students.map((s) => {
+    const u = userMap.get(s.registrationNumber);
+    const sp = u?.studentProfile;
+    const solved = sp?.problemsSolved ?? 0;
+    const score = sp?.totalScore ?? 0;
+    return {
+      userId: u?.id || s.id,
+      name: s.fullName,
+      registrationNumber: s.registrationNumber,
+      section: s.section,
+      group: s.group,
+      year: s.year,
+      department: s.department,
+      totalXp: sp?.totalXp ?? 0,
+      level: sp?.level ?? 1,
+      problemsSolved: solved,
+      totalScore: score,
+      academicStatus: solved > 0 || score > 0 ? "Evaluated" : "Not Attempted",
+    };
   });
 
-  const total = await prisma.studentProfile.count();
+  rows.sort((a, b) => b.totalScore - a.totalScore || b.problemsSolved - a.problemsSolved || a.registrationNumber.localeCompare(b.registrationNumber));
 
-  const data = profiles.map((p, idx) => ({
+  const data = rows.map((r, idx) => ({
     rank: skip + idx + 1,
-    userId: p.user.id,
-    name: p.user.fullName,
-    registrationNumber: p.user.registrationNumber,
-    section: p.user.section,
-    year: p.user.year,
-    department: p.user.department,
-    totalXp: p.totalXp,
-    level: p.level,
-    problemsSolved: p.problemsSolved,
-    totalScore: p.totalScore,
+    ...r,
   }));
 
   return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
