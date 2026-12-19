@@ -73,7 +73,7 @@ export function useAssessmentGuard({
       setViolationCount(vc);
       setIsSuspended(Boolean(policy.isSuspended));
       if (policy.isSuspended) {
-        setViolationBanner(`Session locked ${vc}/${maxV}: Contact your faculty or HOD.`);
+        setViolationBanner(`Session locked ${vc}/${maxV} — Contact your faculty or HOD.`);
       }
     }
   }, [policy]);
@@ -103,15 +103,15 @@ export function useAssessmentGuard({
           if (d.isSuspended) {
             setIsSuspended(true);
             setViolationBanner(
-              `Session locked ${d.violationCount}/${maxV}: Contact your faculty or HOD.`
+              `Session locked ${d.violationCount}/${maxV} — Contact your faculty or HOD.`
             );
           } else if (d.violationCount === 2 || d.action === "FINAL_WARNING") {
             setViolationBanner(
-              `Final warning ${d.violationCount}/${maxV}: One more violation will lock your session.`
+              `Final warning ${d.violationCount}/${maxV} — One more violation will lock your session.`
             );
           } else {
             setViolationBanner(
-              `Warning ${d.violationCount}/${maxV}: External tab switching detected.`
+              `Warning ${d.violationCount}/${maxV} — External tab switching detected.`
             );
           }
         }

@@ -1087,28 +1087,11 @@ export function CompilerWorkspacePage() {
                         <pre className="whitespace-pre-wrap">{consoleText}</pre>
                       ) : !execError ? (
                         <span style={{ color: palette.muted }}>
-                          {compilerStatus.interactiveSupported
-                            ? <>Click <strong>Run</strong> (or Ctrl+Enter). Program prompts appear here live—type input below and press Enter.</>
-                            : <>Click <strong>Run</strong> (or Ctrl+Enter). If your program reads stdin (Scanner, input(), scanf), enter inputs in the Standard Input box below before clicking Run.</>}
+                          Click <strong>Run</strong> (or Ctrl+Enter) to execute immediately. For programs requiring stdin on Judge0 batch runtime, use the <strong>Input</strong> tab.
                         </span>
                       ) : null}
                       <div ref={terminalEndRef} />
                     </div>
-                    {!compilerStatus.interactiveSupported && (
-                      <div className="border-t pt-2 space-y-1" style={{ borderColor: palette.border }}>
-                        <label className="block text-[11px] font-medium" style={{ color: palette.muted }}>
-                          Standard Input (Batch Mode — enter all inputs before clicking Run)
-                        </label>
-                        <textarea
-                          value={batchStdin}
-                          onChange={(e) => setBatchStdin(e.target.value)}
-                          rows={2}
-                          placeholder="e.g. 10&#10;20"
-                          className="w-full rounded border p-1.5 font-mono text-xs outline-none focus:border-[#FF6D24]"
-                          style={{ borderColor: palette.border, backgroundColor: palette.surface }}
-                        />
-                      </div>
-                    )}
                     {running && compilerStatus.interactiveSupported && (
                       <form
                         onSubmit={(e) => {
