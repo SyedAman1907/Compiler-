@@ -47,10 +47,15 @@ export function FacultyViolations() {
   }, [loadAll]);
 
   async function handleReview(id: string, action: "CONFIRM" | "DISMISS") {
-    const notes = window.prompt(`Optional review note for ${action}:`) || "";
+    const label = action === "CONFIRM" ? "Approve Violation (24h suspension)" : "Deny Violation (restore access)";
+    const notes = window.prompt(`Mandatory reason to ${label}:`);
+    if (!notes?.trim()) {
+      toast.error("A review reason is required.");
+      return;
+    }
     try {
-      await api.post(`/portal/violations/${id}/review`, { action, notes });
-      toast.success(`Violation ${action === "DISMISS" ? "dismissed" : "confirmed"}`);
+      await api.post(`/portal/violations/${id}/review`, { action, notes: notes.trim() });
+      toast.success(action === "CONFIRM" ? "Violation approved (24h suspension applied)" : "Violation denied & access restored");
       await loadAll();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || "Failed to review violation");
@@ -181,22 +186,28 @@ export function FacultyViolations() {
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        <Badge variant={v.reviewStatus === "CONFIRMED" ? "default" : "outline"}>
-                          {v.reviewStatus}
+                        <Badge variant={v.reviewStatus === "CONFIRMED" ? "destructive" : v.reviewStatus === "DISMISSED" ? "secondary" : "outline"}>
+                          {v.reviewStatus === "CONFIRMED" ? "APPROVED" : v.reviewStatus === "DISMISSED" ? "DENIED" : "PENDING_REVIEW"}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {new Date(v.timestamp || v.createdAt).toLocaleString()}
+                        {new Date(v.timestamp || v.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button size="sm" variant="outline" onClick={() => void handleReview(v.id, "CONFIRM")}>
-                            <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Confirm
-                          </Button>
-                          <Button size="sm" variant="outline" onClick={() => void handleReview(v.id, "DISMISS")}>
-                            <XCircle className="h-3.5 w-3.5 mr-1" /> Dismiss
-                          </Button>
-                        </div>
+                        {v.reviewStatus === "PENDING" ? (
+                          <div className="flex justify-end gap-1">
+                            <Button size="sm" variant="destructive" onClick={() => void handleReview(v.id, "CONFIRM")}>
+                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
+                            </Button>
+                            <Button size="sm" variant="outline" onClick={() => void handleReview(v.id, "DISMISS")}>
+                              <XCircle className="h-3.5 w-3.5 mr-1" /> Deny
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">
+                            {v.reviewNotes ? `Reason: ${v.reviewNotes}` : "Decision finalized"}
+                          </span>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))}

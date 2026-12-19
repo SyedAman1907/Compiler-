@@ -33,9 +33,10 @@ test.describe("RGMCSE Compiler Production E2E", () => {
     const compilerLoadMs = Date.now() - t0;
     console.log("Measured /student/compiler UI ready:", compilerLoadMs + "ms");
 
-    // Verify sidebar navigation is visible & Enter/Exit Fullscreen toggle is available without blocking editor
+    // Verify sidebar navigation is visible & compiler opens in normal window (no automatic fullscreen)
     await expect(page.locator("aside").first()).toBeVisible();
-    await expect(page.getByRole("button", { name: /Enter Fullscreen|Exit Fullscreen/i }).first()).toBeVisible();
+    const isFs = await page.evaluate(() => Boolean(document.fullscreenElement));
+    expect(isFs).toBe(false);
     await expect(page.getByRole("button", { name: /Start New Practice Session/i })).toHaveCount(0);
 
     // Language switching isolation check

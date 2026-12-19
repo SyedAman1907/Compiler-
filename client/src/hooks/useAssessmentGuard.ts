@@ -17,6 +17,16 @@ export interface AssessmentPolicyData {
   allowDiscussions: boolean;
   violationCount: number;
   isSuspended: boolean;
+  compilerAccessStatus?: "ACTIVE" | "REVIEW_LOCKED" | "SUSPENDED" | "ACTIVE_AFTER_EXPIRY";
+  suspensionStartAt?: string | null;
+  suspensionExpiresAt?: string | null;
+  lastViolation?: {
+    type: string;
+    timestamp: string;
+    reviewStatus: string;
+    reviewNotes?: string | null;
+    reviewedAt?: string | null;
+  } | null;
   remainingSeconds: number | null;
   autoSubmittedAt: string | null;
 }
@@ -69,11 +79,15 @@ export function useAssessmentGuard({
   useEffect(() => {
     if (policy) {
       const vc = policy.violationCount || 0;
-      const maxV = policy.maxViolations || 3;
+      const maxV = policy.maxViolations || 1;
       setViolationCount(vc);
       setIsSuspended(Boolean(policy.isSuspended));
-      if (policy.isSuspended) {
-        setViolationBanner(`Session locked ${vc}/${maxV} — Contact your faculty or HOD.`);
+      if (policy.compilerAccessStatus === "SUSPENDED") {
+        setViolationBanner("COMPILER ACCESS SUSPENDED — Your violation has been approved (24h).");
+      } else if (policy.isSuspended) {
+        setViolationBanner("ANTI-CHEATING VIOLATION DETECTED — Temporarily locked pending review.");
+      } else if (policy.lastViolation?.reviewStatus === "DISMISSED") {
+        setViolationBanner("VIOLATION DENIED — Your compiler access has been restored.");
       }
     }
   }, [policy]);
@@ -99,15 +113,11 @@ export function useAssessmentGuard({
         const d = res.data?.data;
         if (d) {
           setViolationCount(d.violationCount);
-          const maxV = d.maxViolations || policy.maxViolations || 3;
+          const maxV = d.maxViolations || policy.maxViolations || 1;
           if (d.isSuspended) {
             setIsSuspended(true);
             setViolationBanner(
-              `Session locked ${d.violationCount}/${maxV} — Contact your faculty or HOD.`
-            );
-          } else if (d.violationCount === 2 || d.action === "FINAL_WARNING") {
-            setViolationBanner(
-              `Final warning ${d.violationCount}/${maxV} — One more violation will lock your session.`
+              `ANTI-CHEATING VIOLATION DETECTED (${d.violationCount}/${maxV}) — Temporarily locked pending faculty/HOD review.`
             );
           } else {
             setViolationBanner(
@@ -205,7 +215,7 @@ export function useAssessmentGuard({
 
   return {
     violationCount,
-    maxViolations: policy?.maxViolations || 3,
+    maxViolations: policy?.maxViolations || 1,
     isSuspended,
     violationBanner,
     leaseConflict,

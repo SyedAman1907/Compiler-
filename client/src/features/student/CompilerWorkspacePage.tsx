@@ -862,23 +862,14 @@ export function CompilerWorkspacePage() {
           </button>
           <button
             type="button"
-            onClick={() => {
-              try {
-                if (!document.fullscreenElement) {
-                  void document.documentElement.requestFullscreen?.().catch(() => {});
-                } else {
-                  void document.exitFullscreen?.().catch(() => {});
-                }
-              } catch {}
-              setFullscreen((f) => !f);
-            }}
+            onClick={() => setFullscreen((f) => !f)}
             className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-            aria-label={fullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
-            title={fullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+            aria-label={fullscreen ? "Restore Layout" : "Expand Workspace"}
+            title={fullscreen ? "Restore Layout" : "Expand Workspace"}
           >
             {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-            <span className="hidden xl:inline">{fullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}</span>
+            <span className="hidden xl:inline">{fullscreen ? "Restore" : "Expand"}</span>
           </button>
         </div>
 
@@ -1292,6 +1283,82 @@ export function CompilerWorkspacePage() {
       </div>
 
       {/* Bottom Status Strip */}
+      {(isSuspended || violationCount > 0 || policy?.lastViolation?.reviewStatus === "DISMISSED") && (
+        <div
+          className="border-t px-4 py-3 text-xs space-y-1.5"
+          style={{
+            borderColor: policy?.lastViolation?.reviewStatus === "DISMISSED" && !isSuspended ? palette.success : palette.error,
+            backgroundColor: palette.surface,
+            color: palette.text,
+          }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-bold text-sm flex items-center gap-2" style={{ color: policy?.lastViolation?.reviewStatus === "DISMISSED" && !isSuspended ? palette.success : palette.error }}>
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+              {policy?.compilerAccessStatus === "SUSPENDED"
+                ? "COMPILER ACCESS SUSPENDED"
+                : policy?.lastViolation?.reviewStatus === "DISMISSED" && !isSuspended
+                ? "VIOLATION DENIED"
+                : "ANTI-CHEATING VIOLATION DETECTED"}
+            </div>
+            <span className="font-mono font-semibold">
+              Violations: {violationCount}/{maxViolations} • Status: {policy?.compilerAccessStatus || (isSuspended ? "REVIEW_LOCKED" : "ACTIVE")}
+            </span>
+          </div>
+          <p className="text-xs">
+            {policy?.compilerAccessStatus === "SUSPENDED"
+              ? "Your violation has been approved. Compiler access will automatically resume after 24 hours."
+              : policy?.lastViolation?.reviewStatus === "DISMISSED" && !isSuspended
+              ? "Your compiler access has been restored. You can continue coding."
+              : "Your compiler access is temporarily locked while your violation is being reviewed. Your latest code has been saved."}
+          </p>
+          <div className="flex flex-wrap gap-4 text-[11px]" style={{ color: palette.muted }}>
+            {policy?.lastViolation?.type && <span>Type: {policy.lastViolation.type}</span>}
+            {policy?.lastViolation?.timestamp && (
+              <span>Recorded: {new Date(policy.lastViolation.timestamp).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</span>
+            )}
+            {policy?.suspensionStartAt && (
+              <span>Suspended: {new Date(policy.suspensionStartAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</span>
+            )}
+            {policy?.suspensionExpiresAt && (
+              <span>Expires: {new Date(policy.suspensionExpiresAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</span>
+            )}
+            {policy?.lastViolation?.reviewNotes && <span>Reviewer Note: {policy.lastViolation.reviewNotes}</span>}
+          </div>
+        </div>
+      )}
+
+      {(execResult?.compileOutput || execError || (execResult?.status && execResult.status !== "COMPLETED" && execResult.status !== "ACCEPTED")) && (
+        <div
+          className="border-t px-4 py-2.5 text-xs space-y-1"
+          style={{ borderColor: palette.border, backgroundColor: palette.editorBg, color: palette.text }}
+        >
+          <div className="font-semibold text-xs">Compiler Suggestions &amp; Diagnostics</div>
+          <div className="text-[11px] space-y-1" style={{ color: palette.muted }}>
+            {(() => {
+              const raw = String(execResult?.compileOutput || execError || consoleText || "");
+              const tips: string[] = [];
+              if (/NoSuchElementException|EOFError/i.test(raw)) {
+                tips.push("Program expected standard input (stdin). Open the Input tab to provide sample inputs before clicking Run.");
+              }
+              if (/expected ['"]?;['"]?|SyntaxError/i.test(raw)) {
+                tips.push("Check syntax, missing semicolons, or unmatched brackets near the reported line.");
+              }
+              if (/ModuleNotFoundError|No module named/i.test(raw)) {
+                tips.push("Verify the imported Python library is supported in Python ML (NumPy, Pandas, Scikit-learn, Matplotlib, Seaborn, SciPy).");
+              }
+              if (execResult?.status === "TIME_LIMIT_EXCEEDED") {
+                tips.push("Execution exceeded the time limit. Check for infinite loops or optimize time complexity.");
+              }
+              if (tips.length === 0 && raw) {
+                tips.push(raw.split("\n").slice(0, 2).join(" • "));
+              }
+              return tips.map((t, idx) => <div key={idx}>• {t}</div>);
+            })()}
+          </div>
+        </div>
+      )}
+
       <div
         className="flex items-center justify-between border-t px-3 py-1 text-[11px]"
         style={{ borderColor: palette.border, backgroundColor: palette.surface, color: palette.muted }}
@@ -1302,7 +1369,9 @@ export function CompilerWorkspacePage() {
         </div>
         <div className="flex items-center gap-3 font-mono">
           <span>
-            Containers: {compilerStatus.activeContainers}/{compilerStatus.maxConcurrentContainers}
+            {compilerStatus.interactiveSupported
+              ? `Containers: ${compilerStatus.activeContainers}/${compilerStatus.maxConcurrentContainers}`
+              : "Judge0 Cloud Batch"}
           </span>
           <span>Ctrl+Enter: Run</span>
           <span>Ctrl+S: Save</span>

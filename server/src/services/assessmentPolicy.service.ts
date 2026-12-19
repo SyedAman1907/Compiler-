@@ -21,6 +21,16 @@ export interface AssessmentPolicy {
   allowDiscussions: boolean;
   violationCount: number;
   isSuspended: boolean;
+  compilerAccessStatus?: "ACTIVE" | "REVIEW_LOCKED" | "SUSPENDED" | "ACTIVE_AFTER_EXPIRY";
+  suspensionStartAt?: string | null;
+  suspensionExpiresAt?: string | null;
+  lastViolation?: {
+    type: string;
+    timestamp: string;
+    reviewStatus: string;
+    reviewNotes?: string | null;
+    reviewedAt?: string | null;
+  } | null;
   remainingSeconds: number | null;
   autoSubmittedAt: string | null;
 }
@@ -33,8 +43,8 @@ async function getAssessmentThresholds() {
     .catch(() => null);
   const val = (row?.value as Record<string, any> | null) || {};
   return {
-    maxLabViolations: Math.max(2, Math.min(5, Number(val.maxLabViolations || 3))),
-    maxContestViolations: Math.max(2, Math.min(5, Number(val.maxContestViolations || 3))),
+    maxLabViolations: Math.max(1, Math.min(5, Number(val.maxLabViolations || 1))),
+    maxContestViolations: Math.max(1, Math.min(5, Number(val.maxContestViolations || 1))),
     gracePeriodMs: Math.max(1000, Math.min(10000, Number(val.gracePeriodMs || 3000))),
   };
 }
@@ -47,11 +57,11 @@ export async function getHodAntiCheatingPolicy() {
   const cVal = (cfg?.value as Record<string, any> | null) || {};
   const pVal = (practice?.value as Record<string, any> | null) || {};
   return {
-    maxLabViolations: Number(cVal.maxLabViolations || 3),
-    maxContestViolations: Number(cVal.maxContestViolations || 3),
+    maxLabViolations: Math.max(1, Math.min(5, Number(cVal.maxLabViolations || 1))),
+    maxContestViolations: Math.max(1, Math.min(5, Number(cVal.maxContestViolations || 1))),
     gracePeriodMs: Number(cVal.gracePeriodMs || 3000),
     practiceStrictEnabled: Boolean(pVal.enabled),
-    practiceMaxViolations: 3,
+    practiceMaxViolations: 1,
     practiceRequireFullscreen: false,
     practiceAllowClipboard: pVal.allowClipboard !== false,
   };
@@ -71,14 +81,14 @@ export async function updateHodAntiCheatingPolicy(
 ) {
   const current = await getHodAntiCheatingPolicy();
   const nextCfg = {
-    maxLabViolations: Math.max(2, Math.min(5, Number(input.maxLabViolations ?? current.maxLabViolations))),
-    maxContestViolations: Math.max(2, Math.min(5, Number(input.maxContestViolations ?? current.maxContestViolations))),
+    maxLabViolations: Math.max(1, Math.min(5, Number(input.maxLabViolations ?? current.maxLabViolations))),
+    maxContestViolations: Math.max(1, Math.min(5, Number(input.maxContestViolations ?? current.maxContestViolations))),
     gracePeriodMs: Math.max(1000, Math.min(10000, Number(input.gracePeriodMs ?? current.gracePeriodMs))),
   };
   const nextPractice = {
     enabled: input.practiceStrictEnabled ?? current.practiceStrictEnabled,
-    maxViolations: Math.max(2, Math.min(5, Number(input.practiceMaxViolations ?? current.practiceMaxViolations))),
-    requireFullscreen: input.practiceRequireFullscreen ?? current.practiceRequireFullscreen,
+    maxViolations: Math.max(1, Math.min(5, Number(input.practiceMaxViolations ?? current.practiceMaxViolations))),
+    requireFullscreen: false,
     allowClipboard: input.practiceAllowClipboard ?? current.practiceAllowClipboard,
     showWatermark: input.practiceStrictEnabled ?? current.practiceStrictEnabled,
   };
@@ -287,7 +297,46 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
             createdAt: { gte: effectiveStart },
           },
         });
-    const maxV = 3;
+    const maxV = 1;
+    const [suspSetting, latestViolation] = await Promise.all([
+      prisma.platformSettings.findUnique({ where: { key: `suspension:${user.id}` } }).catch(() => null),
+      studentProfile
+        ? prisma.violation.findFirst({
+            where: { studentId: studentProfile.id, attemptId: sessionId },
+            orderBy: { createdAt: "desc" },
+            select: { type: true, createdAt: true, reviewStatus: true, reviewNotes: true, reviewedAt: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const suspVal = (suspSetting?.value as Record<string, any> | null) || null;
+    let compilerAccessStatus: "ACTIVE" | "REVIEW_LOCKED" | "SUSPENDED" | "ACTIVE_AFTER_EXPIRY" = "ACTIVE";
+    let suspensionStartAt: string | null = null;
+    let suspensionExpiresAt: string | null = null;
+    let activeSuspended = vCount >= maxV;
+
+    if (suspVal?.expiresAt) {
+      const expMs = new Date(suspVal.expiresAt).getTime();
+      if (Date.now() < expMs) {
+        compilerAccessStatus = "SUSPENDED";
+        suspensionStartAt = suspVal.suspendedAt || null;
+        suspensionExpiresAt = suspVal.expiresAt;
+        activeSuspended = true;
+      } else {
+        await Promise.all([
+          prisma.platformSettings.delete({ where: { key: `suspension:${user.id}` } }).catch(() => {}),
+          prisma.user.update({ where: { id: user.id }, data: { isSuspended: false, suspensionReason: null } }).catch(() => {}),
+          prisma.auditLog.create({
+            data: { actorId: user.id, action: "SUSPENSION_EXPIRED", resource: "User", resourceId: user.id },
+          }).catch(() => {}),
+        ]);
+        compilerAccessStatus = "ACTIVE_AFTER_EXPIRY";
+        activeSuspended = false;
+      }
+    } else if (vCount >= maxV) {
+      compilerAccessStatus = "REVIEW_LOCKED";
+    }
+
     return {
       ...practiceDefault,
       sessionId,
@@ -299,7 +348,19 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       showWatermark: Boolean(pVal.showWatermark),
       allowAi: false,
       violationCount: vCount,
-      isSuspended: vCount >= maxV,
+      isSuspended: activeSuspended,
+      compilerAccessStatus,
+      suspensionStartAt,
+      suspensionExpiresAt,
+      lastViolation: latestViolation
+        ? {
+            type: latestViolation.type,
+            timestamp: latestViolation.createdAt.toISOString(),
+            reviewStatus: latestViolation.reviewStatus,
+            reviewNotes: latestViolation.reviewNotes,
+            reviewedAt: latestViolation.reviewedAt?.toISOString() || null,
+          }
+        : null,
     };
   }
 
@@ -309,8 +370,14 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
 export async function assertAssessmentNotLocked(userId: string): Promise<void> {
   const policy = await getActiveAssessmentPolicy(userId);
   if (policy.isSuspended) {
+    if (policy.compilerAccessStatus === "SUSPENDED" && policy.suspensionExpiresAt) {
+      throw new ApiError(
+        `COMPILER ACCESS SUSPENDED — Expires at ${new Date(policy.suspensionExpiresAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST.`,
+        403
+      );
+    }
     throw new ApiError(
-      `Session locked ${policy.violationCount}/${policy.maxViolations || 3}: Contact your faculty or HOD.`,
+      `ANTI-CHEATING VIOLATION DETECTED (${policy.violationCount}/${policy.maxViolations || 1}) — Temporarily locked pending faculty/HOD review.`,
       403
     );
   }
@@ -660,43 +727,98 @@ export async function reviewViolationRecord(
   actorId: string,
   input: { action: "DISMISS" | "CONFIRM"; notes?: string }
 ) {
-  const v = await prisma.violation.findUnique({ where: { id: violationId } });
-  if (!v) throw new ApiError("Violation not found", 404);
-
-  const nextStatus = input.action === "DISMISS" ? "DISMISSED" : "CONFIRMED";
-  const updated = await prisma.violation.update({
-    where: { id: violationId },
-    data: {
-      reviewStatus: nextStatus as any,
-      reviewedBy: actorId,
-      reviewedAt: new Date(),
-      reviewNotes: input.notes || null,
-    },
-  });
-
-  // If dismissing a previously non-dismissed violation, decrement participant counter safely
-  if (input.action === "DISMISS" && v.reviewStatus !== "DISMISSED") {
-    if (v.labScheduleId) {
-      await prisma.labParticipant.updateMany({
-        where: { labScheduleId: v.labScheduleId, studentId: v.studentId, violationCount: { gt: 0 } },
-        data: { violationCount: { decrement: 1 } },
-      });
-    } else if (v.contestId && v.attemptId) {
-      await prisma.contestRegistration.updateMany({
-        where: { id: v.attemptId, violationCount: { gt: 0 } },
-        data: { violationCount: { decrement: 1 } },
-      });
-    }
+  if (!input.notes?.trim()) {
+    throw new ApiError("Mandatory review reason is required.", 400);
   }
 
-  await prisma.auditLog.create({
-    data: {
-      actorId,
-      action: `VIOLATION_${nextStatus}`,
-      resource: "Violation",
-      resourceId: violationId,
-      details: { notes: input.notes || null },
-    },
+  const now = new Date();
+  const reason = input.notes.trim();
+  const nextStatus = input.action === "DISMISS" ? "DISMISSED" : "CONFIRMED";
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const v = await tx.violation.findUnique({
+      where: { id: violationId },
+      include: { student: { select: { userId: true } } },
+    });
+    if (!v) throw new ApiError("Violation not found", 404);
+    if (v.reviewStatus !== "PENDING") {
+      throw new ApiError(`Violation decision already finalized (${v.reviewStatus}).`, 409);
+    }
+
+    const saved = await tx.violation.update({
+      where: { id: violationId },
+      data: {
+        reviewStatus: nextStatus as any,
+        reviewedBy: actorId,
+        reviewedAt: now,
+        reviewNotes: reason,
+      },
+    });
+
+    const studentUserId = v.student?.userId;
+
+    if (input.action === "CONFIRM" && studentUserId) {
+      const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+      await tx.platformSettings.upsert({
+        where: { key: `suspension:${studentUserId}` },
+        create: {
+          key: `suspension:${studentUserId}`,
+          value: {
+            violationId,
+            approvedBy: actorId,
+            reason,
+            suspendedAt: now.toISOString(),
+            expiresAt: expiresAt.toISOString(),
+          },
+          updatedBy: actorId,
+        },
+        update: {
+          value: {
+            violationId,
+            approvedBy: actorId,
+            reason,
+            suspendedAt: now.toISOString(),
+            expiresAt: expiresAt.toISOString(),
+          },
+          updatedBy: actorId,
+        },
+      });
+      await tx.user.update({
+        where: { id: studentUserId },
+        data: {
+          isSuspended: true,
+          suspendedAt: now,
+          suspendedBy: actorId,
+          suspensionReason: reason,
+        },
+      });
+    }
+
+    if (input.action === "DISMISS") {
+      if (v.labScheduleId) {
+        await tx.labParticipant.updateMany({
+          where: { labScheduleId: v.labScheduleId, studentId: v.studentId },
+          data: { isSuspended: false, violationCount: 0, suspensionReason: null, suspensionAt: null },
+        });
+      } else if (v.contestId && v.attemptId) {
+        await tx.contestRegistration.updateMany({
+          where: { id: v.attemptId },
+          data: { isSuspended: false, violationCount: 0, suspensionReason: null, suspensionAt: null },
+        });
+      }
+    }
+
+    await tx.auditLog.create({
+      data: {
+        actorId,
+        action: input.action === "CONFIRM" ? "VIOLATION_APPROVED_24H" : "VIOLATION_DENIED",
+        resource: "Violation",
+        resourceId: violationId,
+        details: { reason, studentUserId },
+      },
+    });
+
+    return saved;
   });
 
   return updated;
