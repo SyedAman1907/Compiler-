@@ -48,6 +48,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { PageSkeleton } from "@/components/skeletons/Skeletons";
+import { StudentFeedbackModal } from "@/components/StudentFeedbackModal";
 
 interface NavItem {
   label: string;
@@ -459,6 +460,7 @@ export function AppShell() {
               <Outlet />
             </Suspense>
           </ErrorBoundary>
+          <StudentFeedbackModal />
         </main>
       </div>
     </div>

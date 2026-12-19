@@ -2,6 +2,7 @@ import { Server as IOServer, Socket } from "socket.io";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env";
 import { logger } from "../lib/logger";
+import { setE2bCompilerIo } from "../services/compiler/e2b.provider";
 
 export interface AuthenticatedSocket extends Socket {
   user?: {
@@ -12,6 +13,7 @@ export interface AuthenticatedSocket extends Socket {
 }
 
 export function socketHandler(io: IOServer): void {
+  setE2bCompilerIo(io);
   io.use(async (socket: AuthenticatedSocket, next) => {
     const token = socket.handshake.auth.token || socket.handshake.query.token;
     if (!token) {
@@ -74,6 +76,18 @@ export function socketHandler(io: IOServer): void {
 
     socket.on("leave:room", (roomId: string) => {
       socket.leave(`room:${roomId}`);
+    });
+
+    socket.on("compiler:join", (sessionId: string) => {
+      if (typeof sessionId === "string" && sessionId.trim()) {
+        socket.join(`compiler:session:${sessionId.trim()}`);
+      }
+    });
+
+    socket.on("compiler:leave", (sessionId: string) => {
+      if (typeof sessionId === "string" && sessionId.trim()) {
+        socket.leave(`compiler:session:${sessionId.trim()}`);
+      }
     });
 
     socket.on("disconnect", () => {

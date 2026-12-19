@@ -1,0 +1,418 @@
+import crypto from "crypto";
+import { Language, SubmissionStatus } from "@prisma/client";
+import type { Server as IOServer } from "socket.io";
+import { ApiError } from "../../middleware/error";
+import { logger } from "../../lib/logger";
+import type {
+  CodeExecutionProvider,
+  ExecutionOutcome,
+  ExecutionRequest,
+  ProviderHealth,
+} from "./provider";
+
+const SUPPORTED_LANGUAGES = ["c", "c++", "java", "python", "javascript"];
+
+function getE2bApiKey(): string {
+  return (process.env.E2B_API_KEY || "").trim();
+}
+
+function getMaxConcurrentSessions(): number {
+  const n = Number(process.env.COMPILER_MAX_CONCURRENT_SESSIONS || 25);
+  return Number.isFinite(n) && n > 0 ? n : 25;
+}
+
+function getSessionTimeoutMs(): number {
+  const n = Number(process.env.COMPILER_SESSION_TIMEOUT_MS || 120_000);
+  return Number.isFinite(n) && n >= 10_000 ? n : 120_000;
+}
+
+function getMaxOutputBytes(): number {
+  const n = Number(process.env.COMPILER_MAX_OUTPUT_BYTES || 65_536);
+  return Number.isFinite(n) && n >= 4096 ? n : 65_536;
+}
+
+interface E2bInteractiveChunk {
+  seq: number;
+  stream: "stdout" | "stderr";
+  text: string;
+}
+
+interface E2bInteractiveSession {
+  sessionId: string;
+  userId: string;
+  language: Language;
+  sandbox: any;
+  ptyHandle: any;
+  status: "RUNNING" | "COMPLETED" | "RUNTIME_ERROR" | "TIMED_OUT" | "STOPPED";
+  chunks: E2bInteractiveChunk[];
+  outputBytes: number;
+  exitCode: number | null;
+  startedAt: number;
+  timeoutTimer: NodeJS.Timeout;
+}
+
+const activeSessions = new Map<string, E2bInteractiveSession>();
+let socketIoRef: IOServer | null = null;
+
+export function setE2bCompilerIo(io: IOServer | null) {
+  socketIoRef = io;
+}
+
+function buildSourceAndCommand(language: Language, code: string): {
+  filename: string;
+  compileCmd?: string;
+  runCmd: string;
+} {
+  switch (language) {
+    case Language.C:
+      return {
+        filename: "main.c",
+        compileCmd: "gcc main.c -O2 -lm -o main",
+        runCmd: "stdbuf -o0 -e0 ./main",
+      };
+    case Language.CPP:
+      return {
+        filename: "main.cpp",
+        compileCmd: "g++ main.cpp -std=c++17 -O2 -o main",
+        runCmd: "stdbuf -o0 -e0 ./main",
+      };
+    case Language.JAVA: {
+      const match = code.match(/public\s+class\s+([A-Za-z_][A-Za-z0-9_]*)/);
+      const className = match?.[1] || "Main";
+      return {
+        filename: `${className}.java`,
+        compileCmd: `javac ${className}.java`,
+        runCmd: `java ${className}`,
+      };
+    }
+    case Language.JAVASCRIPT:
+      return {
+        filename: "main.js",
+        runCmd: "node main.js",
+      };
+    case Language.PYTHON:
+    default:
+      return {
+        filename: "main.py",
+        runCmd: "python3 -u main.py",
+      };
+  }
+}
+
+async function loadE2bSandboxClass(): Promise<any> {
+  const mod: any = await import("e2b");
+  return mod.Sandbox || mod.default?.Sandbox || mod.default;
+}
+
+export class E2bCompilerProvider implements CodeExecutionProvider {
+  readonly name = "e2b" as const;
+
+  isConfigured(): boolean {
+    return (
+      getE2bApiKey().length > 0 &&
+      process.env.INTERACTIVE_EXECUTION_ENABLED !== "false"
+    );
+  }
+
+  async healthCheck(): Promise<ProviderHealth> {
+    const configured = this.isConfigured();
+    if (!configured) {
+      return {
+        healthy: false,
+        provider: "e2b",
+        configured: false,
+        languages: SUPPORTED_LANGUAGES,
+        executionEnabled: false,
+        activeContainers: activeSessions.size,
+        maxConcurrentContainers: getMaxConcurrentSessions(),
+        interactiveSupported: false,
+        statusLabel: "E2B Not Configured",
+        message: "E2B_API_KEY is not configured.",
+      };
+    }
+    return {
+      healthy: true,
+      provider: "e2b",
+      configured: true,
+      languages: SUPPORTED_LANGUAGES,
+      executionEnabled: process.env.COMPILER_EXECUTION_ENABLED !== "false",
+      activeContainers: activeSessions.size,
+      maxConcurrentContainers: getMaxConcurrentSessions(),
+      interactiveSupported: true,
+      statusLabel: "Compiler Online (E2B Interactive PTY)",
+      message: "E2B interactive PTY sandbox ready.",
+    };
+  }
+
+  async execute(req: ExecutionRequest): Promise<ExecutionOutcome> {
+    if (!this.isConfigured()) {
+      throw new ApiError("E2B sandbox is not configured.", 503);
+    }
+    const Sandbox = await loadE2bSandboxClass();
+    const template = (process.env.E2B_TEMPLATE || "base").trim();
+    const timeoutMs = Math.min(req.timeoutMs || 15_000, getSessionTimeoutMs());
+    const started = Date.now();
+    const sandbox = await Sandbox.create(template, {
+      apiKey: getE2bApiKey(),
+      timeoutMs: timeoutMs + 10_000,
+    });
+    try {
+      const { filename, compileCmd, runCmd } = buildSourceAndCommand(req.language, req.code);
+      await sandbox.files.write(`/home/user/${filename}`, req.code);
+
+      if (compileCmd) {
+        const comp = await sandbox.commands.run(compileCmd, {
+          cwd: "/home/user",
+          timeoutMs: 15_000,
+        });
+        if (comp.exitCode !== 0) {
+          return {
+            provider: "e2b",
+            image: `e2b:${template}`,
+            status: SubmissionStatus.COMPILATION_ERROR,
+            stdout: "",
+            stderr: comp.stderr || "",
+            compileOutput: comp.stderr || comp.stdout || "Compilation failed",
+            exitCode: comp.exitCode,
+            timedOut: false,
+            executionTimeMs: Date.now() - started,
+            memoryUsedKb: 0,
+          };
+        }
+      }
+
+      const cmd = req.stdin
+        ? `printf %s ${JSON.stringify(req.stdin)} | ${runCmd}`
+        : runCmd;
+      const runRes = await sandbox.commands.run(cmd, {
+        cwd: "/home/user",
+        timeoutMs,
+      });
+
+      return {
+        provider: "e2b",
+        image: `e2b:${template}`,
+        status:
+          runRes.exitCode === 0
+            ? SubmissionStatus.ACCEPTED
+            : SubmissionStatus.RUNTIME_ERROR,
+        stdout: (runRes.stdout || "").slice(0, getMaxOutputBytes()),
+        stderr: (runRes.stderr || "").slice(0, getMaxOutputBytes()),
+        compileOutput: null,
+        exitCode: runRes.exitCode ?? 0,
+        timedOut: false,
+        executionTimeMs: Date.now() - started,
+        memoryUsedKb: 0,
+      };
+    } catch (err: any) {
+      const isTimeout = /timeout/i.test(String(err?.message || ""));
+      return {
+        provider: "e2b",
+        image: `e2b:${template}`,
+        status: isTimeout
+          ? SubmissionStatus.TIME_LIMIT_EXCEEDED
+          : SubmissionStatus.RUNTIME_ERROR,
+        stdout: "",
+        stderr: err?.message || "Sandbox execution error",
+        compileOutput: null,
+        exitCode: 1,
+        timedOut: isTimeout,
+        executionTimeMs: Date.now() - started,
+        memoryUsedKb: 0,
+      };
+    } finally {
+      await sandbox.kill().catch(() => undefined);
+    }
+  }
+
+  async startInteractiveSession(params: {
+    userId: string;
+    language: Language;
+    code: string;
+  }) {
+    if (!this.isConfigured()) {
+      throw new ApiError("E2B_API_KEY is not configured for interactive execution.", 503);
+    }
+    if (activeSessions.size >= getMaxConcurrentSessions()) {
+      throw new ApiError(
+        `Interactive sandbox capacity reached (${getMaxConcurrentSessions()} concurrent sessions). Please retry shortly.`,
+        429
+      );
+    }
+
+    const Sandbox = await loadE2bSandboxClass();
+    const template = (process.env.E2B_TEMPLATE || "base").trim();
+    const timeoutMs = getSessionTimeoutMs();
+    const sandbox = await Sandbox.create(template, {
+      apiKey: getE2bApiKey(),
+      timeoutMs: timeoutMs + 15_000,
+    });
+
+    const { filename, compileCmd, runCmd } = buildSourceAndCommand(params.language, params.code);
+    try {
+      await sandbox.files.write(`/home/user/${filename}`, params.code);
+      if (compileCmd) {
+        const comp = await sandbox.commands.run(compileCmd, {
+          cwd: "/home/user",
+          timeoutMs: 15_000,
+        });
+        if (comp.exitCode !== 0) {
+          await sandbox.kill().catch(() => undefined);
+          return {
+            sessionId: null,
+            status: "COMPILATION_ERROR",
+            compileOutput: comp.stderr || comp.stdout || "Compilation failed",
+            chunks: [],
+            nextCursor: 0,
+            exitCode: comp.exitCode,
+          };
+        }
+      }
+
+      const sessionId = crypto.randomUUID();
+      const session: E2bInteractiveSession = {
+        sessionId,
+        userId: params.userId,
+        language: params.language,
+        sandbox,
+        ptyHandle: null,
+        status: "RUNNING",
+        chunks: [],
+        outputBytes: 0,
+        exitCode: null,
+        startedAt: Date.now(),
+        timeoutTimer: setTimeout(() => {
+          void this.terminateSession(sessionId, "TIMED_OUT");
+        }, timeoutMs),
+      };
+      session.timeoutTimer.unref?.();
+      activeSessions.set(sessionId, session);
+
+      const pushChunk = (stream: "stdout" | "stderr", text: string) => {
+        if (!text) return;
+        const maxBytes = getMaxOutputBytes();
+        if (session.outputBytes >= maxBytes) return;
+        const clipped = text.slice(0, maxBytes - session.outputBytes);
+        session.outputBytes += Buffer.byteLength(clipped, "utf8");
+        const chunk: E2bInteractiveChunk = {
+          seq: session.chunks.length,
+          stream,
+          text: clipped,
+        };
+        session.chunks.push(chunk);
+        socketIoRef?.to(`compiler:session:${sessionId}`).emit("compiler:output", {
+          sessionId,
+          chunk,
+          nextCursor: session.chunks.length,
+        });
+      };
+
+      const pty = await sandbox.pty.create({
+        cols: 120,
+        rows: 32,
+        cwd: "/home/user",
+        timeoutMs,
+        onData: (data: Uint8Array) => {
+          pushChunk("stdout", Buffer.from(data).toString("utf8"));
+        },
+      });
+      session.ptyHandle = pty;
+
+      await sandbox.pty.sendInput(
+        pty.pid,
+        Buffer.from(`cd /home/user && ${runCmd}; echo ""; exit $?\n`, "utf8")
+      );
+
+      pty.wait?.()
+        .then((res: any) => {
+          session.exitCode = typeof res?.exitCode === "number" ? res.exitCode : 0;
+          if (session.status === "RUNNING") {
+            session.status = session.exitCode === 0 ? "COMPLETED" : "RUNTIME_ERROR";
+          }
+          socketIoRef?.to(`compiler:session:${sessionId}`).emit("compiler:exit", {
+            sessionId,
+            status: session.status,
+            exitCode: session.exitCode,
+            executionTimeMs: Date.now() - session.startedAt,
+          });
+        })
+        .catch(() => {
+          if (session.status === "RUNNING") {
+            session.status = "RUNTIME_ERROR";
+          }
+        })
+        .finally(() => {
+          setTimeout(() => {
+            void this.terminateSession(sessionId, session.status);
+          }, 15_000).unref?.();
+        });
+
+      return {
+        sessionId,
+        status: "RUNNING",
+        compileOutput: null,
+        chunks: [],
+        nextCursor: 0,
+        exitCode: null,
+      };
+    } catch (err) {
+      await sandbox.kill().catch(() => undefined);
+      throw err;
+    }
+  }
+
+  getSessionOutput(sessionId: string, userId: string, cursor = 0) {
+    const session = activeSessions.get(sessionId);
+    if (!session || session.userId !== userId) {
+      throw new ApiError("Interactive session not found or expired", 404);
+    }
+    const safeCursor = Math.max(0, Math.min(cursor, session.chunks.length));
+    return {
+      sessionId,
+      status: session.status,
+      chunks: session.chunks.slice(safeCursor),
+      nextCursor: session.chunks.length,
+      exitCode: session.exitCode,
+      executionTimeMs: Date.now() - session.startedAt,
+    };
+  }
+
+  async sendSessionStdin(sessionId: string, userId: string, input: string, eof = false) {
+    const session = activeSessions.get(sessionId);
+    if (!session || session.userId !== userId) {
+      throw new ApiError("Interactive session not found or expired", 404);
+    }
+    if (session.status !== "RUNNING" || !session.ptyHandle) {
+      throw new ApiError("Interactive process is no longer running", 409);
+    }
+    const payload = eof ? `${input}\x04` : input;
+    await session.sandbox.pty.sendInput(
+      session.ptyHandle.pid,
+      Buffer.from(payload, "utf8")
+    );
+    return { sent: true };
+  }
+
+  async terminateSession(
+    sessionId: string,
+    finalStatus: E2bInteractiveSession["status"] = "STOPPED"
+  ) {
+    const session = activeSessions.get(sessionId);
+    if (!session) return;
+    clearTimeout(session.timeoutTimer);
+    if (session.status === "RUNNING") {
+      session.status = finalStatus;
+    }
+    try {
+      await session.sandbox.kill();
+    } catch (err) {
+      logger.warn("[E2B] Failed to kill sandbox", {
+        sessionId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    activeSessions.delete(sessionId);
+  }
+}
+
+export const e2bCompiler = new E2bCompilerProvider();

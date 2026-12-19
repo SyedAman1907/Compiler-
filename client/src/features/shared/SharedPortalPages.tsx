@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Award, Bell, Bookmark, CheckCheck, MessageSquare, Trophy } from "lucide-react";
@@ -166,10 +167,19 @@ export function AcademicLeaderboardPage() {
 }
 
 export function CommunityLeaderboardPage() {
+  const [tab, setTab] = useState<"leetcode" | "contests" | "community">("leetcode");
+  const [page, setPage] = useState(1);
+
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["community-leaderboard"],
+    queryKey: ["community-leaderboard-tabs", tab, page],
     queryFn: async () => {
-      const res = await api.get("/forum/leaderboard");
+      const endpoint =
+        tab === "leetcode"
+          ? `/portal/leaderboard/leetcode?page=${page}&limit=25`
+          : tab === "contests"
+          ? `/portal/leaderboard/contests?page=${page}&limit=25`
+          : `/portal/leaderboard/community?page=${page}&limit=25`;
+      const res = await api.get(endpoint);
       return res.data.data;
     },
   });
@@ -179,16 +189,19 @@ export function CommunityLeaderboardPage() {
     return <ErrorState title="Failed to load community leaderboard" onRetry={() => refetch()} />;
   }
 
+  const entries = data.entries || [];
+  const pagination = data.pagination || { page: 1, totalPages: 1, total: entries.length };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
             <Award className="h-5 w-5 text-accent" />
-            Community Contribution Leaderboard
+            Community &amp; Coding Leaderboards
           </h1>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Points earned from helpful discussions, accepted answers, and faculty-verified solutions (separate from lab marks)
+            LeetCode public profile rankings, completed contest standings, and discussion contributions (separate from lab marks)
           </p>
         </div>
         <Button asChild variant="outline" size="sm">
@@ -196,38 +209,106 @@ export function CommunityLeaderboardPage() {
         </Button>
       </div>
 
-      {data.myEntry && (
-        <div className="rounded-md border border-accent/40 bg-accent/10 p-4 flex items-center justify-between text-sm">
-          <div>
-            <p className="font-semibold">Your Community Position</p>
-            <p className="text-xs text-muted-foreground">
-              {data.myEntry.fullName} {data.myEntry.registrationNumber ? `(${data.myEntry.registrationNumber})` : ""}
-            </p>
-          </div>
-          <div className="text-right">
-            <p className="text-lg font-bold">Rank #{data.myEntry.rank}</p>
-            <p className="text-xs font-medium">{data.myEntry.points} points</p>
-          </div>
-        </div>
+      <div className="flex flex-wrap items-center gap-2 border-b pb-2">
+        {(
+          [
+            { id: "leetcode", label: "LeetCode Leaderboard" },
+            { id: "contests", label: "Contest Leaderboard" },
+            { id: "community", label: "Community Contributions" },
+          ] as const
+        ).map((t) => (
+          <Button
+            key={t.id}
+            size="sm"
+            variant={tab === t.id ? "default" : "outline"}
+            onClick={() => {
+              setTab(t.id);
+              setPage(1);
+            }}
+          >
+            {t.label}
+          </Button>
+        ))}
+      </div>
+
+      {tab === "leetcode" && (
+        <DataTable
+          columns={[
+            { key: "rank", header: "Rank", render: (r: any) => <span className="font-bold">#{r.rank}</span> },
+            { key: "reg", header: "Reg. No", render: (r: any) => <span className="font-mono text-xs">{r.registrationNumber || "-"}</span> },
+            { key: "name", header: "Student", render: (r: any) => r.studentName },
+            { key: "sec", header: "Section", render: (r: any) => r.section },
+            {
+              key: "lc",
+              header: "LeetCode",
+              render: (r: any) =>
+                r.linked ? (
+                  <span className="font-mono text-xs text-[#FF6D24]">@{r.leetcodeUsername}</span>
+                ) : (
+                  <span className="text-xs text-muted-foreground">Not Linked</span>
+                ),
+            },
+            { key: "emh", header: "E / M / H", render: (r: any) => <span className="font-mono text-xs">{r.easySolved} / {r.mediumSolved} / {r.hardSolved}</span> },
+            { key: "total", header: "Total", render: (r: any) => r.totalSolved },
+            { key: "pts", header: "Points", render: (r: any) => <span className="font-semibold">{r.codingPoints}</span> },
+            { key: "rating", header: "Rating", render: (r: any) => r.contestRating ?? "—" },
+          ]}
+          data={entries}
+          rowKey={(r: any) => r.studentId}
+          emptyTitle="No students found"
+          emptyDescription="Official students will appear here once enrolled."
+        />
       )}
 
-      <DataTable
-        columns={[
-          { key: "rank", header: "Rank", render: (r: any) => <span className="font-bold">#{r.rank}</span> },
-          {
-            key: "reg",
-            header: "Registration No",
-            render: (r: any) => <span className="font-mono text-xs">{r.registrationNumber || "-"}</span>,
-          },
-          { key: "name", header: "Contributor", render: (r: any) => r.fullName },
-          { key: "role", header: "Role", render: (r: any) => <StatusBadge label={r.role} /> },
-          { key: "points", header: "Points", render: (r: any) => <span className="font-semibold">{r.points}</span> },
-        ]}
-        data={data.top || []}
-        rowKey={(r: any) => r.userId}
-        emptyTitle="No community points recorded yet"
-        emptyDescription="Start asking doubts, sharing solution approaches, and answering questions to earn community points."
-      />
+      {tab === "contests" && (
+        <DataTable
+          columns={[
+            { key: "rank", header: "Rank", render: (r: any) => <span className="font-bold">#{r.rank}</span> },
+            { key: "reg", header: "Reg. No", render: (r: any) => <span className="font-mono text-xs">{r.registrationNumber || "-"}</span> },
+            { key: "name", header: "Student", render: (r: any) => r.studentName },
+            { key: "part", header: "Contests", render: (r: any) => r.contestsParticipated },
+            { key: "pts", header: "Total Points", render: (r: any) => <span className="font-semibold">{r.totalContestPoints}</span> },
+            { key: "best", header: "Best Rank", render: (r: any) => r.bestRank ?? "—" },
+            { key: "avg", header: "Avg Score", render: (r: any) => r.avgPerformance },
+          ]}
+          data={entries}
+          rowKey={(r: any) => r.studentId}
+          emptyTitle="No contest standings yet"
+          emptyDescription="Completed contest standings appear here automatically."
+        />
+      )}
+
+      {tab === "community" && (
+        <DataTable
+          columns={[
+            { key: "rank", header: "Rank", render: (r: any) => <span className="font-bold">#{r.rank}</span> },
+            { key: "reg", header: "Reg. No", render: (r: any) => <span className="font-mono text-xs">{r.registrationNumber || "-"}</span> },
+            { key: "name", header: "Student", render: (r: any) => r.studentName },
+            { key: "topics", header: "Topics", render: (r: any) => r.topicsPosted },
+            { key: "answers", header: "Answers", render: (r: any) => r.answersPosted },
+            { key: "accepted", header: "Accepted", render: (r: any) => r.acceptedAnswers },
+            { key: "pts", header: "Contribution Points", render: (r: any) => <span className="font-semibold">{r.contributionPoints}</span> },
+          ]}
+          data={entries}
+          rowKey={(r: any) => r.studentId}
+          emptyTitle="No community contributions yet"
+          emptyDescription="Ask questions and submit verified answers in Discussions."
+        />
+      )}
+
+      <div className="flex items-center justify-between text-xs text-muted-foreground pt-2">
+        <span>
+          Page {pagination.page} of {pagination.totalPages} ({pagination.total} official students)
+        </span>
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
+            Previous
+          </Button>
+          <Button size="sm" variant="outline" disabled={page >= pagination.totalPages} onClick={() => setPage((p) => p + 1)}>
+            Next
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

@@ -41,6 +41,30 @@ import {
   getHodAntiCheatingPolicy,
   updateHodAntiCheatingPolicy,
 } from "../services/assessmentPolicy.service";
+import {
+  checkInStudentToLab,
+  correctAttendanceRecord,
+  createHodLabSchedule,
+  generateFeedbackExportBuffer,
+  getFacultyFeedbackDashboard,
+  getHodFeedbackDashboard,
+  getHodLabScheduleOptions,
+  getPendingStudentFeedback,
+  listHodLabSchedules,
+  submitStudentLabFeedback,
+  updateLabScheduleStatus,
+} from "../services/labFeedbackAttendance.service";
+import {
+  getCommunityContributionsTab,
+  getContestLeaderboardTab,
+  getLeetCodeLeaderboard,
+  getLeetCodeScoringConfig,
+  getStudentCodingProfile,
+  linkStudentLeetCodeProfile,
+  syncSingleCodingProfile,
+  unlinkStudentLeetCodeProfile,
+  updateLeetCodeScoringConfig,
+} from "../services/leetcodeSync.service";
 
 export async function studentDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
@@ -520,6 +544,214 @@ export async function getHodAntiCheatingPolicyHandler(_req: AuthRequest, res: Re
 export async function updateHodAntiCheatingPolicyHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const data = await updateHodAntiCheatingPolicy(req.user!.id, req.body || {});
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodLabScheduleOptionsHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodLabScheduleOptions();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listHodLabSchedulesHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await listHodLabSchedules({
+      status: req.query.status as string | undefined,
+      sectionId: req.query.sectionId as string | undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createHodLabScheduleHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await createHodLabSchedule(req.user!.id, req.body || {});
+    res.status(201).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateHodLabScheduleStatusHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await updateLabScheduleStatus(req.params.scheduleId, req.user!.id, req.body?.status);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getStudentPendingFeedbackHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getPendingStudentFeedback(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function studentLabCheckInHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await checkInStudentToLab(req.user!.id, req.params.scheduleId);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function submitStudentFeedbackHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await submitStudentLabFeedback(req.user!.id, req.body || {});
+    res.status(201).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function correctAttendanceHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await correctAttendanceRecord(
+      req.user!.id,
+      req.params.attendanceId,
+      req.body?.status,
+      req.body?.reason
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function facultyFeedbackDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getFacultyFeedbackDashboard(req.user!.id, {
+      labScheduleId: req.query.labScheduleId as string | undefined,
+      sectionId: req.query.sectionId as string | undefined,
+      groupName: req.query.groupName as string | undefined,
+      date: req.query.date as string | undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodFeedbackDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodFeedbackDashboard({
+      facultyId: req.query.facultyId as string | undefined,
+      sectionId: req.query.sectionId as string | undefined,
+      subjectId: req.query.subjectId as string | undefined,
+      groupName: req.query.groupName as string | undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function exportFeedbackReportHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const rawFormat = String(req.query.format || "pdf").toLowerCase();
+    const format = rawFormat === "csv" ? "csv" : rawFormat === "xlsx" ? "xlsx" : "pdf";
+    const file = await generateFeedbackExportBuffer({
+      role: req.user!.role as "FACULTY" | "ADMIN" | "SUPER_ADMIN",
+      userId: req.user!.id,
+      format,
+    });
+    res.setHeader("Content-Type", file.contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${file.filename}"`);
+    res.send(file.buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getStudentCodingProfileHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getStudentCodingProfile(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function linkStudentLeetCodeHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await linkStudentLeetCodeProfile(req.user!.id, req.body?.usernameOrUrl || req.body?.username || "");
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function syncStudentLeetCodeHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const profile = await getStudentCodingProfile(req.user!.id);
+    if (!profile) throw new ApiError("No LeetCode profile linked yet", 404);
+    const data = await syncSingleCodingProfile(profile.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function unlinkStudentLeetCodeHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await unlinkStudentLeetCodeProfile(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function leetCodeLeaderboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getLeetCodeLeaderboard(Number(req.query.page || 1), Number(req.query.limit || 25));
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function contestLeaderboardTabHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getContestLeaderboardTab(Number(req.query.page || 1), Number(req.query.limit || 25));
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function communityContributionsTabHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getCommunityContributionsTab(Number(req.query.page || 1), Number(req.query.limit || 25));
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getHodLeetCodeScoringHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getLeetCodeScoringConfig();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function updateHodLeetCodeScoringHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await updateLeetCodeScoringConfig(req.user!.id, req.body || {});
     res.json({ success: true, data });
   } catch (err) {
     next(err);

@@ -15,7 +15,7 @@ export interface ExecutionArtifact {
 }
 
 export interface ExecutionOutcome {
-  provider: "docker" | "judge0";
+  provider: "docker" | "judge0" | "e2b";
   image?: string;
   status: SubmissionStatus;
   stdout: string;
@@ -30,7 +30,7 @@ export interface ExecutionOutcome {
 
 export interface ProviderHealth {
   healthy: boolean;
-  provider: "docker" | "judge0";
+  provider: "docker" | "judge0" | "e2b";
   configured: boolean;
   languages: string[];
   message?: string;
@@ -45,7 +45,7 @@ export interface ProviderHealth {
 }
 
 export interface CodeExecutionProvider {
-  readonly name: "docker" | "judge0";
+  readonly name: "docker" | "judge0" | "e2b";
   isConfigured(): boolean;
   healthCheck(): Promise<ProviderHealth>;
   execute(req: ExecutionRequest): Promise<ExecutionOutcome>;

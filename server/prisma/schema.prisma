@@ -248,6 +248,7 @@ model StudentProfile {
   labScores           LabScore[]
   attendance          Attendance[]
   labParticipants     LabParticipant[]
+  codingProfile       CodingProfile?
 
   @@index([userId])
   @@index([registrationNumber])
@@ -1954,6 +1955,8 @@ model NotificationPreference {
 enum LabSessionStatus {
   SCHEDULED
   ACTIVE
+  ONGOING
+  FEEDBACK_OPEN
   COMPLETED
   CANCELLED
   SUSPENDED
@@ -2233,8 +2236,12 @@ model LabSchedule {
   // Scheduling (all UTC)
   scheduledStartAt DateTime
   scheduledEndAt   DateTime
+  feedbackOpensAt  DateTime?
+  feedbackClosesAt DateTime?
   durationMinutes  Int
   timezone         String   @default("Asia/Kolkata")
+  groupName        String?
+  attendancePolicy String   @default("FEEDBACK_MARKED")
 
   // Configuration
   maxMarks                     Int      @default(100)
@@ -2452,19 +2459,24 @@ model FeedbackForm {
 }
 
 model FeedbackResponse {
-  id             String   @id @default(uuid()) @db.Uuid
-  feedbackFormId String   @db.Uuid
-  studentId      String   @db.Uuid
-  ratings        Json? // { "clarity": 4, "difficulty": 3, ... }
-  comments       String?
-  isAnonymous    Boolean  @default(false)
-  submittedAt    DateTime @default(now())
+  id              String   @id @default(uuid()) @db.Uuid
+  feedbackFormId  String   @db.Uuid
+  labScheduleId   String?  @db.Uuid
+  studentId       String   @db.Uuid
+  ratings         Json? // { "facultyExplanation": 5, "conceptUnderstanding": 5, "difficulty": 3, "compilerExperience": 5, "labInfrastructure": 5 }
+  taskCompletion  String? // COMPLETED, PARTIAL, INCOMPLETE
+  technicalIssues String?
+  comments        String?
+  isAnonymous     Boolean  @default(false)
+  submittedAt     DateTime @default(now())
 
   feedbackForm FeedbackForm   @relation(fields: [feedbackFormId], references: [id], onDelete: Cascade)
   student      StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
 
   @@index([feedbackFormId])
+  @@index([labScheduleId])
   @@index([studentId])
+  @@index([feedbackFormId, studentId])
   @@index([submittedAt])
 }
 
@@ -2858,4 +2870,50 @@ model LaboratoryRecord {
   @@index([subjectCode])
   @@index([pdfStatus])
   @@index([approvalStatus])
+}
+
+model CodingProfile {
+  id                 String    @id @default(uuid()) @db.Uuid
+  studentId          String    @unique @db.Uuid
+  leetcodeUsername   String?   @unique
+  leetcodeProfileUrl String?
+  verified           Boolean   @default(false)
+  verificationCode   String?
+  verificationStatus String    @default("UNVERIFIED") // UNVERIFIED, PENDING, VERIFIED, FAILED
+  easySolved         Int       @default(0)
+  mediumSolved       Int       @default(0)
+  hardSolved         Int       @default(0)
+  totalSolved        Int       @default(0)
+  codingPoints       Int       @default(0)
+  contestRating      Float?
+  contestsAttended   Int       @default(0)
+  globalRanking      Int?
+  lastSyncedAt       DateTime?
+  lastSyncStatus     String    @default("NEVER") // NEVER, SUCCESS, FAILED, RATE_LIMITED, BLOCKED
+  lastSyncError      String?
+  isStale            Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  student     StudentProfile        @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  syncHistory LeetCodeSyncHistory[]
+
+  @@index([leetcodeUsername])
+  @@index([codingPoints])
+  @@index([lastSyncedAt])
+}
+
+model LeetCodeSyncHistory {
+  id              String   @id @default(uuid()) @db.Uuid
+  codingProfileId String   @db.Uuid
+  status          String
+  totalSolved     Int      @default(0)
+  codingPoints    Int      @default(0)
+  errorMessage    String?
+  syncedAt        DateTime @default(now())
+
+  codingProfile CodingProfile @relation(fields: [codingProfileId], references: [id], onDelete: Cascade)
+
+  @@index([codingProfileId])
+  @@index([syncedAt])
 }

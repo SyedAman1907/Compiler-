@@ -135,6 +135,7 @@ export function CompilerWorkspacePage() {
     return localStorage.getItem(key) ?? "";
   });
   const [batchStdin, setBatchStdin] = useState<string>("");
+  const [batchInputModalOpen, setBatchInputModalOpen] = useState<boolean>(false);
   const [fontSize, setFontSize] = useState<number>(Number(initialPrefs.fontSize) || 14);
   const [wordWrap, setWordWrap] = useState<boolean>(Boolean(initialPrefs.wordWrap));
   const [leftWidthPct, setLeftWidthPct] = useState<number>(Number(initialPrefs.leftWidthPct) || 32);
@@ -365,7 +366,7 @@ export function CompilerWorkspacePage() {
 
   useEffect(() => () => stopPolling(), [stopPolling]);
 
-  const handleRun = useCallback(async () => {
+  const handleRun = useCallback(async (overrideStdin?: string) => {
     if (running || submitting || isSuspended || !compilerStatus.canExecute) return;
     const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
     stopPolling();
@@ -415,7 +416,7 @@ export function CompilerWorkspacePage() {
         const runRes = await api.post("/compiler/run", {
           language: langMeta.apiLang,
           code,
-          stdin: batchStdin,
+          stdin: typeof overrideStdin === "string" ? overrideStdin : "",
           problemId: problemId || undefined,
         });
         const d = runRes.data?.data;
@@ -427,6 +428,12 @@ export function CompilerWorkspacePage() {
           return;
         }
         const out = [d?.stdout, d?.stderr].filter(Boolean).join("\n");
+        if (
+          typeof overrideStdin !== "string" &&
+          /NoSuchElementException|EOFError|EOF when reading/i.test(out)
+        ) {
+          setBatchInputModalOpen(true);
+        }
         finalizeRun(
           {
             ...d,
@@ -997,7 +1004,6 @@ export function CompilerWorkspacePage() {
                 {(
                   [
                     { id: "console", label: "Console" },
-                    { id: "testcases", label: "Test Cases" },
                     { id: "results", label: "Test Results" },
                     { id: "problems", label: "Problems" },
                     { id: "history", label: "Execution History" },
@@ -1089,11 +1095,26 @@ export function CompilerWorkspacePage() {
                         <pre className="whitespace-pre-wrap">{consoleText}</pre>
                       ) : !execError ? (
                         <span style={{ color: palette.muted }}>
-                          Click <strong>Run</strong> (or Ctrl+Enter) to execute immediately. For programs requiring stdin on Judge0 batch runtime, use the <strong>Input</strong> tab.
+                          Click <strong>Run</strong> (or Ctrl+Enter) to execute immediately.
+                          {compilerStatus.interactiveSupported
+                            ? " Enter runtime input directly in the terminal below when prompted."
+                            : " Programs without input finish automatically; use 'Run with Input' if your program reads stdin."}
                         </span>
                       ) : null}
                       <div ref={terminalEndRef} />
                     </div>
+                    {!compilerStatus.interactiveSupported && !running && (
+                      <div className="flex items-center justify-end gap-2 border-t pt-2" style={{ borderColor: palette.border }}>
+                        <button
+                          type="button"
+                          onClick={() => setBatchInputModalOpen(true)}
+                          className="rounded border px-2.5 py-1 text-[11px] font-medium hover:border-[#FF6D24] hover:text-[#FF6D24]"
+                          style={{ borderColor: palette.border }}
+                        >
+                          Run with Batch Input
+                        </button>
+                      </div>
+                    )}
                     {running && compilerStatus.interactiveSupported && (
                       <form
                         onSubmit={(e) => {
@@ -1129,22 +1150,6 @@ export function CompilerWorkspacePage() {
                         </button>
                       </form>
                     )}
-                  </div>
-                )}
-
-                {activeTab === "testcases" && (
-                  <div className="space-y-2">
-                    <label className="block text-[11px] font-medium" style={{ color: palette.muted }}>
-                      Batch / Sample Test Input (used when submitting problem test cases)
-                    </label>
-                    <textarea
-                      value={batchStdin}
-                      onChange={(e) => setBatchStdin(e.target.value)}
-                      rows={4}
-                      placeholder="Optional batch input..."
-                      className="w-full rounded border p-2 font-mono text-xs outline-none focus:border-[#FF6D24]"
-                      style={{ borderColor: palette.border, backgroundColor: palette.surface }}
-                    />
                   </div>
                 )}
 
@@ -1338,8 +1343,8 @@ export function CompilerWorkspacePage() {
             {(() => {
               const raw = String(execResult?.compileOutput || execError || consoleText || "");
               const tips: string[] = [];
-              if (/NoSuchElementException|EOFError/i.test(raw)) {
-                tips.push("Program expected standard input (stdin). Open the Input tab to provide sample inputs before clicking Run.");
+              if (/NoSuchElementException|EOFError|EOF when reading/i.test(raw)) {
+                tips.push("Program expected standard input (stdin). Use 'Run with Batch Input' to supply input and re-run.");
               }
               if (/expected ['"]?;['"]?|SyntaxError/i.test(raw)) {
                 tips.push("Check syntax, missing semicolons, or unmatched brackets near the reported line.");
@@ -1377,6 +1382,58 @@ export function CompilerWorkspacePage() {
           <span>Ctrl+S: Save</span>
         </div>
       </div>
+
+      {batchInputModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div
+            className="w-full max-w-md rounded-xl border p-4 shadow-xl space-y-3"
+            style={{ backgroundColor: palette.surface, borderColor: palette.border, color: palette.text }}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold">Batch Standard Input (Judge0 Fallback)</h3>
+              <button
+                type="button"
+                onClick={() => setBatchInputModalOpen(false)}
+                className="text-xs opacity-70 hover:opacity-100"
+              >
+                Close
+              </button>
+            </div>
+            <p className="text-xs" style={{ color: palette.muted }}>
+              Interactive PTY streaming requires E2B. Enter all lines of standard input below, then click Run.
+            </p>
+            <textarea
+              value={batchStdin}
+              onChange={(e) => setBatchStdin(e.target.value)}
+              rows={5}
+              placeholder="Enter stdin lines..."
+              className="w-full rounded border p-2 font-mono text-xs outline-none focus:border-[#FF6D24]"
+              style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+              autoFocus
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setBatchInputModalOpen(false)}
+                className="rounded border px-3 py-1.5 text-xs"
+                style={{ borderColor: palette.border }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBatchInputModalOpen(false);
+                  void handleRun(batchStdin);
+                }}
+                className="rounded bg-[#FF6D24] px-3 py-1.5 text-xs font-semibold text-white"
+              >
+                Run with Input
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <FullscreenArtifactModal
         open={fullscreenModal.open}

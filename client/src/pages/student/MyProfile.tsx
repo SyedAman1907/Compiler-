@@ -49,6 +49,20 @@ export function MyProfile() {
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [codingProfile, setCodingProfile] = useState<any>(null);
+  const [lcInput, setLcInput] = useState("");
+  const [lcBusy, setLcBusy] = useState(false);
+
+  const loadCodingProfile = useCallback(async () => {
+    try {
+      const res = await api.get("/portal/student/coding-profile");
+      const cp = res.data?.data || null;
+      setCodingProfile(cp);
+      if (cp?.leetcodeProfileUrl) setLcInput(cp.leetcodeProfileUrl);
+    } catch {
+      setCodingProfile(null);
+    }
+  }, []);
 
   const form = useForm<{ email: string; mobileNumber: string }>({
     resolver: zodResolver(schema),
@@ -71,7 +85,8 @@ export function MyProfile() {
 
   useEffect(() => {
     loadProfile();
-  }, [loadProfile]);
+    void loadCodingProfile();
+  }, [loadProfile, loadCodingProfile]);
 
   const handleCancel = () => {
     setEditing(false);
@@ -247,6 +262,121 @@ export function MyProfile() {
           <p className="text-sm text-success/80 font-medium">Profile completed on {new Date(profile.profileCompletedAt || 0).toLocaleDateString()}</p>
         </div>
       )}
+
+      {/* Coding Profiles (LeetCode) */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-semibold text-dark-espresso">Coding Profiles — LeetCode Integration</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <Input
+              value={lcInput}
+              onChange={(e) => setLcInput(e.target.value)}
+              placeholder="LeetCode username or https://leetcode.com/u/username/"
+              className="flex-1 text-xs"
+            />
+            <Button
+              type="button"
+              size="sm"
+              disabled={lcBusy}
+              onClick={async () => {
+                if (!lcInput.trim()) return;
+                setLcBusy(true);
+                try {
+                  const res = await api.post("/portal/student/coding-profile/link", { usernameOrUrl: lcInput });
+                  setCodingProfile(res.data?.data);
+                  toast.success("LeetCode profile linked and synced");
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.message || "Failed to link LeetCode profile");
+                } finally {
+                  setLcBusy(false);
+                }
+              }}
+            >
+              {lcBusy ? "Linking..." : codingProfile ? "Update Link" : "Link LeetCode"}
+            </Button>
+            {codingProfile && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={lcBusy}
+                  onClick={async () => {
+                    setLcBusy(true);
+                    try {
+                      const res = await api.post("/portal/student/coding-profile/sync");
+                      setCodingProfile(res.data?.data);
+                      toast.success("LeetCode statistics synchronized");
+                    } catch (err: any) {
+                      toast.error(err?.response?.data?.message || "Sync failed");
+                    } finally {
+                      setLcBusy(false);
+                    }
+                  }}
+                >
+                  Sync Now
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={lcBusy}
+                  onClick={async () => {
+                    setLcBusy(true);
+                    try {
+                      await api.delete("/portal/student/coding-profile");
+                      setCodingProfile(null);
+                      setLcInput("");
+                      toast.success("LeetCode profile unlinked");
+                    } catch {
+                      toast.error("Failed to unlink profile");
+                    } finally {
+                      setLcBusy(false);
+                    }
+                  }}
+                >
+                  Unlink
+                </Button>
+              </>
+            )}
+          </div>
+
+          {codingProfile && (
+            <div className="rounded border p-3 space-y-2 bg-background">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold">
+                  @{codingProfile.leetcodeUsername}{" "}
+                  <span className="ml-2 rounded px-1.5 py-0.5 text-[10px] border">
+                    {codingProfile.verified ? "VERIFIED OWNER" : "UNVERIFIED CLAIM"}
+                  </span>
+                </div>
+                <div className="text-muted-foreground">
+                  Status: {codingProfile.lastSyncStatus}
+                  {codingProfile.isStale ? " (Stale)" : ""}
+                  {codingProfile.lastSyncedAt
+                    ? ` • Synced ${new Date(codingProfile.lastSyncedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST`
+                    : ""}
+                </div>
+              </div>
+              {!codingProfile.verified && codingProfile.verificationCode && (
+                <p className="text-[11px] text-muted-foreground">
+                  Optional ownership verification: add <code className="font-mono font-semibold">{codingProfile.verificationCode}</code> to your LeetCode public Bio and click <strong>Sync Now</strong>.
+                </p>
+              )}
+              <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 pt-1">
+                <div className="rounded border p-2"><div className="text-[10px] text-muted-foreground">Easy</div><div className="font-bold">{codingProfile.easySolved}</div></div>
+                <div className="rounded border p-2"><div className="text-[10px] text-muted-foreground">Medium</div><div className="font-bold">{codingProfile.mediumSolved}</div></div>
+                <div className="rounded border p-2"><div className="text-[10px] text-muted-foreground">Hard</div><div className="font-bold">{codingProfile.hardSolved}</div></div>
+                <div className="rounded border p-2"><div className="text-[10px] text-muted-foreground">Total Solved</div><div className="font-bold">{codingProfile.totalSolved}</div></div>
+                <div className="rounded border p-2"><div className="text-[10px] text-muted-foreground">Coding Points</div><div className="font-bold text-[#FF6D24]">{codingProfile.codingPoints}</div></div>
+                <div className="rounded border p-2"><div className="text-[10px] text-muted-foreground">Contest Rating</div><div className="font-bold">{codingProfile.contestRating ?? "—"}</div></div>
+              </div>
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </PageShell>
   );
 }

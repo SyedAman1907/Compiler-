@@ -39,6 +39,26 @@ import {
   reviewViolationHandler,
   getHodAntiCheatingPolicyHandler,
   updateHodAntiCheatingPolicyHandler,
+  hodLabScheduleOptionsHandler,
+  listHodLabSchedulesHandler,
+  createHodLabScheduleHandler,
+  updateHodLabScheduleStatusHandler,
+  getStudentPendingFeedbackHandler,
+  studentLabCheckInHandler,
+  submitStudentFeedbackHandler,
+  correctAttendanceHandler,
+  facultyFeedbackDashboardHandler,
+  hodFeedbackDashboardHandler,
+  exportFeedbackReportHandler,
+  getStudentCodingProfileHandler,
+  linkStudentLeetCodeHandler,
+  syncStudentLeetCodeHandler,
+  unlinkStudentLeetCodeHandler,
+  leetCodeLeaderboardHandler,
+  contestLeaderboardTabHandler,
+  communityContributionsTabHandler,
+  getHodLeetCodeScoringHandler,
+  updateHodLeetCodeScoringHandler,
 } from "../controllers/portal.controller";
 
 const router = Router();
@@ -102,5 +122,32 @@ router.post("/assessment/suspend/:participantId", authorize("FACULTY", "ADMIN", 
 router.post("/violations/:violationId/review", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), reviewViolationHandler);
 router.get("/hod/anti-cheating/policy", authorize("ADMIN", "SUPER_ADMIN"), getHodAntiCheatingPolicyHandler);
 router.put("/hod/anti-cheating/policy", authorize("ADMIN", "SUPER_ADMIN"), updateHodAntiCheatingPolicyHandler);
+
+// Automatic Laboratory Scheduling, Feedback & Attendance
+router.get("/hod/lab-schedules/options", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), hodLabScheduleOptionsHandler);
+router.get("/hod/lab-schedules", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), listHodLabSchedulesHandler);
+router.post("/hod/lab-schedules", authorize("ADMIN", "SUPER_ADMIN"), createHodLabScheduleHandler);
+router.patch("/hod/lab-schedules/:scheduleId/status", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), updateHodLabScheduleStatusHandler);
+
+router.get("/student/pending-feedback", authorize("STUDENT"), getStudentPendingFeedbackHandler);
+router.post("/student/labs/:scheduleId/checkin", authorize("STUDENT"), studentLabCheckInHandler);
+router.post("/student/feedback", authorize("STUDENT"), submitStudentFeedbackHandler);
+
+router.post("/attendance/:attendanceId/correct", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), correctAttendanceHandler);
+router.get("/faculty/feedback-dashboard", authorize("FACULTY"), facultyFeedbackDashboardHandler);
+router.get("/hod/feedback-dashboard", authorize("ADMIN", "SUPER_ADMIN"), hodFeedbackDashboardHandler);
+router.get("/feedback/export", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), exportFeedbackReportHandler);
+
+// Student LeetCode Coding Profile & 3-Tab Community Leaderboard
+router.get("/student/coding-profile", authorize("STUDENT"), getStudentCodingProfileHandler);
+router.post("/student/coding-profile/link", authorize("STUDENT"), linkStudentLeetCodeHandler);
+router.post("/student/coding-profile/sync", authorize("STUDENT"), syncStudentLeetCodeHandler);
+router.delete("/student/coding-profile", authorize("STUDENT"), unlinkStudentLeetCodeHandler);
+
+router.get("/leaderboard/leetcode", leetCodeLeaderboardHandler);
+router.get("/leaderboard/contests", contestLeaderboardTabHandler);
+router.get("/leaderboard/community", communityContributionsTabHandler);
+router.get("/hod/leetcode-scoring", authorize("ADMIN", "SUPER_ADMIN"), getHodLeetCodeScoringHandler);
+router.put("/hod/leetcode-scoring", authorize("ADMIN", "SUPER_ADMIN"), updateHodLeetCodeScoringHandler);
 
 export default router;

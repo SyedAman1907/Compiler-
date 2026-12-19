@@ -4,6 +4,8 @@ import { prisma } from "./lib/prisma";
 import { logger } from "./lib/logger";
 import { createApp } from "./app";
 import { contestScheduler } from "./schedulers/contestScheduler";
+import { labScheduler, setLabSchedulerIo } from "./services/labFeedbackAttendance.service";
+import { startLeetCodeSyncScheduler, stopLeetCodeSyncScheduler } from "./services/leetcodeSync.service";
 import { startSubmissionWorker } from "./workers/submission.worker";
 import { startCompilerWorker } from "./workers/compiler.worker";
 import { shutdownQueues } from "./queues/connection";
@@ -47,6 +49,9 @@ async function bootstrap() {
 
   // Start persistent contest scheduler with startup recovery
   contestScheduler.start();
+  setLabSchedulerIo(io);
+  labScheduler.start();
+  startLeetCodeSyncScheduler();
 
   // Start BullMQ submission worker (degrades gracefully without Redis)
   startSubmissionWorker();
@@ -75,6 +80,8 @@ async function bootstrap() {
     logger.info(`[CYNEX] ${signal} received, shutting down gracefully...`);
     try {
       contestScheduler.stop();
+      labScheduler.stop();
+      await stopLeetCodeSyncScheduler();
       await shutdownQueues();
       io.close();
       await httpServer.close();

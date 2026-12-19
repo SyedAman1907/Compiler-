@@ -13,6 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/middleware/error";
 import crypto from "crypto";
 import { getExecutionProvider } from "@/services/compiler/execution-router";
+import { e2bCompiler } from "@/services/compiler/e2b.provider";
 import { assertAssessmentNotLocked } from "@/services/assessmentPolicy.service";
 import { enqueueSubmissionProcessing } from "@/services/submission.service";
 import { getSubmissionQueue } from "@/queues/connection";
@@ -47,7 +48,10 @@ const recentRuns = new Map<string, number>();
 
 function getActiveDemoAllowlist(): string | undefined {
   const provider = (process.env.COMPILER_PROVIDER || "judge0").toLowerCase();
-  if (provider === "judge0" && process.env.COMPILER_REQUIRE_DEMO_ALLOWLIST !== "true") {
+  if (
+    (provider === "judge0" || provider === "e2b") &&
+    process.env.COMPILER_REQUIRE_DEMO_ALLOWLIST !== "true"
+  ) {
     return undefined;
   }
   return process.env.COMPILER_DEMO_ALLOWLIST?.trim() || undefined;
@@ -742,6 +746,20 @@ export async function interactiveStartHandler(req: Request, res: Response, next:
       return;
     }
 
+    if (provider.name === "e2b") {
+      const started = await e2bCompiler.startInteractiveSession({
+        userId,
+        language: data.language,
+        code: data.code,
+      });
+      if (started.sessionId) {
+        interactiveOwners.set(started.sessionId, userId);
+        setTimeout(() => interactiveOwners.delete(started.sessionId!), 150_000).unref();
+      }
+      res.json({ success: true, data: started });
+      return;
+    }
+
     const { url, key } = getEngineBaseAndKey();
 
     const resp = await fetch(`${url}/interactive/start`, {
@@ -771,12 +789,18 @@ export async function interactiveOutputHandler(req: Request, res: Response, next
   try {
     const authReq = req as AuthRequest;
     const userId = authReq.user?.id;
+    if (!userId) throw new ApiError("Authentication required", 401);
     const { sessionId } = req.params;
     if (interactiveOwners.get(sessionId) !== userId) {
       throw new ApiError("Session not found or unauthorized", 403);
     }
-    const { url, key } = getEngineBaseAndKey();
     const cursor = Number(req.query.cursor || 0);
+    if (getExecutionProvider().name === "e2b") {
+      const out = e2bCompiler.getSessionOutput(sessionId, userId, cursor);
+      res.json({ success: true, data: out });
+      return;
+    }
+    const { url, key } = getEngineBaseAndKey();
     let resp: globalThis.Response;
     try {
       resp = await fetch(`${url}/interactive/${sessionId}/output?cursor=${cursor}`, {
@@ -800,12 +824,23 @@ export async function interactiveStdinHandler(req: Request, res: Response, next:
   try {
     const authReq = req as AuthRequest;
     const userId = authReq.user?.id;
+    if (!userId) throw new ApiError("Authentication required", 401);
     const { sessionId } = req.params;
     if (interactiveOwners.get(sessionId) !== userId) {
       throw new ApiError("Session not found or unauthorized", 403);
     }
     const input = String(req.body?.input ?? "");
     if (input.length > 16384) throw new ApiError("Input too large", 400);
+    if (getExecutionProvider().name === "e2b") {
+      const result = await e2bCompiler.sendSessionStdin(
+        sessionId,
+        userId,
+        input,
+        Boolean(req.body?.eof)
+      );
+      res.json({ success: true, data: result });
+      return;
+    }
     const { url, key } = getEngineBaseAndKey();
     const resp = await fetch(`${url}/interactive/${sessionId}/stdin`, {
       method: "POST",
@@ -829,6 +864,12 @@ export async function interactiveStopHandler(req: Request, res: Response, next: 
     const userId = authReq.user?.id;
     const { sessionId } = req.params;
     if (interactiveOwners.get(sessionId) !== userId) {
+      res.json({ success: true, data: { stopped: true } });
+      return;
+    }
+    if (getExecutionProvider().name === "e2b") {
+      await e2bCompiler.terminateSession(sessionId, "STOPPED");
+      interactiveOwners.delete(sessionId);
       res.json({ success: true, data: { stopped: true } });
       return;
     }
