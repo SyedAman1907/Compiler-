@@ -52,7 +52,6 @@ export function useAssessmentGuard({
   const [violationCount, setViolationCount] = useState(0);
   const [isSuspended, setIsSuspended] = useState(false);
   const [violationBanner, setViolationBanner] = useState<string | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(document.fullscreenElement));
   const [leaseConflict, setLeaseConflict] = useState(false);
 
   const leaseTokenRef = useRef<string | null>(null);
@@ -69,21 +68,15 @@ export function useAssessmentGuard({
 
   useEffect(() => {
     if (policy) {
-      setViolationCount(policy.violationCount || 0);
+      const vc = policy.violationCount || 0;
+      const maxV = policy.maxViolations || 3;
+      setViolationCount(vc);
       setIsSuspended(Boolean(policy.isSuspended));
+      if (policy.isSuspended) {
+        setViolationBanner(`Session locked ${vc}/${maxV}: Contact your faculty or HOD.`);
+      }
     }
   }, [policy]);
-
-  const enterFullscreen = useCallback(async () => {
-    try {
-      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-        await document.documentElement.requestFullscreen();
-      }
-      setIsFullscreen(true);
-    } catch {
-      toast.info("Please allow fullscreen in your browser to continue the restricted assessment.");
-    }
-  }, []);
 
   const reportViolation = useCallback(
     async (type: string, description: string) => {
@@ -110,15 +103,15 @@ export function useAssessmentGuard({
           if (d.isSuspended) {
             setIsSuspended(true);
             setViolationBanner(
-              `Assessment attempt locked (${d.violationCount}/${maxV} violations). Your latest code has been preserved.`
+              `Session locked ${d.violationCount}/${maxV}: Contact your faculty or HOD.`
             );
-          } else if (d.action === "FINAL_WARNING") {
+          } else if (d.violationCount === 2 || d.action === "FINAL_WARNING") {
             setViolationBanner(
-              `Final Warning (${d.violationCount}/${maxV}): Next confirmed violation will auto-submit and lock this attempt.`
+              `Final warning ${d.violationCount}/${maxV}: One more violation will lock your session.`
             );
-          } else if (d.action === "WARNING") {
+          } else {
             setViolationBanner(
-              `Warning (${d.violationCount}/${maxV}): Leaving the assessment workspace is monitored.`
+              `Warning ${d.violationCount}/${maxV}: External tab switching detected.`
             );
           }
         }
@@ -170,77 +163,39 @@ export function useAssessmentGuard({
     };
   }, [policy?.antiCheatingEnabled, policy?.sessionId, policy?.mode, reportViolation]);
 
-  // Tab switch, blur, fullscreen exit, clipboard, and pagehide listeners
+  // External tab switch, pagehide, and clipboard listeners (internal navigation & blur ignored)
   useEffect(() => {
-    const onFullscreenChange = () => {
-      const fs = Boolean(document.fullscreenElement);
-      setIsFullscreen(fs);
-      if (!fs && policy?.antiCheatingEnabled && policy.requireFullscreen && !isSuspended) {
-        void reportViolation("FULLSCREEN_EXIT", "Exited fullscreen mode during restricted assessment");
-      }
-    };
-
-    document.addEventListener("fullscreenchange", onFullscreenChange);
-
     if (!policy?.antiCheatingEnabled || isSuspended) {
-      return () => {
-        document.removeEventListener("fullscreenchange", onFullscreenChange);
-      };
+      return;
     }
 
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
-        void reportViolation("TAB_SWITCH", "Switched browser tab during monitored assessment");
-      }
-    };
-
-    let blurTimer: number | null = null;
-    const onBlur = () => {
-      // Grace period (1500ms) so transient permission dialogs / Monaco widgets do not fire false violations
-      if (document.visibilityState === "visible") {
-        if (blurTimer) window.clearTimeout(blurTimer);
-        blurTimer = window.setTimeout(() => {
-          if (!document.hasFocus() && document.visibilityState === "visible") {
-            void reportViolation("WINDOW_BLUR", "Window lost focus during monitored assessment");
-          }
-        }, 1500);
-      }
-    };
-    const onFocus = () => {
-      if (blurTimer) {
-        window.clearTimeout(blurTimer);
-        blurTimer = null;
+        void reportViolation("TAB_SWITCH", "External tab switching detected");
       }
     };
 
     const onPageHide = () => {
-      void reportViolation("PAGE_EXIT", "Navigated away from assessment workspace");
+      void reportViolation("PAGE_EXIT", "Navigated away from monitored browser page");
     };
 
     const onClipboard = (e: ClipboardEvent) => {
       if (policy.allowClipboard === false) {
         const target = e.target as HTMLElement | null;
-        // Allow runtime stdin input & normal form inputs outside the code editor
         if (target && target.tagName === "INPUT") return;
         e.preventDefault();
-        toast.warning("Copy/Paste is restricted in this assessment.");
+        toast.warning("External copy/paste is restricted in this session.");
       }
     };
 
     document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("blur", onBlur);
-    window.addEventListener("focus", onFocus);
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("copy", onClipboard);
     document.addEventListener("paste", onClipboard);
     document.addEventListener("cut", onClipboard);
 
     return () => {
-      if (blurTimer) window.clearTimeout(blurTimer);
-      document.removeEventListener("fullscreenchange", onFullscreenChange);
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("focus", onFocus);
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("copy", onClipboard);
       document.removeEventListener("paste", onClipboard);
@@ -253,9 +208,6 @@ export function useAssessmentGuard({
     maxViolations: policy?.maxViolations || 3,
     isSuspended,
     violationBanner,
-    isFullscreen,
-    needsFullscreenGate: Boolean(policy?.requireFullscreen && !isFullscreen && !isSuspended),
     leaseConflict,
-    enterFullscreen,
   };
 }

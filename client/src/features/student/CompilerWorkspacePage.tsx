@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Bot,
   Check,
@@ -8,7 +8,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Clock,
   Copy,
   Download,
   Expand,
@@ -108,7 +107,6 @@ function mapExecStateLabel(status?: string): string {
 }
 
 export function CompilerWorkspacePage() {
-  const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
   const problemId = searchParams.get("problemId");
   const { theme, toggleTheme } = useThemeStore();
@@ -217,10 +215,9 @@ export function CompilerWorkspacePage() {
 
   const {
     violationCount,
+    maxViolations,
     isSuspended,
     violationBanner,
-    needsFullscreenGate,
-    enterFullscreen,
   } = useAssessmentGuard({
     policy,
     code,
@@ -414,6 +411,34 @@ export function CompilerWorkspacePage() {
     };
 
     try {
+      if (!compilerStatus.interactiveSupported) {
+        const runRes = await api.post("/compiler/run", {
+          language: langMeta.apiLang,
+          code,
+          stdin: batchStdin,
+          problemId: problemId || undefined,
+        });
+        const d = runRes.data?.data;
+        if (d?.status === "COMPILATION_ERROR") {
+          setExecState("Compilation Error");
+          setExecResult({ compileOutput: d.compileOutput });
+          setConsoleText(d.compileOutput || "Compilation failed");
+          setRunning(false);
+          return;
+        }
+        const out = [d?.stdout, d?.stderr].filter(Boolean).join("\n");
+        finalizeRun(
+          {
+            ...d,
+            status: d?.status === "ACCEPTED" ? "COMPLETED" : d?.status,
+            executionTimeMs: d?.executionTime,
+            chunks: [],
+          },
+          out
+        );
+        return;
+      }
+
       const startRes = await api.post("/compiler/interactive/start", {
         language: langMeta.apiLang,
         code,
@@ -666,72 +691,9 @@ export function CompilerWorkspacePage() {
         </div>
       )}
 
-      {(isRestricted || isPracticeMonitored) && (
-        <div
-          className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1 text-xs"
-          style={{ borderColor: palette.border, backgroundColor: palette.surface }}
-        >
-          <div className="flex items-center gap-2">
-            <StatusBadge label={`${mode} MONITORED`} variant="accent" dot />
-            <span className="font-semibold">{policy?.title || "RGMCSE Monitored Session"}</span>
-          </div>
-          <div className="flex items-center gap-3">
-            {needsFullscreenGate && (
-              <button
-                type="button"
-                onClick={() => void enterFullscreen()}
-                className="rounded bg-[#FF6D24] px-2.5 py-0.5 text-[11px] font-semibold text-white"
-              >
-                Enter Fullscreen
-              </button>
-            )}
-            {typeof policy?.remainingSeconds === "number" && (
-              <span className="flex items-center gap-1 font-mono font-semibold">
-                <Clock className="h-3.5 w-3.5 text-[#FF6D24]" />
-                {Math.floor(policy.remainingSeconds / 60)}m {policy.remainingSeconds % 60}s
-              </span>
-            )}
-            <span>
-              Violations: <strong>{violationCount}</strong> / {policy?.maxViolations || 3}
-            </span>
-            {isSuspended && mode === "PRACTICE" && (
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    await api.post("/portal/assessment/practice-reset");
-                    await queryClient.invalidateQueries({ queryKey: ["assessment-policy"] });
-                    toast.success("Started a new practice session");
-                  } catch (err: any) {
-                    toast.error(err?.response?.data?.message || "Failed to start new practice session");
-                  }
-                }}
-                className="rounded bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
-              >
-                Start New Practice Session
-              </button>
-            )}
-            {mode === "LAB" && (
-              <Link
-                to="/student/labs"
-                onClick={() => {
-                  try {
-                    if (document.fullscreenElement) void document.exitFullscreen();
-                  } catch {}
-                }}
-                className="rounded border px-2 py-0.5 text-[11px] font-semibold hover:border-[#FF6D24]"
-                style={{ borderColor: palette.border }}
-              >
-                Finish Lab
-              </Link>
-            )}
-          </div>
-        </div>
-      )}
-
       {violationBanner && (
         <div
-          className="flex items-center gap-2 border-b px-3 py-1 text-xs"
+          className="flex items-center gap-2 border-b px-3 py-1.5 text-xs font-medium"
           style={{ borderColor: palette.error, color: palette.error, backgroundColor: palette.surface }}
         >
           <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
@@ -790,6 +752,19 @@ export function CompilerWorkspacePage() {
           >
             {mode}
           </span>
+
+          {(isRestricted || isPracticeMonitored || violationCount > 0) && (
+            <span
+              className="rounded border px-2 py-1 text-[11px] font-semibold"
+              style={{
+                borderColor: isSuspended ? palette.error : palette.border,
+                color: isSuspended ? palette.error : palette.text,
+                backgroundColor: palette.editorBg,
+              }}
+            >
+              Violations: {violationCount}/{maxViolations}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -887,14 +862,7 @@ export function CompilerWorkspacePage() {
           </button>
           <button
             type="button"
-            onClick={() => {
-              if (!document.fullscreenElement) {
-                void enterFullscreen();
-              } else {
-                void document.exitFullscreen().catch(() => {});
-              }
-              setFullscreen((f) => !f);
-            }}
+            onClick={() => setFullscreen((f) => !f)}
             className="inline-flex items-center rounded border p-1.5 hover:border-[#FF6D24]"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
             aria-label="Toggle fullscreen"

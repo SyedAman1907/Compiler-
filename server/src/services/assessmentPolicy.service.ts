@@ -51,8 +51,8 @@ export async function getHodAntiCheatingPolicy() {
     maxContestViolations: Number(cVal.maxContestViolations || 3),
     gracePeriodMs: Number(cVal.gracePeriodMs || 3000),
     practiceStrictEnabled: Boolean(pVal.enabled),
-    practiceMaxViolations: Number(pVal.maxViolations || 3),
-    practiceRequireFullscreen: Boolean(pVal.requireFullscreen),
+    practiceMaxViolations: 3,
+    practiceRequireFullscreen: false,
     practiceAllowClipboard: pVal.allowClipboard !== false,
   };
 }
@@ -252,27 +252,21 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
   const pVal = (practiceSetting?.value as Record<string, any> | null) || null;
   if (pVal?.enabled) {
     const windowStart = new Date(Date.now() - 2 * 60 * 60 * 1000);
-    const latestReset = await prisma.auditLog.findFirst({
-      where: { actorId: user.id, action: "PRACTICE_SESSION_RESET", createdAt: { gte: windowStart } },
-      orderBy: { createdAt: "desc" },
-      select: { createdAt: true },
-    });
-    const effectiveStart = latestReset && latestReset.createdAt > windowStart ? latestReset.createdAt : windowStart;
     const vCount = await prisma.auditLog.count({
       where: {
         actorId: user.id,
         action: "PRACTICE_VIOLATION",
-        createdAt: { gte: effectiveStart },
+        createdAt: { gte: windowStart },
       },
     });
-    const maxV = Number(pVal.maxViolations || 3);
+    const maxV = 3;
     return {
       ...practiceDefault,
       sessionId: `practice-${user.id}`,
       title: "Strict Practice Mode",
       antiCheatingEnabled: true,
       maxViolations: maxV,
-      requireFullscreen: Boolean(pVal.requireFullscreen),
+      requireFullscreen: false,
       allowClipboard: pVal.allowClipboard !== false,
       showWatermark: Boolean(pVal.showWatermark),
       allowAi: false,
@@ -284,20 +278,14 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
   return practiceDefault;
 }
 
-export async function startNewPracticeSession(userId: string) {
+export async function assertAssessmentNotLocked(userId: string): Promise<void> {
   const policy = await getActiveAssessmentPolicy(userId);
-  if (policy.mode !== "PRACTICE") {
-    throw new ApiError("Cannot reset an active official laboratory or contest session. Contact faculty.", 403);
+  if (policy.isSuspended) {
+    throw new ApiError(
+      `Session locked ${policy.violationCount}/${policy.maxViolations || 3}: Contact your faculty or HOD.`,
+      403
+    );
   }
-  await prisma.auditLog.create({
-    data: {
-      actorId: userId,
-      action: "PRACTICE_SESSION_RESET",
-      resource: "PRACTICE_SESSION",
-      details: { previousViolations: policy.violationCount },
-    },
-  });
-  return getActiveAssessmentPolicy(userId);
 }
 
 export async function acquireAssessmentLease(userId: string, tabId?: string) {

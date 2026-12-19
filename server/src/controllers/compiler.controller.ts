@@ -13,6 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/middleware/error";
 import crypto from "crypto";
 import { getExecutionProvider } from "@/services/compiler/execution-router";
+import { assertAssessmentNotLocked } from "@/services/assessmentPolicy.service";
 import { enqueueSubmissionProcessing } from "@/services/submission.service";
 import { getSubmissionQueue } from "@/queues/connection";
 import { AuthRequest } from "@/middleware/auth";
@@ -170,6 +171,9 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
     if (!userId) {
       throw new ApiError("Authentication required", 401);
     }
+    if (authReq.user?.role === "STUDENT") {
+      await assertAssessmentNotLocked(userId);
+    }
     await assertDemoAllowlisted(authReq);
 
     const dedupeKey = crypto
@@ -187,6 +191,9 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
     }
 
     const provider = getExecutionProvider();
+    if (userId && authReq.user?.role === "STUDENT") {
+      await assertAssessmentNotLocked(userId);
+    }
     if (!provider.isConfigured()) {
       throw new ApiError(
         "Compiler execution is temporarily unavailable. Please try again later.",
@@ -320,6 +327,9 @@ export async function submitCodeHandler(req: Request, res: Response, next: NextF
 
     if (!userId) {
       throw new ApiError("Authentication required", 401);
+    }
+    if (authReq.user?.role === "STUDENT") {
+      await assertAssessmentNotLocked(userId);
     }
 
     const user = await prisma.user.findUnique({
@@ -684,6 +694,9 @@ export async function interactiveStartHandler(req: Request, res: Response, next:
     await assertDemoAllowlisted(authReq);
     const data = runCodeSchema.parse(req.body);
     const provider = getExecutionProvider();
+    if (userId && authReq.user?.role === "STUDENT") {
+      await assertAssessmentNotLocked(userId);
+    }
 
     if (provider.name === "judge0") {
       const outcome = await provider.execute({

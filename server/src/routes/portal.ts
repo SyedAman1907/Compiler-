@@ -39,7 +39,6 @@ import {
   reviewViolationHandler,
   getHodAntiCheatingPolicyHandler,
   updateHodAntiCheatingPolicyHandler,
-  startNewPracticeSessionHandler,
 } from "../controllers/portal.controller";
 
 const router = Router();
@@ -98,7 +97,6 @@ router.get("/assessment/policy", getAssessmentPolicyHandler);
 router.post("/assessment/lease", authorize("STUDENT"), acquireAssessmentLeaseHandler);
 router.post("/assessment/heartbeat", authorize("STUDENT"), heartbeatAssessmentLeaseHandler);
 router.post("/assessment/violation", authorize("STUDENT"), reportAssessmentViolationHandler);
-router.post("/assessment/practice-reset", authorize("STUDENT"), startNewPracticeSessionHandler);
 router.post("/assessment/reactivate/:participantId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), reactivateAssessmentSessionHandler);
 router.post("/assessment/suspend/:participantId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), suspendAssessmentSessionHandler);
 router.post("/violations/:violationId/review", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), reviewViolationHandler);
