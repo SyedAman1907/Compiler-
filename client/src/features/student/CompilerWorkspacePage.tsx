@@ -85,9 +85,17 @@ function mapExecStateLabel(status?: string): string {
     case "PROCESSING":
     case "RUNNING":
       return "Running";
+    case "WAITING_FOR_INPUT":
+      return "Waiting for input";
     case "ACCEPTED":
     case "COMPLETED":
       return "Completed";
+    case "CANCELLED":
+    case "STOPPED":
+      return "Cancelled";
+    case "INFRASTRUCTURE_ERROR":
+    case "SYSTEM_ERROR":
+      return "Infrastructure Error";
     case "COMPILATION_ERROR":
       return "Compilation Error";
     case "RUNTIME_ERROR":
@@ -368,6 +376,10 @@ export function CompilerWorkspacePage() {
 
   const handleRun = useCallback(async (overrideStdin?: string) => {
     if (running || submitting || isSuspended || !compilerStatus.canExecute) return;
+    if (!compilerStatus.interactiveSupported && typeof overrideStdin !== "string") {
+      setBatchInputModalOpen(true);
+      return;
+    }
     const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
     stopPolling();
     setRunning(true);
@@ -386,11 +398,16 @@ export function CompilerWorkspacePage() {
       setExecState(mapped);
       setExecResult(d);
       const chunkText = Array.isArray(d?.chunks) ? d.chunks.map((c: any) => c.text).join("") : "";
+      const hasExitCode = typeof d?.exitCode === "number";
+      const timeSuffix = typeof d?.executionTimeMs === "number" ? ` (${d.executionTimeMs} ms)` : "";
       const footer =
-        d?.status === "COMPLETED" || d?.status === "RUNTIME_ERROR"
-          ? `\nProcess finished with exit code ${d?.exitCode ?? 0}${
-              typeof d?.executionTimeMs === "number" ? ` (${d.executionTimeMs} ms)` : ""
-            }.`
+        d?.status === "COMPLETED" ||
+        d?.status === "RUNTIME_ERROR" ||
+        d?.status === "TIME_LIMIT_EXCEEDED" ||
+        d?.status === "MEMORY_LIMIT_EXCEEDED"
+          ? hasExitCode
+            ? `\nProcess finished (${mapped}, exit code ${d.exitCode})${timeSuffix}.`
+            : `\nProcess finished (${mapped})${timeSuffix}.`
           : "";
       if (chunkText || footer) {
         setConsoleText((prev) => (prev || initialText) + chunkText + footer);
@@ -428,12 +445,6 @@ export function CompilerWorkspacePage() {
           return;
         }
         const out = [d?.stdout, d?.stderr].filter(Boolean).join("\n");
-        if (
-          typeof overrideStdin !== "string" &&
-          /NoSuchElementException|EOFError|EOF when reading/i.test(out)
-        ) {
-          setBatchInputModalOpen(true);
-        }
         finalizeRun(
           {
             ...d,
@@ -1400,13 +1411,13 @@ export function CompilerWorkspacePage() {
               </button>
             </div>
             <p className="text-xs" style={{ color: palette.muted }}>
-              Interactive PTY streaming requires E2B. Enter all lines of standard input below, then click Run.
+              Batch Mode (Judge0): Interactive streaming requires E2B. Enter standard input lines below if your program reads stdin, or continue without input.
             </p>
             <textarea
               value={batchStdin}
               onChange={(e) => setBatchStdin(e.target.value)}
               rows={5}
-              placeholder="Enter stdin lines..."
+              placeholder="Enter stdin lines (optional)..."
               className="w-full rounded border p-2 font-mono text-xs outline-none focus:border-[#FF6D24]"
               style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
               autoFocus
@@ -1419,6 +1430,17 @@ export function CompilerWorkspacePage() {
                 style={{ borderColor: palette.border }}
               >
                 Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setBatchInputModalOpen(false);
+                  void handleRun("");
+                }}
+                className="rounded border px-3 py-1.5 text-xs font-medium"
+                style={{ borderColor: palette.border }}
+              >
+                Run without Input
               </button>
               <button
                 type="button"

@@ -43,7 +43,10 @@ function fromBase64(b64: string | null | undefined): string {
   }
 }
 
-function mapJudge0Status(statusId?: number): SubmissionStatus {
+function mapJudge0Status(statusId?: number, description?: string | null): SubmissionStatus {
+  if (description && /memory/i.test(description)) {
+    return SubmissionStatus.MEMORY_LIMIT_EXCEEDED;
+  }
   switch (statusId) {
     case 3: // Accepted
       return SubmissionStatus.ACCEPTED;
@@ -231,7 +234,7 @@ export class Judge0CompilerProvider implements CodeExecutionProvider {
 
     const data = (await resp.json()) as any;
     const statusId = Number(data?.status?.id || 0);
-    const mappedStatus = mapJudge0Status(statusId);
+    const mappedStatus = mapJudge0Status(statusId, data?.status?.description);
     const rawStdout = fromBase64(data?.stdout);
     const stderr = fromBase64(data?.stderr);
     const compileOutput = fromBase64(data?.compile_output) || null;
@@ -246,7 +249,7 @@ export class Judge0CompilerProvider implements CodeExecutionProvider {
       stdout: cleanStdout,
       stderr,
       compileOutput,
-      exitCode: typeof data?.exit_code === "number" ? data.exit_code : mappedStatus === SubmissionStatus.ACCEPTED ? 0 : 1,
+      exitCode: typeof data?.exit_code === "number" ? data.exit_code : null,
       timedOut: mappedStatus === SubmissionStatus.TIME_LIMIT_EXCEEDED,
       executionTimeMs: data?.time ? Math.round(Number(data.time) * 1000) : Date.now() - startMs,
       memoryUsedKb: Number(data?.memory || 0),
