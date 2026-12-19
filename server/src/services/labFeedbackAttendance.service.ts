@@ -821,7 +821,9 @@ export async function getFacultyFeedbackDashboard(
     where: { userId: facultyUserId },
     select: { id: true },
   });
-  if (!faculty) throw new ApiError("Faculty profile not found", 404);
+  if (!faculty) {
+    return summarizeFeedbackSchedules([]);
+  }
 
   const where: any = { facultyId: faculty.id };
   if (filters?.labScheduleId) where.id = filters.labScheduleId;
