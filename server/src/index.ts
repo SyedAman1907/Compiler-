@@ -1,5 +1,6 @@
 import "express-async-errors";
 import { validateRequiredSecrets } from "./config/env";
+import { ensureAdditiveSchema } from "./lib/ensureAdditiveSchema";
 import { prisma } from "./lib/prisma";
 import { logger } from "./lib/logger";
 import { createApp } from "./app";
@@ -42,6 +43,7 @@ let server: any = null;
 
 async function bootstrap() {
   validateRequiredSecrets();
+  await ensureAdditiveSchema();
   await ensureAdminSeeded();
 
   const { io, server: httpServer } = createApp();
