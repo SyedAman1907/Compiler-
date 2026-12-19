@@ -35,6 +35,7 @@
     "worker": "npm run --prefix server start"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "concurrently": "^8.2.2"
   },
   "engines": {

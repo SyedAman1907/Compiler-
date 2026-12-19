@@ -1,5 +1,17 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import request from "supertest";
+
+// Isolate unit & security guard tests from remote production PostgreSQL/Redis latency
+vi.mock("../src/lib/prisma", () => ({
+  prisma: {
+    studentMaster: { findUnique: vi.fn().mockResolvedValue(null) },
+    user: { findFirst: vi.fn().mockResolvedValue(null), findUnique: vi.fn().mockResolvedValue(null) },
+    auditLog: { create: vi.fn().mockResolvedValue({ id: "audit-mock" }) },
+    $queryRaw: vi.fn().mockResolvedValue([{ "?column?": 1 }]),
+    $disconnect: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
 import { createApp } from "../src/app";
 import { normalizeDob } from "../src/utils/dateNormalization";
 
