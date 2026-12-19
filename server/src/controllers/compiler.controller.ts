@@ -520,9 +520,14 @@ export async function monitoringHandler(_req: Request, res: Response, next: Next
   try {
     const activeProvider = getExecutionProvider();
     const isJudge0 = activeProvider.name === "judge0";
+    const isE2b = activeProvider.name === "e2b";
     const [engineMetrics, providerHealth, queue] = await Promise.all([
-      isJudge0 ? Promise.resolve(null) : dockerCompiler.getMetrics().catch(() => null),
-      isJudge0 ? activeProvider.healthCheck().catch(() => null) : Promise.resolve(null),
+      isJudge0
+        ? Promise.resolve(null)
+        : isE2b
+        ? Promise.resolve(e2bCompiler.getMetrics())
+        : dockerCompiler.getMetrics().catch(() => null),
+      isJudge0 || isE2b ? activeProvider.healthCheck().catch(() => null) : Promise.resolve(null),
       getSubmissionQueue(),
     ]);
     let queueStats = { available: false, waiting: 0, active: 0, completed: 0, failed: 0 };

@@ -53,6 +53,11 @@ interface E2bInteractiveSession {
 
 const activeSessions = new Map<string, E2bInteractiveSession>();
 let socketIoRef: IOServer | null = null;
+let totalCompletedSessions = 0;
+let totalFailedSessions = 0;
+let totalStartupMs = 0;
+let totalDurationMs = 0;
+let totalStartedSessions = 0;
 
 export function setE2bCompilerIo(io: IOServer | null) {
   socketIoRef = io;
@@ -243,10 +248,13 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
     const Sandbox = await loadE2bSandboxClass();
     const template = (process.env.E2B_TEMPLATE || "base").trim();
     const timeoutMs = getSessionTimeoutMs();
+    const createStart = Date.now();
     const sandbox = await Sandbox.create(template, {
       apiKey: getE2bApiKey(),
       timeoutMs: timeoutMs + 15_000,
     });
+    totalStartedSessions += 1;
+    totalStartupMs += Date.now() - createStart;
 
     const { filename, compileCmd, runCmd } = buildSourceAndCommand(params.language, params.code);
     try {
@@ -324,21 +332,47 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
       );
 
       pty.wait?.()
-        .then((res: any) => {
+        .then(async (res: any) => {
           session.exitCode = typeof res?.exitCode === "number" ? res.exitCode : 0;
           if (session.status === "RUNNING") {
             session.status = session.exitCode === 0 ? "COMPLETED" : "RUNTIME_ERROR";
           }
+          if (session.status === "COMPLETED") totalCompletedSessions += 1;
+          else totalFailedSessions += 1;
+          const duration = Date.now() - session.startedAt;
+          totalDurationMs += duration;
+
+          // Retrieve generated PNG/JPEG artifacts securely (<= 2MB each, up to 3)
+          const artifacts: Array<{ filename: string; mimeType: string; base64: string }> = [];
+          try {
+            const files = await sandbox.files.list("/home/user");
+            const imgFiles = (files || [])
+              .filter((f: any) => /\.(png|jpe?g)$/i.test(f?.name || ""))
+              .slice(0, 3);
+            for (const f of imgFiles) {
+              const bytes = await sandbox.files.read(`/home/user/${f.name}`, { format: "bytes" });
+              if (bytes && bytes.length <= 2_000_000) {
+                artifacts.push({
+                  filename: f.name,
+                  mimeType: /\.png$/i.test(f.name) ? "image/png" : "image/jpeg",
+                  base64: Buffer.from(bytes).toString("base64"),
+                });
+              }
+            }
+          } catch {}
+
           socketIoRef?.to(`compiler:session:${sessionId}`).emit("compiler:exit", {
             sessionId,
             status: session.status,
             exitCode: session.exitCode,
-            executionTimeMs: Date.now() - session.startedAt,
+            executionTimeMs: duration,
+            artifacts,
           });
         })
         .catch(() => {
           if (session.status === "RUNNING") {
             session.status = "RUNTIME_ERROR";
+            totalFailedSessions += 1;
           }
         })
         .finally(() => {
@@ -391,6 +425,35 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
       Buffer.from(payload, "utf8")
     );
     return { sent: true };
+  }
+
+  verifySessionOwner(sessionId: string, userId: string): boolean {
+    const session = activeSessions.get(sessionId);
+    return Boolean(session && session.userId === userId);
+  }
+
+  async resizeSession(sessionId: string, userId: string, cols: number, rows: number) {
+    const session = activeSessions.get(sessionId);
+    if (!session || session.userId !== userId || !session.ptyHandle) return;
+    const safeCols = Math.max(20, Math.min(240, Math.round(cols || 120)));
+    const safeRows = Math.max(8, Math.min(80, Math.round(rows || 32)));
+    await session.sandbox.pty.resize?.(session.ptyHandle.pid, { cols: safeCols, rows: safeRows }).catch(() => undefined);
+  }
+
+  getMetrics() {
+    return {
+      provider: "e2b",
+      configured: this.isConfigured(),
+      activeContainers: activeSessions.size,
+      maxConcurrentContainers: getMaxConcurrentSessions(),
+      completedExecutions: totalCompletedSessions,
+      failedExecutions: totalFailedSessions,
+      avgStartupMs: totalStartedSessions > 0 ? Math.round(totalStartupMs / totalStartedSessions) : 0,
+      avgExecutionMs:
+        totalCompletedSessions + totalFailedSessions > 0
+          ? Math.round(totalDurationMs / (totalCompletedSessions + totalFailedSessions))
+          : 0,
+    };
   }
 
   async terminateSession(

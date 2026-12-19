@@ -2,7 +2,7 @@ import { Server as IOServer, Socket } from "socket.io";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env";
 import { logger } from "../lib/logger";
-import { setE2bCompilerIo } from "../services/compiler/e2b.provider";
+import { e2bCompiler, setE2bCompilerIo } from "../services/compiler/e2b.provider";
 
 export interface AuthenticatedSocket extends Socket {
   user?: {
@@ -78,10 +78,65 @@ export function socketHandler(io: IOServer): void {
       socket.leave(`room:${roomId}`);
     });
 
-    socket.on("compiler:join", (sessionId: string) => {
-      if (typeof sessionId === "string" && sessionId.trim()) {
-        socket.join(`compiler:session:${sessionId.trim()}`);
+    socket.on("compiler:join", (payload: string | { sessionId: string; cursor?: number }) => {
+      const sessionId = typeof payload === "string" ? payload : payload?.sessionId;
+      const cursor = typeof payload === "object" ? Number(payload?.cursor || 0) : 0;
+      if (!sessionId || !user?.id) return;
+      if (!e2bCompiler.verifySessionOwner(sessionId, user.id)) {
+        socket.emit("compiler:error", { sessionId, message: "Unauthorized session access" });
+        return;
       }
+      socket.join(`compiler:session:${sessionId}`);
+      if (cursor >= 0) {
+        try {
+          const replay = e2bCompiler.getSessionOutput(sessionId, user.id, cursor);
+          for (const chunk of replay.chunks) {
+            socket.emit("compiler:output", { sessionId, chunk, nextCursor: replay.nextCursor });
+          }
+          if (replay.status !== "RUNNING") {
+            socket.emit("compiler:exit", {
+              sessionId,
+              status: replay.status,
+              exitCode: replay.exitCode,
+              executionTimeMs: replay.executionTimeMs,
+            });
+          }
+        } catch {}
+      }
+    });
+
+    socket.on("compiler:stdin", async (payload: { sessionId: string; input: string; eof?: boolean }) => {
+      if (!payload?.sessionId || !user?.id) return;
+      if (!e2bCompiler.verifySessionOwner(payload.sessionId, user.id)) return;
+      try {
+        await e2bCompiler.sendSessionStdin(
+          payload.sessionId,
+          user.id,
+          String(payload.input ?? ""),
+          Boolean(payload.eof)
+        );
+      } catch (err) {
+        socket.emit("compiler:error", {
+          sessionId: payload.sessionId,
+          message: err instanceof Error ? err.message : "Failed to forward input",
+        });
+      }
+    });
+
+    socket.on("compiler:stop", async (sessionId: string) => {
+      if (!sessionId || !user?.id) return;
+      if (!e2bCompiler.verifySessionOwner(sessionId, user.id)) return;
+      await e2bCompiler.terminateSession(sessionId, "STOPPED");
+      io.to(`compiler:session:${sessionId}`).emit("compiler:exit", {
+        sessionId,
+        status: "CANCELLED",
+        exitCode: null,
+      });
+    });
+
+    socket.on("compiler:resize", async (payload: { sessionId: string; cols: number; rows: number }) => {
+      if (!payload?.sessionId || !user?.id) return;
+      await e2bCompiler.resizeSession(payload.sessionId, user.id, payload.cols, payload.rows);
     });
 
     socket.on("compiler:leave", (sessionId: string) => {

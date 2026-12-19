@@ -33,6 +33,11 @@ import { toast } from "@/components/ui/sonner";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { CodeEditorPane } from "./compiler/CodeEditorPane";
 import { useCompilerStatus } from "./compiler/useCompilerStatus";
+import { getSocket } from "@/services/socket";
+
+const InteractiveTerminal = lazy(() =>
+  import("./compiler/InteractiveTerminal").then((m) => ({ default: m.InteractiveTerminal }))
+);
 import { useAssessmentGuard } from "@/hooks/useAssessmentGuard";
 import { FullscreenArtifactModal, type ArtifactItem } from "./compiler/FullscreenArtifactModal";
 import type { ExecutionHistoryEntry } from "./compiler/ExecutionHistoryPanel";
@@ -107,8 +112,6 @@ function mapExecStateLabel(status?: string): string {
       return "Memory Limit Exceeded";
     case "WRONG_ANSWER":
       return "Wrong Answer";
-    case "CANCELLED":
-      return "Cancelled";
     default:
       return status || "Ready";
   }
@@ -494,6 +497,27 @@ export function CompilerWorkspacePage() {
       interactiveIdRef.current = sid;
       let cursor = Number(data?.nextCursor ?? data?.chunks?.length ?? 0);
       let consecutiveErrors = 0;
+
+      // Real-time Socket.IO streaming (with polling fallback)
+      const accessToken = useAuthStore.getState().token || undefined;
+      const sock = accessToken ? getSocket(accessToken) : null;
+      const onSockOutput = (ev: any) => {
+        if (ev?.sessionId !== sid || !ev?.chunk) return;
+        if (typeof ev.chunk.seq === "number" && ev.chunk.seq < cursor) return;
+        cursor = Math.max(cursor, (ev.chunk.seq ?? cursor) + 1);
+        setConsoleText((prev) => prev + String(ev.chunk.text || ""));
+      };
+      const onSockExit = (ev: any) => {
+        if (ev?.sessionId !== sid) return;
+        sock?.off("compiler:output", onSockOutput);
+        sock?.off("compiler:exit", onSockExit);
+        finalizeRun({ ...ev, chunks: [] });
+      };
+      if (sock) {
+        sock.on("compiler:output", onSockOutput);
+        sock.on("compiler:exit", onSockExit);
+        sock.emit("compiler:join", { sessionId: sid, cursor });
+      }
 
       const scheduleNextPoll = () => {
         if (!interactiveIdRef.current) return;
@@ -1099,69 +1123,71 @@ export function CompilerWorkspacePage() {
             {!consoleCollapsed && (
               <div className="flex-1 overflow-y-auto p-3 text-xs">
                 {activeTab === "console" && (
-                  <div className="flex h-full flex-col justify-between gap-2">
-                    <div className="flex-1 overflow-y-auto font-mono text-xs whitespace-pre-wrap">
-                      {execError && <div style={{ color: palette.error }}>{execError}</div>}
-                      {consoleText ? (
-                        <pre className="whitespace-pre-wrap">{consoleText}</pre>
-                      ) : !execError ? (
-                        <span style={{ color: palette.muted }}>
-                          Click <strong>Run</strong> (or Ctrl+Enter) to execute immediately.
-                          {compilerStatus.interactiveSupported
-                            ? " Enter runtime input directly in the terminal below when prompted."
-                            : " Programs without input finish automatically; use 'Run with Input' if your program reads stdin."}
-                        </span>
-                      ) : null}
-                      <div ref={terminalEndRef} />
-                    </div>
-                    {!compilerStatus.interactiveSupported && !running && (
-                      <div className="flex items-center justify-end gap-2 border-t pt-2" style={{ borderColor: palette.border }}>
-                        <button
-                          type="button"
-                          onClick={() => setBatchInputModalOpen(true)}
-                          className="rounded border px-2.5 py-1 text-[11px] font-medium hover:border-[#FF6D24] hover:text-[#FF6D24]"
-                          style={{ borderColor: palette.border }}
-                        >
-                          Run with Batch Input
-                        </button>
-                      </div>
-                    )}
-                    {running && compilerStatus.interactiveSupported && (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault();
-                          void handleSendTerminalInput(false);
-                        }}
-                        className="flex items-center gap-2 border-t pt-2"
-                        style={{ borderColor: palette.border }}
-                      >
-                        <Terminal className="h-3.5 w-3.5 text-[#FF6D24]" />
-                        <input
-                          autoFocus
-                          value={terminalInput}
-                          onChange={(e) => setTerminalInput(e.target.value)}
-                          placeholder="Type runtime input and press Enter..."
-                          className="flex-1 rounded border bg-transparent px-2 py-1 font-mono text-xs outline-none focus:border-[#FF6D24]"
-                          style={{ borderColor: palette.border }}
-                        />
-                        <button
-                          type="submit"
-                          className="rounded bg-[#FF6D24] px-2.5 py-1 text-[11px] font-semibold text-white"
-                        >
-                          Send
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleSendTerminalInput(true)}
-                          className="rounded border px-2 py-1 text-[11px]"
-                          style={{ borderColor: palette.border }}
-                          title="Send EOF"
-                        >
-                          EOF
-                        </button>
-                      </form>
-                    )}
+              <div className="flex h-full flex-col justify-between gap-2">
+                <div className="flex-1 min-h-[150px] overflow-hidden">
+                  <Suspense fallback={<div className="p-2 text-xs font-mono">Loading terminal...</div>}>
+                    <InteractiveTerminal
+                      outputText={
+                        [execError, consoleText].filter(Boolean).join("\n") ||
+                        (compilerStatus.interactiveSupported
+                          ? "Click Run (Ctrl+Enter) and type input directly here when prompted.\r\n"
+                          : "Click Run (Ctrl+Enter) to execute. Batch Input dialog opens on Run in Judge0 mode.\r\n")
+                      }
+                      interactiveActive={running && compilerStatus.interactiveSupported}
+                      themeMode={themeMode}
+                      onSendData={(chunk) => {
+                        const sid = interactiveIdRef.current;
+                        if (!sid || !running) return;
+                        const accessToken = useAuthStore.getState().token || undefined;
+                        const sock = accessToken ? getSocket(accessToken) : null;
+                        if (sock?.connected) {
+                          sock.emit("compiler:stdin", { sessionId: sid, input: chunk, eof: chunk === "\x04" });
+                        } else {
+                          void api.post(`/compiler/interactive/${sid}/stdin`, { input: chunk, eof: chunk === "\x04" });
+                        }
+                      }}
+                      onResize={(cols, rows) => {
+                        const sid = interactiveIdRef.current;
+                        if (!sid || !running) return;
+                        const accessToken = useAuthStore.getState().token || undefined;
+                        const sock = accessToken ? getSocket(accessToken) : null;
+                        sock?.emit("compiler:resize", { sessionId: sid, cols, rows });
+                      }}
+                    />
+                  </Suspense>
+                </div>
+                {running && compilerStatus.interactiveSupported && (
+                  <div className="flex items-center justify-between gap-2 border-t pt-1.5" style={{ borderColor: palette.border }}>
+                    <span className="text-[11px]" style={{ color: palette.muted }}>
+                      Type directly in the terminal above (Enter to submit, Ctrl+D for EOF).
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sid = interactiveIdRef.current;
+                        if (!sid) return;
+                        void api.post(`/compiler/interactive/${sid}/stdin`, { input: "", eof: true });
+                      }}
+                      className="rounded border px-2 py-0.5 text-[11px]"
+                      style={{ borderColor: palette.border }}
+                    >
+                      Send EOF
+                    </button>
                   </div>
+                )}
+                {!compilerStatus.interactiveSupported && !running && (
+                  <div className="flex items-center justify-end gap-2 border-t pt-1.5" style={{ borderColor: palette.border }}>
+                    <button
+                      type="button"
+                      onClick={() => setBatchInputModalOpen(true)}
+                      className="rounded border px-2.5 py-1 text-[11px] font-medium hover:border-[#FF6D24] hover:text-[#FF6D24]"
+                      style={{ borderColor: palette.border }}
+                    >
+                      Run with Batch Input
+                    </button>
+                  </div>
+                )}
+              </div>
                 )}
 
                 {activeTab === "results" && (
@@ -1353,21 +1379,29 @@ export function CompilerWorkspacePage() {
           <div className="text-[11px] space-y-1" style={{ color: palette.muted }}>
             {(() => {
               const raw = String(execResult?.compileOutput || execError || consoleText || "");
+              const lineMatch = raw.match(/(?:line\s+|:)(\d+)(?::|\b)/i);
+              const lineRef = lineMatch ? `Line ${lineMatch[1]}: ` : "";
               const tips: string[] = [];
+              if (/ValueError|InputMismatchException/i.test(raw)) {
+                tips.push(`${lineRef}Invalid input type provided. Ensure numeric inputs match the expected integer/float format.`);
+              }
+              if (/NameError|undeclared|cannot find symbol/i.test(raw)) {
+                tips.push(`${lineRef}Undefined variable or symbol referenced. Check variable spelling and scope.`);
+              }
               if (/NoSuchElementException|EOFError|EOF when reading/i.test(raw)) {
-                tips.push("Program expected standard input (stdin). Use 'Run with Batch Input' to supply input and re-run.");
+                tips.push(`${lineRef}Program expected standard input (stdin). Provide input lines when prompted or in Batch Input.`);
               }
               if (/expected ['"]?;['"]?|SyntaxError/i.test(raw)) {
-                tips.push("Check syntax, missing semicolons, or unmatched brackets near the reported line.");
+                tips.push(`${lineRef}Syntax error: check missing semicolons, indentation, or unmatched brackets.`);
               }
               if (/ModuleNotFoundError|No module named/i.test(raw)) {
-                tips.push("Verify the imported Python library is supported in Python ML (NumPy, Pandas, Scikit-learn, Matplotlib, Seaborn, SciPy).");
+                tips.push(`${lineRef}Missing import or unsupported Python package. Supported ML packages: NumPy, Pandas, Scikit-learn, Matplotlib, Seaborn, SciPy, OpenPyXL, Joblib.`);
               }
-              if (execResult?.status === "TIME_LIMIT_EXCEEDED") {
+              if (execResult?.status === "TIME_LIMIT_EXCEEDED" || execResult?.status === "TIMED_OUT") {
                 tips.push("Execution exceeded the time limit. Check for infinite loops or optimize time complexity.");
               }
               if (tips.length === 0 && raw) {
-                tips.push(raw.split("\n").slice(0, 2).join(" • "));
+                tips.push(`${lineRef}${raw.split("\n").slice(0, 2).join(" • ")}`);
               }
               return tips.map((t, idx) => <div key={idx}>• {t}</div>);
             })()}
