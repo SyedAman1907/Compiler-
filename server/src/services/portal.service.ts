@@ -137,7 +137,7 @@ export async function getStudentActivityHeatmap(userId: string, year: number) {
     totalSubmissions: submissions.length,
     activeDays: days.filter((d) => d.count > 0).length,
     maxDailyCount: Math.max(...days.map((d) => d.count), 0),
-    daily: days,
+    days,
   };
 }
 
