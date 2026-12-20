@@ -82,7 +82,8 @@ export function AdminContests() {
     setLoading(true);
     try {
       const res = await api.get("/admin/contests");
-      setContests(res.data?.data || []);
+      const payload = res.data?.data;
+      setContests(Array.isArray(payload?.contests) ? payload.contests : []);
     } catch {
       toast.error("Failed to load contests");
       setContests([]);

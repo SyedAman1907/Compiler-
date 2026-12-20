@@ -11,6 +11,7 @@ import { startSubmissionWorker } from "./workers/submission.worker";
 import { startCompilerWorker } from "./workers/compiler.worker";
 import { shutdownQueues } from "./queues/connection";
 import { ensureDefaultInstitutionalPolicy } from "./services/assessmentPolicy.service";
+import { ensureMlRoteLearningQuestion } from "./services/mlRoteQuestion.service";
 import bcrypt from "bcryptjs";
 
 async function ensureAdminSeeded() {
@@ -47,6 +48,7 @@ async function bootstrap() {
   await ensureAdditiveSchema();
   await ensureAdminSeeded();
   await ensureDefaultInstitutionalPolicy();
+  await ensureMlRoteLearningQuestion();
 
   const { io, server: httpServer } = createApp();
   server = httpServer;

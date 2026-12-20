@@ -2326,6 +2326,7 @@ model Question {
   labScores        LabScore[]
   submissions      Submission[]
   vivaConfigurations VivaConfiguration[]
+  starterCode      Json?              // Language-keyed starter code, e.g. { "PYTHON": "# ...", "PYTHON_ML": "# ..." }
 
   @@index([slug])
   @@index([difficulty])

@@ -296,6 +296,15 @@ export async function ensureAdditiveSchema(): Promise<void> {
     )`,
     `CREATE INDEX IF NOT EXISTS "BattleResult_battleId_idx" ON "BattleResult"("battleId")`,
     `CREATE INDEX IF NOT EXISTS "BattleResult_winnerId_idx" ON "BattleResult"("winnerId")`,
+    // --- Phase 12: ML Rote Learning - starterCode field on Question table ---
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "starterCode" JSON`,
+    // --- Phase 17: Performance - leaderboard sorting field indexes ---
+    `CREATE INDEX IF NOT EXISTS "CodingProfile_totalSolved_idx" ON "CodingProfile"("totalSolved")`,
+    `CREATE INDEX IF NOT EXISTS "CodingProfile_easySolved_idx" ON "CodingProfile"("easySolved")`,
+    `CREATE INDEX IF NOT EXISTS "CodingProfile_mediumSolved_idx" ON "CodingProfile"("mediumSolved")`,
+    `CREATE INDEX IF NOT EXISTS "CodingProfile_hardSolved_idx" ON "CodingProfile"("hardSolved")`,
+    `CREATE INDEX IF NOT EXISTS "Submission_status_submittedAt_idx" ON "Submission"("status", "submittedAt")`,
+    `CREATE INDEX IF NOT EXISTS "LabScore_bestScore_idx" ON "LabScore"("bestScore")`,
   ];
 
   for (const sql of statements) {

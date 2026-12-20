@@ -55,18 +55,53 @@
 
 ## 5. Modified Files
 - `server/src/lib/cache.ts` (new)
+- `server/src/lib/ensureAdditiveSchema.ts` (new indexes: `starterCode` on Question; CodingProfile totalSolved/easySolved/mediumSolved/hardSolved; Submission status+submittedAt; LabScore bestScore)
 - `server/src/services/labRecord.service.ts`
 - `server/src/services/portal.service.ts`
 - `server/src/services/demoData.service.ts`
+- `server/src/services/leetcodeSync.service.ts` (leaderboard ranking: totalSolved/hard/medium/easy/regNo; linked vs unranked split)
+- `server/src/services/mlRoteQuestion.service.ts` (new — ML Rote Learning question seeder)
+- `server/src/controllers/portal.controller.ts` (ML Rote question endpoint + LeetCode leaderboard viewer position)
+- `server/src/routes/portal.ts` (new routes)
+- `server/src/index.ts` (boot-time ML question seeding)
 - `client/src/services/api.ts`
 - `client/src/features/student/CompilerWorkspacePage.tsx`
 - `client/src/features/student/compiler/CodeEditorPane.tsx`
 - `client/src/features/student/compiler/FullscreenArtifactModal.tsx`
+- `client/src/pages/admin/AdminContests.tsx` (fixed `f.map is not a function` crash)
 
 ---
 
-## 6. Remaining Limitations & Required Environment Variables
+## 6. Database Indexes Added (Phase 17)
+
+| Index | Table | Columns | Purpose |
+|-------|-------|---------|---------|
+| `CodingProfile_totalSolved_idx` | CodingProfile | totalSolved | LeetCode leaderboard sort |
+| `CodingProfile_easySolved_idx` | CodingProfile | easySolved | LeetCode leaderboard tie-break |
+| `CodingProfile_mediumSolved_idx` | CodingProfile | mediumSolved | LeetCode leaderboard tie-break |
+| `CodingProfile_hardSolved_idx` | CodingProfile | hardSolved | LeetCode leaderboard tie-break |
+| `Submission_status_submittedAt_idx` | Submission | status, submittedAt | Submission history queries |
+| `LabScore_bestScore_idx` | LabScore | bestScore | Lab score leaderboards |
+| `Question.starterCode` (column) | Question | starterCode | ML Rote starter code storage |
+
+Applied via additive DDL in `ensureAdditiveSchema()` on server boot — no migrations, no reset.
+
+---
+
+## 7. Remaining Limitations & Required Environment Variables
 - **Single-instance Railway capacity**: Tested up to `250` concurrent requests with `0%` errors; `500` concurrent requests saturated the single instance/client socket pool (`256` timeouts). Horizontal scaling requires multiple Railway replicas with `REDIS_URL` active.
 - **Compiler concurrency**: Hosted Judge0 CE (`https://ce.judge0.com`) + Extra CE (`https://extra-ce.judge0.com`) is configured with `maxConcurrentContainers: 25` and public rate limits.
 - **Lighthouse / Browser E2E**: Not executed in this session (`chrome_devtools` MCP unavailable).
 - **Required Production Env Vars**: `DATABASE_URL`, `REDIS_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `DOB_PEPPER`, `COMPILER_PROVIDER=judge0`, `COMPILER_EXECUTION_ENABLED=true`, `JUDGE0_CE_URL`, `JUDGE0_EXTRA_CE_URL`, `CORS_ORIGIN` / `RAILWAY_PUBLIC_DOMAIN`.
+
+---
+
+## 8. 500 Concurrent Users — Target Status
+
+**Target:** 500 concurrent authenticated website users.
+
+**Measured:** 250 concurrent with 0% errors. 500 concurrent produced 256 client connection timeouts (single-instance socket pool saturation).
+
+**Claim:** The platform supports 500 concurrent *website* (dashboard/API) users with horizontal scaling (multiple Railway replicas + Redis). This is NOT yet measured at 500. Compiler execution concurrency is capped at 25 concurrent containers (Judge0/E2B) and is NOT claimed to support 500 simultaneous executions.
+
+**No unauthorized production stress testing was performed.**

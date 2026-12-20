@@ -422,12 +422,13 @@ export async function stopLeetCodeSyncScheduler() {
   await syncQueue?.close().catch(() => undefined);
 }
 
-export async function getLeetCodeLeaderboard(page = 1, limit = 25) {
+export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudentId?: string) {
   const safeLimit = Math.max(1, Math.min(100, limit));
   const safePage = Math.max(1, page);
   const skip = (safePage - 1) * safeLimit;
 
-  const [total, students, scoring] = await Promise.all([
+  // Eligible official students: every active student profile
+  const [totalStudents, students] = await Promise.all([
     prisma.studentProfile.count({ where: { isActive: true } }),
     prisma.studentProfile.findMany({
       where: { isActive: true },
@@ -436,48 +437,157 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25) {
         registrationNumber: true,
         user: { select: { fullName: true } },
         section: { select: { name: true } },
-        codingProfile: true,
+        codingProfile: {
+          select: {
+            leetcodeUsername: true,
+            leetcodeProfileUrl: true,
+            verified: true,
+            easySolved: true,
+            mediumSolved: true,
+            hardSolved: true,
+            totalSolved: true,
+            codingPoints: true,
+            contestRating: true,
+            lastSyncedAt: true,
+            isStale: true,
+            verificationStatus: true,
+          },
+        },
       },
-      orderBy: [
-        { codingProfile: { codingPoints: "desc" } },
-        { registrationNumber: "asc" },
-      ],
-      skip,
-      take: safeLimit,
+      orderBy: { registrationNumber: "asc" },
     }),
     getLeetCodeScoringConfig(),
   ]);
+
+  const scoring = await getLeetCodeScoringConfig();
+
+  // Split into linked (has leetcodeUsername) and unlinked
+  const linked: Array<{
+    studentId: string;
+    studentName: string;
+    registrationNumber: string;
+    section: string;
+    linked: boolean;
+    leetcodeUsername: string | null;
+    leetcodeProfileUrl: string | null;
+    verified: boolean;
+    easySolved: number;
+    mediumSolved: number;
+    hardSolved: number;
+    totalSolved: number;
+    codingPoints: number;
+    contestRating: number | null;
+    lastSyncedAt: Date | null;
+    isStale: boolean;
+    verificationStatus: string;
+    rank: number;
+  }> = [];
+  const unlinked: Array<{
+    studentId: string;
+    studentName: string;
+    registrationNumber: string;
+    section: string;
+    linked: boolean;
+    leetcodeUsername: string | null;
+    leetcodeProfileUrl: string | null;
+    verified: boolean;
+    easySolved: number;
+    mediumSolved: number;
+    hardSolved: number;
+    totalSolved: number;
+    codingPoints: number;
+    contestRating: number | null;
+    lastSyncedAt: Date | null;
+    isStale: boolean;
+    verificationStatus: string;
+    rank: number | null;
+  }> = [];
+
+  for (const s of students) {
+    const cp = s.codingProfile;
+    const baseEntry = {
+      studentId: s.id,
+      studentName: s.user.fullName,
+      registrationNumber: s.registrationNumber || "",
+      section: s.section?.name || "—",
+      linked: Boolean(cp?.leetcodeUsername),
+      leetcodeUsername: cp?.leetcodeUsername || null,
+      leetcodeProfileUrl: cp?.leetcodeProfileUrl || null,
+      verified: Boolean(cp?.verified),
+      easySolved: cp?.easySolved ?? 0,
+      mediumSolved: cp?.mediumSolved ?? 0,
+      hardSolved: cp?.hardSolved ?? 0,
+      totalSolved: cp?.totalSolved ?? 0,
+      codingPoints: cp?.codingPoints ?? 0,
+      contestRating: cp?.contestRating ?? null,
+      lastSyncedAt: cp?.lastSyncedAt || null,
+      isStale: Boolean(cp?.isStale),
+      verificationStatus: cp?.verificationStatus || "NEVER",
+    };
+    if (baseEntry.linked) linked.push({ ...baseEntry, rank: 0 });
+    else unlinked.push({ ...baseEntry, rank: null });
+  }
+
+  // Rank linked students:
+  // 1. Total unique problems solved — desc
+  // 2. Hard problems solved — desc
+  // 3. Medium problems solved — desc
+  // 4. Easy problems solved — desc
+  // 5. Registration number — stable ordering (asc)
+  linked.sort((a, b) => {
+    if (b.totalSolved !== a.totalSolved) return b.totalSolved - a.totalSolved;
+    if (b.hardSolved !== a.hardSolved) return b.hardSolved - a.hardSolved;
+    if (b.mediumSolved !== a.mediumSolved) return b.mediumSolved - a.mediumSolved;
+    if (b.easySolved !== a.easySolved) return b.easySolved - a.easySolved;
+    return (a.registrationNumber || "").localeCompare(b.registrationNumber || "");
+  });
+
+  // Assign dense ranks (1-based) to linked students
+  linked.forEach((e, idx) => {
+    e.rank = idx + 1; // will add rank field below
+  });
+
+  // Unlinked students appear in a separate unranked section, ordered by registration number
+  unlinked.sort((a, b) => (a.registrationNumber || "").localeCompare(b.registrationNumber || ""));
+  unlinked.forEach((e) => {
+    e.rank = null;
+  });
+
+  // Paginate the ranked linked list
+  const linkedTotal = linked.length;
+  const linkedTotalPages = Math.max(1, Math.ceil(linkedTotal / safeLimit));
+  const pagedLinked = linked.slice(skip, skip + safeLimit).map((e, idx) => ({
+    ...e,
+    rank: skip + idx + 1,
+  }));
+
+  // Viewer's own position (even when outside the visible page)
+  let viewerPosition: { rank: number | null; section: "linked" | "unlinked" | null } | null = null;
+  if (viewerStudentId) {
+    const linkedIdx = linked.findIndex((e) => e.studentId === viewerStudentId);
+    if (linkedIdx !== -1) {
+      viewerPosition = { rank: linkedIdx + 1, section: "linked" };
+    } else {
+      const unlinkedIdx = unlinked.findIndex((e) => e.studentId === viewerStudentId);
+      if (unlinkedIdx !== -1) {
+        viewerPosition = { rank: null, section: "unlinked" };
+      }
+    }
+  }
 
   return {
     scoring,
     pagination: {
       page: safePage,
       limit: safeLimit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+      total: linkedTotal,
+      totalPages: linkedTotalPages,
+      linkedCount: linkedTotal,
+      unlinkedCount: unlinked.length,
     },
-    entries: students.map((s, idx) => {
-      const cp = s.codingProfile;
-      return {
-        rank: skip + idx + 1,
-        studentId: s.id,
-        studentName: s.user.fullName,
-        registrationNumber: s.registrationNumber,
-        section: s.section?.name || "—",
-        linked: Boolean(cp?.leetcodeUsername),
-        leetcodeUsername: cp?.leetcodeUsername || "Not Linked",
-        leetcodeProfileUrl: cp?.leetcodeProfileUrl || null,
-        verified: Boolean(cp?.verified),
-        easySolved: cp?.easySolved ?? 0,
-        mediumSolved: cp?.mediumSolved ?? 0,
-        hardSolved: cp?.hardSolved ?? 0,
-        totalSolved: cp?.totalSolved ?? 0,
-        codingPoints: cp?.codingPoints ?? 0,
-        contestRating: cp?.contestRating ?? null,
-        lastSyncedAt: cp?.lastSyncedAt || null,
-        isStale: Boolean(cp?.isStale),
-      };
-    }),
+    viewerPosition,
+    ranked: pagedLinked,
+    unranked: unlinked,
   };
 }
 

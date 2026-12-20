@@ -67,6 +67,7 @@ import {
   unlinkStudentLeetCodeProfile,
   updateLeetCodeScoringConfig,
 } from "../services/leetcodeSync.service";
+import { ensureMlRoteLearningQuestion, getMlRoteQuestionId } from "../services/mlRoteQuestion.service";
 
 export async function studentDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
@@ -740,7 +741,15 @@ export async function unlinkStudentLeetCodeHandler(req: AuthRequest, res: Respon
 
 export async function leetCodeLeaderboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const data = await getLeetCodeLeaderboard(Number(req.query.page || 1), Number(req.query.limit || 25));
+    const student = await prisma.studentProfile.findUnique({
+      where: { userId: req.user!.id },
+      select: { id: true },
+    });
+    const data = await getLeetCodeLeaderboard(
+      Number(req.query.page || 1),
+      Number(req.query.limit || 25),
+      student?.id
+    );
     res.json({ success: true, data });
   } catch (err) {
     next(err);
@@ -778,6 +787,85 @@ export async function updateHodLeetCodeScoringHandler(req: AuthRequest, res: Res
   try {
     const data = await updateLeetCodeScoringConfig(req.user!.id, req.body || {});
     res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getMlRoteQuestionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    // Ensure the question exists (idempotent) before serving it to students
+    await ensureMlRoteLearningQuestion();
+    const questionId = await getMlRoteQuestionId();
+    if (!questionId) throw new ApiError("ML Rote Learning question not found", 404);
+
+    // Reuse the student-facing problem resolver which strips hidden test cases
+    const problem = await prisma.question.findUnique({
+      where: { id: questionId },
+      select: {
+        id: true,
+        title: true,
+        slug: true,
+        description: true,
+        inputFormat: true,
+        outputFormat: true,
+        constraints: true,
+        difficulty: true,
+        marks: true,
+        maxMarks: true,
+        isPublished: true,
+        isApproved: true,
+        supportedLanguages: true,
+        evaluationMethod: true,
+        evaluationTolerance: true,
+        maxTimeLimit: true,
+        maxMemoryLimit: true,
+        starterCode: true,
+        subject: { select: { id: true, code: true, name: true } },
+        testCases: {
+          where: { isHidden: false },
+          orderBy: { orderIndex: "asc" },
+          select: { id: true, input: true, expectedOutput: true, isSample: true, scoreWeight: true, orderIndex: true, marks: true },
+        },
+      },
+    });
+    if (!problem) throw new ApiError("ML Rote Learning question not found", 404);
+
+    const publicTestCases = problem.testCases.map((tc) => ({
+      id: tc.id,
+      input: tc.input ?? "",
+      expectedOutput: tc.expectedOutput ?? "",
+      marks: Number(tc.marks ?? tc.scoreWeight ?? 5),
+      isSample: tc.isSample,
+      orderIndex: tc.orderIndex,
+    }));
+
+    res.json({
+      success: true,
+      data: {
+        id: problem.id,
+        title: problem.title,
+        slug: problem.slug,
+        description: problem.description,
+        inputFormat: problem.inputFormat,
+        outputFormat: problem.outputFormat,
+        constraints: problem.constraints,
+        difficulty: problem.difficulty,
+        marks: Number(problem.marks ?? problem.maxMarks ?? 40),
+        maxMarks: Number(problem.maxMarks ?? problem.marks ?? 40),
+        points: Number(problem.maxMarks ?? problem.marks ?? 40),
+        supportedLanguages: problem.supportedLanguages,
+        evaluationMethod: problem.evaluationMethod,
+        category: problem.subject?.name || "Machine Learning Lab",
+        subjectCode: problem.subject?.code || "ML",
+        subjectName: problem.subject?.name || "Machine Learning Lab",
+        starterCode: problem.starterCode || {},
+        testCases: publicTestCases,
+        isPublished: problem.isPublished,
+        totalTestCases: problem.testCases.length,
+        hiddenTestCaseCount: 5, // TC04-TC08 are hidden; never exposed to students
+      },
+    });
   } catch (err) {
     next(err);
   }

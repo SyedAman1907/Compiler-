@@ -61,6 +61,7 @@ import {
   communityContributionsTabHandler,
   getHodLeetCodeScoringHandler,
   updateHodLeetCodeScoringHandler,
+  getMlRoteQuestionHandler,
 } from "../controllers/portal.controller";
 
 const router = Router();
@@ -70,6 +71,7 @@ router.use(authenticate, requireAuth, ensureNotSuspended);
 // Student portal
 router.get("/student/dashboard", authorize("STUDENT"), studentDashboardHandler);
 router.get("/student/activity-heatmap", authorize("STUDENT"), studentActivityHeatmapHandler);
+router.get("/student/ml-rote-question", authorize("STUDENT"), getMlRoteQuestionHandler);
 router.get("/student/lab-programs", authorize("STUDENT"), async (req: any, res, next) => {
   try {
     const subjectCode = (req.query.subjectCode as string) || undefined;
