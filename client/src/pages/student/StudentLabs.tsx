@@ -62,18 +62,7 @@ export function StudentLabs() {
                   </TableCell>
                   <TableCell>
                     <Button variant="orange" size="sm" asChild>
-                      <a
-                        href="/student/compiler"
-                        onClick={(e) => {
-                          const el = document.documentElement;
-                          const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
-                          if (req) {
-                            void req.call(el).catch(() => {});
-                          }
-                        }}
-                      >
-                        Open Lab
-                      </a>
+                      <a href="/student/compiler">Open Lab</a>
                     </Button>
                   </TableCell>
                 </TableRow>

@@ -63,12 +63,9 @@ export function useAssessmentGuard({
   const [isSuspended, setIsSuspended] = useState(false);
   const [violationBanner, setViolationBanner] = useState<string | null>(null);
   const [leaseConflict, setLeaseConflict] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(Boolean(document.fullscreenElement));
-  const [fullscreenRequired, setFullscreenRequired] = useState<boolean>(false);
 
   const leaseTokenRef = useRef<string | null>(null);
   const lastViolationTsRef = useRef<number>(0);
-  const lastFullscreenTsRef = useRef<number>(0);
   const codeRef = useRef(code);
   const langRef = useRef(language);
   const probRef = useRef(problemId);
@@ -78,19 +75,6 @@ export function useAssessmentGuard({
   langRef.current = language;
   probRef.current = problemId;
   execRef.current = isExecuting;
-
-  // Update fullscreen-required flag based on policy.
-  // Fullscreen is mandatory across PRACTICE / LAB / CONTEST when requireFullscreen is true.
-  useEffect(() => {
-    setFullscreenRequired(
-      Boolean(
-        policy?.requireFullscreen &&
-          policy.antiCheatingEnabled &&
-          policy.sessionId &&
-          policy.requireFullscreen
-      )
-    );
-  }, [policy]);
 
   useEffect(() => {
     if (policy) {
@@ -147,33 +131,6 @@ export function useAssessmentGuard({
     [policy, isSuspended]
   );
 
-  // Report fullscreen state to server + broadcast via Socket.IO
-  const reportFullscreenState = useCallback(
-    async (entered: boolean) => {
-      if (!policy?.antiCheatingEnabled || !policy.sessionId) return;
-      if (!navigator.onLine) return;
-      const now = Date.now();
-      if (now - lastFullscreenTsRef.current < 1000) return; // debounce 1s
-      lastFullscreenTsRef.current = now;
-
-      setIsFullscreen(entered);
-
-      try {
-        await api.post("/portal/assessment/fullscreen", {
-          entered,
-          mode: policy.mode,
-          sessionId: policy.sessionId,
-          problemId: probRef.current || undefined,
-          code: codeRef.current,
-          language: langRef.current,
-        });
-      } catch {
-        // Ignore network failures for fullscreen reporting
-      }
-    },
-    [policy]
-  );
-
   // Lease acquisition + heartbeat for multi-tab / multi-device protection
   useEffect(() => {
     if (!policy?.antiCheatingEnabled || !policy.sessionId || policy.mode === "PRACTICE") return;
@@ -215,7 +172,7 @@ export function useAssessmentGuard({
     };
   }, [policy?.antiCheatingEnabled, policy?.sessionId, policy?.mode, reportViolation]);
 
-  // External tab switch, pagehide, clipboard, fullscreen, blur/focus listeners
+  // External tab switch, pagehide, and clipboard listeners (internal navigation & blur ignored)
   useEffect(() => {
     if (!policy?.antiCheatingEnabled || isSuspended) {
       return;
@@ -231,38 +188,6 @@ export function useAssessmentGuard({
       void reportViolation("PAGE_EXIT", "Navigated away from monitored browser page");
     };
 
-    const onFullscreenChange = () => {
-      const nowInFullscreen = Boolean(document.fullscreenElement);
-      if (nowInFullscreen !== isFullscreen) {
-        // Report fullscreen state change to server (records violation on exit if applicable)
-        void reportFullscreenState(nowInFullscreen);
-      }
-    };
-
-    const onFullscreenError = () => {
-      // Fullscreen request was rejected by the browser — not a violation, but the
-      // student must use the Enter Fullscreen button to proceed.
-      setIsFullscreen(false);
-      setFullscreenRequired(true);
-    };
-
-    const onBlur = () => {
-      // If we lose focus while in fullscreen, check if we actually exited
-      if (isFullscreen && !document.fullscreenElement) {
-        setIsFullscreen(false);
-        void reportFullscreenState(false);
-      }
-    };
-
-    const onFocus = () => {
-      // Re-sync fullscreen state on regain focus
-      const nowInFullscreen = Boolean(document.fullscreenElement);
-      if (nowInFullscreen !== isFullscreen) {
-        setIsFullscreen(nowInFullscreen);
-        void reportFullscreenState(nowInFullscreen);
-      }
-    };
-
     const onClipboard = (e: ClipboardEvent) => {
       if (policy.allowClipboard === false) {
         const target = e.target as HTMLElement | null;
@@ -274,10 +199,6 @@ export function useAssessmentGuard({
 
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
-    document.addEventListener("fullscreenchange", onFullscreenChange);
-    document.addEventListener("fullscreenerror", onFullscreenError);
-    window.addEventListener("blur", onBlur);
-    window.addEventListener("focus", onFocus);
     document.addEventListener("copy", onClipboard);
     document.addEventListener("paste", onClipboard);
     document.addEventListener("cut", onClipboard);
@@ -285,21 +206,11 @@ export function useAssessmentGuard({
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
-      document.removeEventListener("fullscreenchange", onFullscreenChange);
-      document.removeEventListener("fullscreenerror", onFullscreenError);
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("focus", onFocus);
       document.removeEventListener("copy", onClipboard);
       document.removeEventListener("paste", onClipboard);
       document.removeEventListener("cut", onClipboard);
     };
-  }, [
-    policy,
-    isSuspended,
-    reportViolation,
-    reportFullscreenState,
-    isFullscreen,
-  ]);
+  }, [policy, isSuspended, reportViolation]);
 
   return {
     violationCount,
@@ -307,8 +218,5 @@ export function useAssessmentGuard({
     isSuspended,
     violationBanner,
     leaseConflict,
-    isFullscreen,
-    fullscreenRequired,
-    reportFullscreenState,
   };
 }

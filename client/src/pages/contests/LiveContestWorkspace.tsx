@@ -120,18 +120,7 @@ export function LiveContestWorkspace() {
               <h3 className="font-semibold mb-3">Problems</h3>
               <p className="text-sm text-muted-foreground">Solve problems in the online compiler.</p>
               <Button className="w-full" asChild disabled={!timer.isLive}>
-                <Link
-                  to={`/contests/${contestId}/compiler`}
-                  onClick={(e) => {
-                    const el = document.documentElement;
-                    const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
-                    if (req) {
-                      void req.call(el).catch(() => {});
-                    }
-                  }}
-                >
-                  Open Compiler
-                </Link>
+                <Link to={`/contests/${contestId}/compiler`}>Open Compiler</Link>
               </Button>
             </div>
             <div className="flex-1 lg:w-2/3 border-l border-border pl-6">

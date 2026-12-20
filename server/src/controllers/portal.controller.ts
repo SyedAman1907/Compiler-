@@ -35,7 +35,6 @@ import { ApiError } from "../middleware/error";
 import {
   getActiveAssessmentPolicy,
   recordAssessmentViolation,
-  recordFullscreenState,
   reactivateLabSession,
   suspendLabSession,
   acquireAssessmentLease,
@@ -500,22 +499,6 @@ export async function reportAssessmentViolationHandler(req: AuthRequest, res: Re
       code: req.body?.code,
       language: req.body?.language,
       problemId: req.body?.problemId,
-    });
-    res.json({ success: true, data: result });
-  } catch (err) {
-    next(err);
-  }
-}
-
-export async function reportFullscreenStateHandler(req: AuthRequest, res: Response, next: NextFunction) {
-  try {
-    const result = await recordFullscreenState(req.user!.id, {
-      entered: req.body?.entered === true,
-      mode: req.body?.mode,
-      sessionId: req.body?.sessionId,
-      problemId: req.body?.problemId,
-      code: req.body?.code,
-      language: req.body?.language,
     });
     res.json({ success: true, data: result });
   } catch (err) {

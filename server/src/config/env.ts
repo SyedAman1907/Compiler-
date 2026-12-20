@@ -51,7 +51,7 @@ const envSchema = z.object({
   COMPILER_DEMO_ALLOWLIST: z.string().optional(),
 
   // --- Anti-cheating policy ---
-  MAX_ASSESSMENT_VIOLATIONS: z.string().default("3").transform((v) => parseInt(v, 10) || 3),
+  MAX_ASSESSMENT_VIOLATIONS: z.string().default("1").transform((v) => parseInt(v, 10) || 1),
 });
 
 export const env = envSchema.parse(process.env);

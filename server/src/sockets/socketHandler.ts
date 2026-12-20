@@ -223,31 +223,6 @@ export function socketHandler(io: IOServer): void {
       }
     });
 
-    // Fullscreen state change events from client
-    socket.on("fullscreen:enter", (payload: { mode?: string; sessionId?: string | null }) => {
-      if (!user?.id) return;
-      try {
-        io.to(`user:${user.id}`).emit("fullscreen:enter", {
-          userId: user.id,
-          mode: payload?.mode || null,
-          sessionId: payload?.sessionId || null,
-          timestamp: new Date().toISOString(),
-        });
-      } catch {}
-    });
-
-    socket.on("fullscreen:exit", (payload: { mode?: string; sessionId?: string | null }) => {
-      if (!user?.id) return;
-      try {
-        io.to(`user:${user.id}`).emit("fullscreen:exit", {
-          userId: user.id,
-          mode: payload?.mode || null,
-          sessionId: payload?.sessionId || null,
-          timestamp: new Date().toISOString(),
-        });
-      } catch {}
-    });
-
     socket.on("disconnect", () => {
       logger.info("[Socket] Disconnected", { userId: user?.id, socketId: socket.id });
     });

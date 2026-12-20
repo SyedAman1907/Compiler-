@@ -128,14 +128,6 @@ export function Sidebar() {
                 key={item.href}
                 href={item.href}
                 onClick={(e) => {
-                  // Request browser fullscreen on Compiler entry (user activation)
-                  if (item.label === "Compiler" && roleMatch) {
-                    const el = document.documentElement;
-                    const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
-                    if (req) {
-                      void req.call(el).catch(() => {});
-                    }
-                  }
                   if (roleMatch) navigate(item.href);
                 }}
                 className={cn(

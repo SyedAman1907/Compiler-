@@ -33,7 +33,6 @@ import {
   verifyLabRecordHandler,
   getAssessmentPolicyHandler,
   reportAssessmentViolationHandler,
-  reportFullscreenStateHandler,
   acquireAssessmentLeaseHandler,
   heartbeatAssessmentLeaseHandler,
   reactivateAssessmentSessionHandler,
@@ -121,7 +120,6 @@ router.get("/assessment/policy", getAssessmentPolicyHandler);
 router.post("/assessment/lease", authorize("STUDENT"), acquireAssessmentLeaseHandler);
 router.post("/assessment/heartbeat", authorize("STUDENT"), heartbeatAssessmentLeaseHandler);
 router.post("/assessment/violation", authorize("STUDENT"), reportAssessmentViolationHandler);
-router.post("/assessment/fullscreen", authorize("STUDENT"), reportFullscreenStateHandler);
 router.post("/assessment/reactivate/:participantId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), reactivateAssessmentSessionHandler);
 router.post("/assessment/suspend/:participantId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), suspendAssessmentSessionHandler);
 router.post("/violations/:violationId/review", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), reviewViolationHandler);

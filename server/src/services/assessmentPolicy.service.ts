@@ -43,91 +43,9 @@ const recentViolationWindow = new Map<string, number>();
 
 const SUSPENSION_DURATION_HOURS = 24;
 
-// Tracks browser fullscreen state per user for enforcement of mandatory fullscreen.
-// Key: userId, Value: { entered, enteredAt, exitedAt }
-const userFullscreenState = new Map<string, { entered: boolean; enteredAt?: Date; exitedAt?: Date }>();
-
-export function getFullscreenState(userId: string): { entered: boolean; enteredAt?: Date; exitedAt?: Date } {
-  return userFullscreenState.get(userId) || { entered: false };
-}
-
-/**
- * Records the browser fullscreen state for a user, broadcasts it via Socket.IO,
- * and records a violation if fullscreen is exited during an active anti-cheating assessment.
- * Fullscreen state changes are deduped via the existing grace window.
- */
-export async function recordFullscreenState(
-  userId: string,
-  input: { entered: boolean; mode?: AssessmentMode; sessionId?: string | null; problemId?: string; code?: string; language?: string }
-) {
-  const [policy, thresholds] = await Promise.all([
-    getActiveAssessmentPolicy(userId),
-    getAssessmentThresholds(),
-  ]);
-
-  // Dedupe rapid fullscreen events within grace window (shared with visibilitychange/blur dedupe)
-  const dedupeKey = `${userId}:fullscreen`;
-  const lastAt = recentViolationWindow.get(dedupeKey);
-  if (lastAt && Date.now() - lastAt < thresholds.gracePeriodMs) {
-    return { deduplicated: true, entered: input.entered };
-  }
-  recentViolationWindow.set(dedupeKey, Date.now());
-
-  const now = new Date();
-  const prev = userFullscreenState.get(userId);
-  const state = {
-    entered: input.entered,
-    enteredAt: input.entered ? now : (prev?.enteredAt),
-    exitedAt: !input.entered ? now : (prev?.exitedAt),
-  };
-  userFullscreenState.set(userId, state);
-
-  // Broadcast fullscreen state change via Socket.IO to all connected portals
-  try {
-    const io = getIo();
-    if (io) {
-      const payload = {
-        userId,
-        entered: input.entered,
-        mode: policy.mode,
-        sessionId: policy.sessionId,
-        timestamp: now.toISOString(),
-      };
-      io.emit("fullscreen:state", payload);
-      if (input.entered) {
-        io.emit("fullscreen:enter", payload);
-      } else {
-        io.emit("fullscreen:exit", payload);
-      }
-    }
-  } catch {}
-
-  // If exiting fullscreen during an active restricted assessment, record a violation
-  if (!input.entered && policy.antiCheatingEnabled && policy.sessionId && policy.mode !== "PRACTICE") {
-    try {
-      return await recordAssessmentViolation(userId, {
-        eventId: `${dedupeKey}-${Date.now()}`,
-        type: "FULLSCREEN_EXIT",
-        description: "Browser fullscreen exited during assessment",
-        code: input.code,
-        language: input.language,
-        problemId: input.problemId,
-      });
-    } catch (err) {
-      // If violation tracking is disabled (e.g. unrestricted practice), just return state
-      if ((err as any)?.statusCode === 400) {
-        return { deduplicated: false, entered: false, action: "TRACKING_DISABLED" };
-      }
-      throw err;
-    }
-  }
-
-  return { deduplicated: false, entered: input.entered };
-}
-
 function getDefaultMaxViolations(): number {
   const v = Number(env.MAX_ASSESSMENT_VIOLATIONS);
-  return Number.isFinite(v) && v >= 1 && v <= 5 ? v : 3;
+  return Number.isFinite(v) && v >= 1 && v <= 5 ? v : 1;
 }
 
 async function getAssessmentThresholds() {
@@ -174,7 +92,7 @@ export async function ensureDefaultInstitutionalPolicy(): Promise<void> {
         value: {
           enabled: true,
           maxViolations: defaultMax,
-          requireFullscreen: true,
+          requireFullscreen: false,
           allowClipboard: true,
           showWatermark: true,
         },
@@ -202,9 +120,9 @@ export async function getHodAntiCheatingPolicy() {
     gracePeriodMs: Math.max(1000, Math.min(300000, Number(cVal.gracePeriodMs || 3000))),
     gracePeriodSeconds: Math.round(Math.max(1000, Math.min(300000, Number(cVal.gracePeriodMs || 3000))) / 1000),
     practiceStrictEnabled: Boolean(pVal.enabled),
-    practiceRequireFullscreen: true,
+    practiceRequireFullscreen: false,
     practiceAllowClipboard: pVal.allowClipboard !== false,
-    forcedFullscreen: true,
+    forcedFullscreen: false,
     automaticMaximization: false,
     internalNavigationViolation: false,
     startNewSessionBypass: false,
@@ -242,7 +160,7 @@ export async function updateHodAntiCheatingPolicy(
   const nextPractice = {
     enabled: input.practiceStrictEnabled ?? current.practiceStrictEnabled,
     maxViolations: nextMaxLab,
-    requireFullscreen: true,
+    requireFullscreen: false,
     allowClipboard: input.practiceAllowClipboard ?? current.practiceAllowClipboard,
     showWatermark: Boolean(input.practiceStrictEnabled ?? current.practiceStrictEnabled),
   };
@@ -453,7 +371,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       registrationNumber: user.registrationNumber || activeLabPart.registrationNumber,
       antiCheatingEnabled: true,
       maxViolations: thresholds.maxLabViolations,
-      requireFullscreen: true,
+      requireFullscreen: false,
       allowClipboard: false,
       showWatermark: true,
       allowAi: false,
@@ -508,7 +426,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       registrationNumber: user.registrationNumber || null,
       antiCheatingEnabled: restricted,
       maxViolations: thresholds.maxContestViolations,
-      requireFullscreen: true,
+      requireFullscreen: false,
       allowClipboard: !restricted,
       showWatermark: restricted,
       allowAi: false,
@@ -613,7 +531,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       title: "Strict Practice Mode",
       antiCheatingEnabled: true,
       maxViolations: maxV,
-      requireFullscreen: true,
+      requireFullscreen: false,
       allowClipboard: pVal.allowClipboard !== false,
       showWatermark: Boolean(pVal.showWatermark),
       allowAi: false,
@@ -655,18 +573,6 @@ export async function assertAssessmentNotLocked(userId: string): Promise<void> {
       `ANTI-CHEATING VIOLATION DETECTED (${policy.violationCount}/${policy.maxViolations || 1}) — Temporarily locked pending faculty/HOD review.`,
       403
     );
-  }
-
-  // Mandatory fullscreen enforcement: execution is disabled outside fullscreen
-  // during any active restricted assessment (LAB, CONTEST, or strict PRACTICE).
-  if (policy.antiCheatingEnabled && policy.sessionId && policy.mode !== "PRACTICE") {
-    const fsState = getFullscreenState(userId);
-    if (!fsState.entered) {
-      throw new ApiError(
-        "BROWSER FULLSCREEN REQUIRED — Please enter fullscreen mode before running or submitting code.",
-        403
-      );
-    }
   }
 }
 

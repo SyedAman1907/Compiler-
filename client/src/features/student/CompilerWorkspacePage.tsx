@@ -180,7 +180,6 @@ export function CompilerWorkspacePage() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const dragModeRef = useRef<"horizontal" | "vertical" | null>(null);
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
-  const fullscreenEnteredRef = useRef<boolean>(false);
 
   const compilerStatus = useCompilerStatus();
 
@@ -220,9 +219,6 @@ export function CompilerWorkspacePage() {
     maxViolations,
     isSuspended,
     violationBanner,
-    isFullscreen,
-    fullscreenRequired,
-    reportFullscreenState,
   } = useAssessmentGuard({
     policy,
     code,
@@ -234,91 +230,6 @@ export function CompilerWorkspacePage() {
   useEffect(() => {
     if (!allowAi && aiOpen) setAiOpen(false);
   }, [allowAi, aiOpen]);
-
-  // --- Automatic Fullscreen on Entry ---
-  // When the compiler page loads, immediately request fullscreen using the initial
-  // user activation from the navigation click. If fullscreen is rejected or the
-  // student arrives via direct URL, the Enter Fullscreen button is shown.
-  useEffect(() => {
-    const el = document.documentElement;
-    const requestFullscreen = async () => {
-      if (fullscreenEnteredRef.current) return;
-      if (document.fullscreenElement) {
-        fullscreenEnteredRef.current = true;
-        setIsFullscreenGuard(true);
-        return;
-      }
-      try {
-        if (el.requestFullscreen) {
-          await el.requestFullscreen();
-        } else if ((el as any).webkitRequestFullscreen) {
-          await (el as any).webkitRequestFullscreen();
-        } else if ((el as any).msRequestFullscreen) {
-          await (el as any).msRequestFullscreen();
-        }
-        fullscreenEnteredRef.current = true;
-        setIsFullscreenGuard(true);
-      } catch {
-        // Fullscreen rejected — Enter Fullscreen button will be shown
-        fullscreenEnteredRef.current = false;
-      }
-    };
-
-    // Only auto-request if policy requires fullscreen and we haven't tried yet
-    if (fullscreenRequired && !fullscreenEnteredRef.current && !document.fullscreenElement) {
-      void requestFullscreen();
-    }
-
-    return () => {};
-  }, [fullscreenRequired]);
-
-  // Local fullscreen state guard (synced with useAssessmentGuard via reportFullscreenState)
-  const [isFullscreenGuard, setIsFullscreenGuard] = useState<boolean>(Boolean(document.fullscreenElement));
-
-  // Sync fullscreen state with the hook
-  useEffect(() => {
-    const onFullscreenChange = () => {
-      const nowInFullscreen = Boolean(document.fullscreenElement);
-      setIsFullscreenGuard(nowInFullscreen);
-      void reportFullscreenState(nowInFullscreen);
-    };
-    document.addEventListener("fullscreenchange", onFullscreenChange);
-    setIsFullscreenGuard(Boolean(document.fullscreenElement));
-    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
-  }, [reportFullscreenState]);
-
-  // Enter fullscreen - called from mandatory Enter Fullscreen button
-  const enterFullscreen = useCallback(async () => {
-    const el = document.documentElement;
-    try {
-      if (el.requestFullscreen) {
-        await el.requestFullscreen();
-      } else if ((el as any).webkitRequestFullscreen) {
-        await (el as any).webkitRequestFullscreen();
-      } else if ((el as any).msRequestFullscreen) {
-        await (el as any).msRequestFullscreen();
-      }
-      fullscreenEnteredRef.current = true;
-      setIsFullscreenGuard(true);
-      void reportFullscreenState(true);
-    } catch (err) {
-      toast.error("Failed to enter fullscreen. Please grant fullscreen permission in your browser.");
-    }
-  }, [reportFullscreenState]);
-
-  // Exit fullscreen
-  const exitFullscreen = useCallback(() => {
-    if (document.exitFullscreen) {
-      document.exitFullscreen().catch(() => {});
-    } else if ((document as any).webkitExitFullscreen) {
-      (document as any).webkitExitFullscreen().catch(() => {});
-    } else if ((document as any).msExitFullscreen) {
-      (document as any).msExitFullscreen().catch(() => {});
-    }
-    fullscreenEnteredRef.current = false;
-    setIsFullscreenGuard(false);
-    void reportFullscreenState(false);
-  }, [reportFullscreenState]);
 
   useEffect(() => {
     try {
@@ -428,14 +339,6 @@ export function CompilerWorkspacePage() {
   useEffect(() => () => stopPolling(), [stopPolling]);
 
   const handleRun = useCallback(async (overrideStdin?: string) => {
-    // Mandatory fullscreen enforcement: execution is disabled outside fullscreen
-    if (fullscreenRequired && !isFullscreenGuard) {
-      await enterFullscreen();
-      if (!document.fullscreenElement) {
-        toast.warning("Browser fullscreen is required to run code in this session.");
-        return;
-      }
-    }
     if (running || submitting || isSuspended || !compilerStatus.canExecute) return;
     if (!compilerStatus.interactiveSupported && typeof overrideStdin !== "string") {
       setBatchInputModalOpen(true);
@@ -629,7 +532,7 @@ export function CompilerWorkspacePage() {
         setExecError(err?.response?.data?.message || err?.response?.data?.error || "Execution failed.");
       }
     }
-  }, [running, submitting, isSuspended, compilerStatus.canExecute, language, code, batchStdin, stopPolling, fullscreenRequired, isFullscreenGuard, enterFullscreen]);
+  }, [running, submitting, isSuspended, compilerStatus.canExecute, language, code, batchStdin, stopPolling]);
 
   const handleSendTerminalInput = useCallback(
     async (eof = false) => {
@@ -669,14 +572,6 @@ export function CompilerWorkspacePage() {
   }, [stopPolling]);
 
   async function handleSubmit() {
-    // Mandatory fullscreen enforcement: submission is disabled outside fullscreen
-    if (fullscreenRequired && !isFullscreenGuard) {
-      await enterFullscreen();
-      if (!document.fullscreenElement) {
-        toast.warning("Browser fullscreen is required to submit code in this session.");
-        return;
-      }
-    }
     if (!problemId || isSuspended) {
       await handleRun();
       return;
@@ -775,25 +670,11 @@ export function CompilerWorkspacePage() {
   const regNo = student?.registrationNumber || user?.registrationNumber || "";
   const artifacts: ArtifactItem[] = Array.isArray(execResult?.artifacts) ? execResult.artifacts : [];
 
-  // Fullscreen UI mode: when in browser fullscreen, hide sidebar and use full screen
-  const isFullscreenUI = isFullscreenGuard;
-
   return (
     <div
       ref={rootRef}
-      className={`flex min-h-[580px] flex-col overflow-hidden border ${isFullscreenUI ? "h-screen w-screen fixed inset-0 z-50" : "h-[calc(100vh-4.25rem)]"}`}
-      style={{
-        backgroundColor: palette.appBg,
-        borderColor: palette.border,
-        color: palette.text,
-        position: isFullscreenUI ? "fixed" : "static",
-        top: isFullscreenUI ? 0 : undefined,
-        left: isFullscreenUI ? 0 : undefined,
-        right: isFullscreenUI ? 0 : undefined,
-        bottom: isFullscreenUI ? 0 : undefined,
-        zIndex: isFullscreenUI ? 50 : undefined,
-        overflow: isFullscreenUI ? "hidden" : "hidden",
-      }}
+      className="flex h-[calc(100vh-4.25rem)] min-h-[580px] flex-col overflow-hidden border"
+      style={{ backgroundColor: palette.appBg, borderColor: palette.border, color: palette.text }}
     >
       {/* Watermark during monitored session */}
       {(isRestricted || isPracticeMonitored) && policy?.showWatermark && regNo && (
@@ -819,83 +700,71 @@ export function CompilerWorkspacePage() {
         </div>
       )}
 
-      {fullscreenRequired && !isFullscreenGuard && (
-        <div
-          className="flex items-center gap-2 border-b px-3 py-1.5 text-xs font-medium"
-          style={{ borderColor: palette.accent, color: palette.accent, backgroundColor: palette.surface }}
-        >
-          <span>⛶</span>
-          <span>Browser fullscreen is required to run or submit code in this session.</span>
-        </div>
-      )}
-
       {/* Compact Top Toolbar */}
       <div
-        className={`relative flex flex-wrap items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs ${isFullscreenUI ? "px-4" : "px-2.5"}`}
+        className="relative flex flex-wrap items-center justify-between gap-2 border-b px-2.5 py-1.5 text-xs"
         style={{ borderColor: palette.border, backgroundColor: palette.surface }}
       >
-        {!isFullscreenUI && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setLeftCollapsed((c) => !c)}
-              className="hidden lg:inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
-              style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-              title="Toggle problem panel"
-            >
-              {leftCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
-              <span>Problem</span>
-            </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLeftCollapsed((c) => !c)}
+            className="hidden lg:inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+            title="Toggle problem panel"
+          >
+            {leftCollapsed ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
+            <span>Problem</span>
+          </button>
 
-            <select
-              aria-label="Programming language"
-              value={language}
-              onChange={(e) => handleLanguageChange(e.target.value)}
-              className="rounded border px-2 py-1 text-xs font-medium outline-none focus:border-[#FF6D24]"
-              style={{ borderColor: palette.border, backgroundColor: palette.editorBg, color: palette.text }}
-            >
-              {availableLanguages.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.label}
-                </option>
-              ))}
-            </select>
+          <select
+            aria-label="Programming language"
+            value={language}
+            onChange={(e) => handleLanguageChange(e.target.value)}
+            className="rounded border px-2 py-1 text-xs font-medium outline-none focus:border-[#FF6D24]"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg, color: palette.text }}
+          >
+            {availableLanguages.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.label}
+              </option>
+            ))}
+          </select>
 
-            <div
-              className="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium"
-              style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-              title={compilerStatus.message}
-            >
-              <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusColor }} />
-              <span>{compilerStatus.state}</span>
-              {(compilerStatus.state === "Offline" || compilerStatus.state === "Reconnecting") && (
-                <button type="button" onClick={compilerStatus.retryNow} className="ml-1 hover:text-[#FF6D24]">
-                  <RefreshCw className="h-3 w-3" />
-                </button>
-              )}
-            </div>
-
-            <span
-              className="rounded border px-2 py-1 text-[11px] font-semibold uppercase"
-              style={{ borderColor: palette.border, color: palette.muted }}
-            >
-              {mode}
-            </span>
-
-            {(isRestricted || isPracticeMonitored || violationCount > 0) && (
-              <span
-                className="rounded border px-2 py-1 text-[11px] font-semibold"
-                style={{
-                  borderColor: isSuspended ? palette.error : palette.border,
-                  color: isSuspended ? palette.error : palette.text,
-                  backgroundColor: palette.editorBg,
-                }}
-              >
-                Violations: {violationCount}/{maxViolations}
-              </span>
+          <div
+            className="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-medium"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+            title={compilerStatus.message}
+          >
+            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: statusColor }} />
+            <span>{compilerStatus.state}</span>
+            {(compilerStatus.state === "Offline" || compilerStatus.state === "Reconnecting") && (
+              <button type="button" onClick={compilerStatus.retryNow} className="ml-1 hover:text-[#FF6D24]">
+                <RefreshCw className="h-3 w-3" />
+              </button>
             )}
           </div>
-        )}
+
+          <span
+            className="rounded border px-2 py-1 text-[11px] font-semibold uppercase"
+            style={{ borderColor: palette.border, color: palette.muted }}
+          >
+            {mode}
+          </span>
+
+          {(isRestricted || isPracticeMonitored || violationCount > 0) && (
+            <span
+              className="rounded border px-2 py-1 text-[11px] font-semibold"
+              style={{
+                borderColor: isSuspended ? palette.error : palette.border,
+                color: isSuspended ? palette.error : palette.text,
+                backgroundColor: palette.editorBg,
+              }}
+            >
+              Violations: {violationCount}/{maxViolations}
+            </span>
+          )}
+        </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
           <button
@@ -908,7 +777,7 @@ export function CompilerWorkspacePage() {
             <Save className="h-3.5 w-3.5" />
             <span className="hidden md:inline">Save</span>
           </button>
-          {!isRestricted && !isFullscreenUI && (
+          {!isRestricted && (
             <button
               type="button"
               onClick={handleDownload}
@@ -928,77 +797,15 @@ export function CompilerWorkspacePage() {
           >
             <RotateCcw className="h-3.5 w-3.5" />
           </button>
-          {fullscreenRequired && (
-            <button
-              type="button"
-              onClick={() => (isFullscreenGuard ? exitFullscreen() : enterFullscreen())}
-              className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-semibold ${isFullscreenGuard ? "border-[#FF6D24] text-[#FF6D24]" : "hover:border-[#FF6D24]"}`}
-              style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-              title={isFullscreenGuard ? "Exit Fullscreen" : "Enter Fullscreen (Mandatory)"}
-              aria-label={isFullscreenGuard ? "Exit Fullscreen" : "Enter Fullscreen (Mandatory)"}
-            >
-              {isFullscreenGuard ? (
-                <>
-                  <span className="mr-1">□</span>
-                  <span className="hidden md:inline">Restore</span>
-                </>
-              ) : (
-                <>
-                  <span className="mr-1">⛶</span>
-                  <span className="hidden md:inline">Enter Fullscreen</span>
-                </>
-              )}
-            </button>
-          )}
-          {!fullscreenRequired && (
-            <button
-              type="button"
-              onClick={() => (isFullscreenGuard ? exitFullscreen() : enterFullscreen())}
-              className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
-              style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-              title={isFullscreenGuard ? "Exit Fullscreen" : "Enter Fullscreen"}
-              aria-label={isFullscreenGuard ? "Exit Fullscreen" : "Enter Fullscreen"}
-            >
-              {isFullscreenGuard ? (
-                <>
-                  <span className="mr-1">□</span>
-                  <span className="hidden md:inline">Restore</span>
-                </>
-              ) : (
-                <>
-                  <span className="mr-1">⛶</span>
-                  <span className="hidden md:inline">Fullscreen</span>
-                </>
-              )}
-            </button>
-          )}
           <button
             type="button"
             onClick={() => void handleRun()}
-            disabled={
-              !compilerStatus.canExecute ||
-              running ||
-              submitting ||
-              isSuspended ||
-              (fullscreenRequired && !isFullscreenGuard)
-            }
+            disabled={!compilerStatus.canExecute || running || submitting || isSuspended}
             className="inline-flex items-center gap-1 rounded bg-[#FF6D24] px-3 py-1 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
-            title={
-              fullscreenRequired && !isFullscreenGuard
-                ? "Enter Fullscreen before running (Ctrl+Enter)"
-                : "Run Interactive Console (Ctrl+Enter)"
-            }
+            title="Run Interactive Console (Ctrl+Enter)"
           >
-            {fullscreenRequired && !isFullscreenGuard ? (
-              <>
-                <span className="mr-1">⛶</span>
-                <span className="hidden md:inline">Enter Fullscreen</span>
-              </>
-            ) : running ? (
-              "Running..."
-            ) : (
-              <><Play className="h-3.5 w-3.5" /> <span className="hidden md:inline">Run</span></>
-            )}
+            <Play className="h-3.5 w-3.5" />
+            {running ? "Running..." : "Run"}
           </button>
           {(running || submitting) && (
             <button
@@ -1015,32 +822,12 @@ export function CompilerWorkspacePage() {
             <button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={
-                !compilerStatus.canExecute ||
-                running ||
-                submitting ||
-                isSuspended ||
-                (fullscreenRequired && !isFullscreenGuard)
-              }
+              disabled={!compilerStatus.canExecute || running || submitting || isSuspended}
               className="inline-flex items-center gap-1 rounded px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
               style={{ backgroundColor: palette.success }}
-              title={
-                fullscreenRequired && !isFullscreenGuard
-                  ? "Enter Fullscreen before submitting"
-                  : "Submit for evaluation"
-              }
             >
-              {fullscreenRequired && !isFullscreenGuard ? (
-                <>
-                  <span className="mr-1">⛶</span>
-                  <span className="hidden md:inline">Enter Fullscreen</span>
-                </>
-              ) : (
-                <>
-                  <Send className="h-3.5 w-3.5" />
-                  <span className="hidden md:inline">Submit</span>
-                </>
-              )}
+              <Send className="h-3.5 w-3.5" />
+              Submit
             </button>
           )}
           {allowAi && (
@@ -1100,9 +887,9 @@ export function CompilerWorkspacePage() {
         )}
       </div>
 
-      {/* Main Layout: Left Problem Panel + Right Editor/Console */}
-      <div className="flex flex-1 flex-col overflow-hidden">
-        {!isFullscreenUI && !leftCollapsed && (
+      {/* Main LeetCode-style Horizontal Split: Left Problem Panel + Right Editor/Console */}
+      <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
+        {!leftCollapsed && (
           <>
             <aside
               className="hidden lg:flex flex-col overflow-y-auto border-r p-3 text-xs"
@@ -1169,7 +956,7 @@ export function CompilerWorkspacePage() {
           </div>
 
           {/* Vertical Resize Handle */}
-          {!isFullscreenUI && !consoleCollapsed && (
+          {!consoleCollapsed && (
             <div
               onMouseDown={() => {
                 dragModeRef.current = "vertical";
@@ -1184,7 +971,7 @@ export function CompilerWorkspacePage() {
           <div
             className="flex flex-col border-t"
             style={{
-              height: isFullscreenUI ? "40vh" : consoleCollapsed ? "36px" : `${consoleHeightPx}px`,
+              height: consoleCollapsed ? "36px" : `${consoleHeightPx}px`,
               borderColor: palette.border,
               backgroundColor: palette.editorBg,
             }}
@@ -1226,23 +1013,21 @@ export function CompilerWorkspacePage() {
                 <span className="hidden sm:inline font-mono text-[10px] mr-2" style={{ color: palette.muted }}>
                   {execState}
                 </span>
-                {!isFullscreenUI && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFullscreenModal({
-                        open: true,
-                        mode: activeTab === "graphs" && artifacts.length > 0 ? "graph" : "text",
-                        title: activeTab === "graphs" ? "RGMCSE Visualization Viewer" : "RGMCSE Console Output",
-                      })
-                    }
-                    className="rounded p-1 hover:text-[#FF6D24]"
-                    aria-label="Expand output fullscreen"
-                    title="Fullscreen Output"
-                  >
-                    <Expand className="h-3.5 w-3.5" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFullscreenModal({
+                      open: true,
+                      mode: activeTab === "graphs" && artifacts.length > 0 ? "graph" : "text",
+                      title: activeTab === "graphs" ? "RGMCSE Visualization Viewer" : "RGMCSE Console Output",
+                    })
+                  }
+                  className="rounded p-1 hover:text-[#FF6D24]"
+                  aria-label="Expand output fullscreen"
+                  title="Fullscreen Output"
+                >
+                  <Expand className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -1557,7 +1342,7 @@ export function CompilerWorkspacePage() {
       )}
 
       <div
-        className={`flex items-center justify-between border-t px-3 py-1 text-[11px] ${isFullscreenUI ? "px-4" : "px-3"}`}
+        className="flex items-center justify-between border-t px-3 py-1 text-[11px]"
         style={{ borderColor: palette.border, backgroundColor: palette.surface, color: palette.muted }}
       >
         <div className="flex items-center gap-3">
@@ -1572,7 +1357,6 @@ export function CompilerWorkspacePage() {
           </span>
           <span>Ctrl+Enter: Run</span>
           <span>Ctrl+S: Save</span>
-          {isFullscreenUI && <span>Fullscreen Mode</span>}
         </div>
       </div>
 
