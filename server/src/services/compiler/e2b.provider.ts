@@ -296,8 +296,19 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
       session.timeoutTimer.unref?.();
       activeSessions.set(sessionId, session);
 
-      const pushChunk = (stream: "stdout" | "stderr", text: string) => {
+      let programOutputStarted = false;
+      const pushChunk = (stream: "stdout" | "stderr", rawText: string) => {
+        if (!rawText) return;
+        // Strip E2B shell banner, prompt, internal cd/run command echo, and logout noise
+        let text = rawText
+          .replace(/\x1b\]0;[^\x07]*\x07/g, "")
+          .replace(/\x1b\[\?2004[hl]/g, "")
+          .replace(/[^\r\n]*user@e2b[^\r\n]*\$\s*/g, "")
+          .replace(/cd \/home\/user && [^\r\n]*\r?\n?/g, "")
+          .replace(/(^|\r?\n)logout\r?\n?/g, "$1")
+          .replace(/^[\r\n]+/, (m) => (programOutputStarted ? m : ""));
         if (!text) return;
+        programOutputStarted = true;
         const maxBytes = getMaxOutputBytes();
         if (session.outputBytes >= maxBytes) return;
         const clipped = text.slice(0, maxBytes - session.outputBytes);
@@ -328,7 +339,7 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
 
       await sandbox.pty.sendInput(
         pty.pid,
-        Buffer.from(`cd /home/user && ${runCmd}; echo ""; exit $?\n`, "utf8")
+        Buffer.from(`cd /home/user && ${runCmd}; rc=$?; exit $rc\n`, "utf8")
       );
 
       pty.wait?.()

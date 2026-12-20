@@ -159,7 +159,7 @@ export function createApp(): AppWithIO {
   });
 
   // Version endpoint for deployment verification
-  app.get("/version", (_req, res) => {
+  app.get(["/version", "/api/version"], (_req, res) => {
     let commit = "unknown";
     let buildTime = "unknown";
     try {
