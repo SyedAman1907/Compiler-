@@ -25,6 +25,28 @@ function getLevel(count: number, maxCount: number): string {
   return LEVELS[4];
 }
 
+// Generate all dates for a year, starting from the first Monday
+function generateYearDates(year: number): Array<{ date: string; count: number }> {
+  const dates: Array<{ date: string; count: number }> = [];
+  const start = new Date(year, 0, 1);
+  // Go back to the first Monday
+  const dayOfWeek = start.getDay(); // 0 = Sun, 1 = Mon, ...
+  const offset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek; // days to go back to Monday
+  start.setDate(start.getDate() + offset);
+
+  const end = new Date(year + 1, 0, 1);
+  const current = new Date(start);
+
+  while (current < end) {
+    dates.push({
+      date: current.toISOString().split("T")[0],
+      count: 0,
+    });
+    current.setDate(current.getDate() + 1);
+  }
+  return dates;
+}
+
 export function ActivityHeatmap({
   data,
   year,
@@ -36,37 +58,39 @@ export function ActivityHeatmap({
 }: ActivityHeatmapProps) {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
-  const maxCount = useMemo(() => {
-    return data.reduce((max, d) => Math.max(max, d.count), 0);
+  const countsByDate = useMemo(() => {
+    const map = new Map<string, number>();
+    data.forEach((d) => map.set(d.date, d.count));
+    return map;
   }, [data]);
 
-  const selectedDay = selectedDate ? data.find((d) => d.date === selectedDate) : null;
+  const allDates = useMemo(() => generateYearDates(year), [year]);
+
+  const maxCount = useMemo(() => {
+    return allDates.reduce((max, d) => Math.max(max, d.count), 0);
+  }, [allDates]);
+
+  const selectedDay = selectedDate ? countsByDate.get(selectedDate) ?? 0 : 0;
 
   const monthNames = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
   ];
 
-  // Group by month for month labels
-  const monthStartDates: Array<{ date: string; label: string }> = [];
-  const seenMonths = new Set<string>();
-  for (const d of data) {
-    const date = new Date(d.date + "T00:00:00");
-    const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-    if (!seenMonths.has(monthKey)) {
-      seenMonths.add(monthKey);
-      monthStartDates.push({ date: d.date, label: monthNames[date.getMonth()] });
-    }
-  }
-
-  // Day headers (Mon-Sun starting from Monday to match LeetCode style)
+  // Day headers (Mon-Sun)
   const dayHeaders = ["M", "T", "W", "T", "F", "S", "S"];
 
-  // Get first day of year and pad to align weeks
-  const firstDay = new Date(`${year}-01-01`);
-  const firstDayOfWeek = firstDay.getDay(); // 0=Sun, 1=Mon, ...
-  // LeetCode starts week on Monday; offset to align first day to Monday column
-  const mondayOffset = (firstDayOfWeek + 6) % 7;
+  // Find month boundaries for month labels
+  const monthBoundaries: Array<{ colIndex: number; label: string }> = [];
+  const seenMonths = new Set<string>();
+  allDates.forEach((d, i) => {
+    const dateObj = new Date(d.date + "T00:00:00");
+    const monthKey = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, "0")}`;
+    if (!seenMonths.has(monthKey)) {
+      seenMonths.add(monthKey);
+      monthBoundaries.push({ colIndex: i, label: monthNames[dateObj.getMonth()] });
+    }
+  });
 
   return (
     <div className="space-y-6">
@@ -118,50 +142,42 @@ export function ActivityHeatmap({
 
       {/* Heatmap grid */}
       <div className="space-y-3">
-        {/* Month labels */}
-        <div className="flex items-start gap-x-1.5 text-[10px] text-muted-foreground">
-          {monthStartDates.map((m) => (
-            <span key={m.date} className="min-w-[32px] text-right">
+        {/* Month labels row */}
+        <div className="flex flex-wrap gap-x-0.5 text-[10px] text-muted-foreground mb-2">
+          {monthBoundaries.map((m) => (
+            <span key={m.colIndex} style={{ marginLeft: `${m.colIndex * 13}px` }}>
               {m.label}
             </span>
           ))}
         </div>
 
-        {/* Grid */}
-        <div className="relative">
-          {/* Day column labels on left */}
-          <div className="absolute left-0 top-0 flex flex-col gap-[10px] text-[10px] text-muted-foreground font-medium pr-2">
-            {dayHeaders.map((d) => (
-              <div key={d} className="h-[10px] text-right">
-                {d}
-              </div>
-            ))}
-          </div>
-
-          {/* Heatmap cells */}
-          <div className="ml-20 grid grid-cols-7 gap-1.5">
-            {/* Pad cells for alignment */}
-            {Array.from({ length: mondayOffset }).map((_, i) => (
-              <div key={`pad-${i}`} className="h-[10px] w-[10px] rounded-sm" />
-            ))}
-            {data.map((day, idx) => (
+        {/* Grid: 7 rows x N columns */}
+        <div className="activity-grid overflow-x-auto pb-2">
+          {dayHeaders.map((d, rowIdx) => (
+            <div key={d} className="text-[10px] text-muted-foreground font-medium text-right w-[12px]">
+              {d}
+            </div>
+          ))}
+          {allDates.map((d, colIdx) => {
+            const count = countsByDate.get(d.date) ?? 0;
+            return (
               <div
-                key={day.date}
-                className={`h-[10px] w-[10px] rounded-sm transition-colors cursor-pointer border border-transparent ${getLevel(day.count, maxCount)}`}
-                onMouseEnter={() => setSelectedDate(day.date)}
+                key={d.date}
+                className={`h-[12px] w-[12px] rounded-sm transition-colors cursor-pointer border border-transparent ${getLevel(count, maxCount)}`}
+                onMouseEnter={() => setSelectedDate(d.date)}
                 onMouseLeave={() => setSelectedDate(null)}
-                title={`${day.date}: ${day.count} submission${day.count !== 1 ? "s" : ""}`}
+                title={`${d.date}: ${count} submission${count !== 1 ? "s" : ""}`}
               />
-            ))}
-          </div>
+            );
+          })}
         </div>
 
         {/* Tooltip */}
-        {selectedDay && selectedDay.count > 0 && (
+        {selectedDate && selectedDay > 0 && (
           <div className="flex items-center gap-2 p-2 rounded bg-card border border-border text-xs shadow-sm">
-            <span className="font-medium">{selectedDay.date}</span>
+            <span className="font-medium">{selectedDate}</span>
             <span className="text-muted-foreground">•</span>
-            <span className="font-semibold">{selectedDay.count} submission{selectedDay.count !== 1 ? "s" : ""}</span>
+            <span className="font-semibold">{selectedDay} submission{selectedDay !== 1 ? "s" : ""}</span>
           </div>
         )}
       </div>

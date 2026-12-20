@@ -87,6 +87,9 @@ const BattleHistoryPage = lazyWithRetry(() =>
 const RatingLeaderboardPage = lazyWithRetry(() =>
   import("@/pages/battles/RatingLeaderboard").then((m) => ({ default: m.RatingLeaderboard }))
 );
+const BattleLeaderboardPage = lazyWithRetry(() =>
+  import("@/pages/battles/BattleLeaderboard").then((m) => ({ default: m.BattleLeaderboardPage }))
+);
 const FacultyVivaConfig = lazyWithRetry(() =>
   import("@/pages/faculty/VivaConfig").then((m) => ({ default: m.VivaConfigPage }))
 );
@@ -204,6 +207,12 @@ const AdminFeedback = lazyWithRetry(() =>
 const AdminSettings = lazyWithRetry(() =>
   import("@/pages/admin/AdminSettings").then((m) => ({ default: m.AdminSettings }))
 );
+const AdminBattleManagementPage = lazyWithRetry(() =>
+  import("@/pages/admin/AdminBattleManagement").then((m) => ({ default: m.AdminBattleManagementPage }))
+);
+const AdminBattleQuestionBankPage = lazyWithRetry(() =>
+  import("@/pages/admin/AdminBattleQuestionBank").then((m) => ({ default: m.AdminBattleQuestionBankPage }))
+);
 const AdminImport = lazyWithRetry(() =>
   import("@/pages/admin/AdminImport").then((m) => ({ default: m.AdminImport }))
 );
@@ -245,6 +254,7 @@ const router = createBrowserRouter([
               { path: "/student/battles/matchmaking", element: <BattleMatchmakingPage /> },
               { path: "/student/battles/:battleId", element: <BattleWorkspacePage /> },
               { path: "/student/battle-history", element: <BattleHistoryPage /> },
+              { path: "/student/battles/leaderboard", element: <BattleLeaderboardPage /> },
               { path: "/student/rating-leaderboard", element: <RatingLeaderboardPage /> },
               { path: "/student/contests", element: <StudentContestsPage /> },
               { path: "/contests/:contestId/compiler", element: <CompilerWorkspacePage /> },
@@ -293,6 +303,8 @@ const router = createBrowserRouter([
               { path: "/admin/attendance", element: <AdminAttendance /> },
               { path: "/admin/violations", element: <AdminViolations /> },
               { path: "/admin/feedback", element: <AdminFeedback /> },
+              { path: "/admin/battles", element: <AdminBattleManagementPage /> },
+              { path: "/admin/battles/questions", element: <AdminBattleQuestionBankPage /> },
               { path: "/admin/moderation", element: <DiscussionFeed /> },
               { path: "/admin/reports", element: <HodReportsPage /> },
               { path: "/admin/audit-logs", element: <HodAuditLogsPage /> },

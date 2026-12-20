@@ -173,7 +173,57 @@ export function CompilerWorkspacePage() {
     index?: number;
   }>({ open: false, mode: "text", title: "" });
 
+  // --- Mandatory Fullscreen State ---
+  const [isBrowserFullscreen, setIsBrowserFullscreen] = useState<boolean>(
+    Boolean(document.fullscreenElement)
+  );
+  const fullscreenEnteredRef = useRef<boolean>(false);
   const interactiveIdRef = useRef<string | null>(null);
+
+  const enterFullscreen = useCallback(async () => {
+    const el = document.documentElement;
+    try {
+      if (el.requestFullscreen) {
+        await el.requestFullscreen();
+      } else if ((el as any).webkitRequestFullscreen) {
+        await (el as any).webkitRequestFullscreen();
+      } else if ((el as any).msRequestFullscreen) {
+        await (el as any).msRequestFullscreen();
+      }
+      fullscreenEnteredRef.current = true;
+    } catch {
+      toast.error("Failed to enter fullscreen. Please grant fullscreen permission in your browser.");
+    }
+  }, []);
+
+  const exitFullscreen = useCallback(() => {
+    if (document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
+    } else if ((document as any).webkitExitFullscreen) {
+      (document as any).webkitExitFullscreen().catch(() => {});
+    } else if ((document as any).msExitFullscreen) {
+      (document as any).msExitFullscreen().catch(() => {});
+    }
+    fullscreenEnteredRef.current = false;
+  }, []);
+
+  // Track fullscreen changes
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+    };
+    const onFullscreenError = () => {
+      // Not a violation — student must click Enter Fullscreen button
+      setIsBrowserFullscreen(false);
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("fullscreenerror", onFullscreenError);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      document.removeEventListener("fullscreenerror", onFullscreenError);
+    };
+  }, []);
+
   const pollTimerRef = useRef<number | null>(null);
   const activeJobIdRef = useRef<string | null>(null);
   const autosaveTimerRef = useRef<number | null>(null);
@@ -339,6 +389,14 @@ export function CompilerWorkspacePage() {
   useEffect(() => () => stopPolling(), [stopPolling]);
 
   const handleRun = useCallback(async (overrideStdin?: string) => {
+    // Mandatory fullscreen enforcement
+    if (!isBrowserFullscreen) {
+      await enterFullscreen();
+      if (!document.fullscreenElement) {
+        toast.warning("Browser fullscreen is required to run code in this session.");
+        return;
+      }
+    }
     if (running || submitting || isSuspended || !compilerStatus.canExecute) return;
     if (!compilerStatus.interactiveSupported && typeof overrideStdin !== "string") {
       setBatchInputModalOpen(true);
@@ -576,6 +634,14 @@ export function CompilerWorkspacePage() {
       await handleRun();
       return;
     }
+    // Mandatory fullscreen enforcement
+    if (!isBrowserFullscreen) {
+      await enterFullscreen();
+      if (!document.fullscreenElement) {
+        toast.warning("Browser fullscreen is required to submit code in this session.");
+        return;
+      }
+    }
     if (running || submitting || !compilerStatus.canExecute) return;
     const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
     setSubmitting(true);
@@ -634,6 +700,13 @@ export function CompilerWorkspacePage() {
       setSubmitting(false);
     }
   }
+
+  // Auto-request fullscreen on mount if policy requires it
+  useEffect(() => {
+    if (policy?.antiCheatingEnabled && !fullscreenEnteredRef.current && !document.fullscreenElement) {
+      enterFullscreen();
+    }
+  }, [policy, enterFullscreen]);
 
   const palette =
     themeMode === "dark"

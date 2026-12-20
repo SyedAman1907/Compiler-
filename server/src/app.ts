@@ -1,5 +1,7 @@
 import "express-async-errors";
 import express, { Application } from "express";
+import { readFileSync, existsSync } from "fs";
+import { join } from "path";
 import { authenticate, requireAuth, authorize } from "./middleware/auth";
 import cors from "cors";
 import helmet from "helmet";
@@ -158,10 +160,20 @@ export function createApp(): AppWithIO {
 
   // Version endpoint for deployment verification
   app.get("/version", (_req, res) => {
+    let commit = "unknown";
+    let buildTime = "unknown";
+    try {
+      const buildInfoPath = join(__dirname, "..", "dist", "build-info.json");
+      if (existsSync(buildInfoPath)) {
+        const buildInfo = JSON.parse(readFileSync(buildInfoPath, "utf8"));
+        commit = buildInfo.commit || commit;
+        buildTime = buildInfo.buildTime || buildTime;
+      }
+    } catch {}
     res.json({
       service: "cynex-codearena-backend",
-      commit: process.env.COMMIT_SHA || "unknown",
-      buildTime: process.env.BUILD_TIMESTAMP || "unknown",
+      commit: process.env.COMMIT_SHA || commit,
+      buildTime: process.env.BUILD_TIMESTAMP || buildTime,
       version: "2.0.0",
       time: new Date().toISOString(),
     });
