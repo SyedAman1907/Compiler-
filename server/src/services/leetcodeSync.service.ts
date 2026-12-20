@@ -427,32 +427,19 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
   const safePage = Math.max(1, page);
   const skip = (safePage - 1) * safeLimit;
 
-  // Eligible official students: every active student profile
-  const [totalStudents, students] = await Promise.all([
-    prisma.studentProfile.count({ where: { isActive: true } }),
-    prisma.studentProfile.findMany({
+  // Use StudentMaster as the authoritative official student roster
+  // This ensures all eligible official students appear (even if never logged in)
+  // and test/demo accounts not in StudentMaster are excluded
+  const [totalStudents, studentMasters] = await Promise.all([
+    prisma.studentMaster.count({ where: { isActive: true } }),
+    prisma.studentMaster.findMany({
       where: { isActive: true },
       select: {
         id: true,
         registrationNumber: true,
-        user: { select: { fullName: true } },
-        section: { select: { name: true } },
-        codingProfile: {
-          select: {
-            leetcodeUsername: true,
-            leetcodeProfileUrl: true,
-            verified: true,
-            easySolved: true,
-            mediumSolved: true,
-            hardSolved: true,
-            totalSolved: true,
-            codingPoints: true,
-            contestRating: true,
-            lastSyncedAt: true,
-            isStale: true,
-            verificationStatus: true,
-          },
-        },
+        fullName: true,
+        section: true,
+        group: true,
       },
       orderBy: { registrationNumber: "asc" },
     }),
@@ -461,12 +448,66 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
 
   const scoring = await getLeetCodeScoringConfig();
 
+  // Build a map of registrationNumber -> student data for quick lookup
+  const studentMap = new Map<string, {
+    studentMasterId: string;
+    registrationNumber: string;
+    fullName: string;
+    section: string | null;
+    group: string;
+  }>();
+  for (const sm of studentMasters) {
+    studentMap.set(sm.registrationNumber, {
+      studentMasterId: sm.id,
+      registrationNumber: sm.registrationNumber,
+      fullName: sm.fullName,
+      section: sm.section,
+      group: sm.group,
+    });
+  }
+
+  // Fetch all CodingProfiles (linked LeetCode accounts)
+  const codingProfiles = await prisma.codingProfile.findMany({
+    select: {
+      studentId: true,
+      leetcodeUsername: true,
+      leetcodeProfileUrl: true,
+      verified: true,
+      easySolved: true,
+      mediumSolved: true,
+      hardSolved: true,
+      totalSolved: true,
+      codingPoints: true,
+      contestRating: true,
+      lastSyncedAt: true,
+      isStale: true,
+      verificationStatus: true,
+    },
+  });
+
+  // Fetch StudentProfiles to link CodingProfiles to registration numbers
+  const profileIds = codingProfiles.map((cp) => cp.studentId);
+  const studentProfiles = profileIds.length > 0
+    ? await prisma.studentProfile.findMany({
+        where: { id: { in: profileIds } },
+        select: { id: true, registrationNumber: true, user: { select: { fullName: true } } },
+      })
+    : [];
+
+  // Build a map of studentProfileId -> registrationNumber
+  const profileToRegNo = new Map<string, string>();
+  for (const sp of studentProfiles) {
+    profileToRegNo.set(sp.id, sp.registrationNumber || "");
+  }
+
   // Split into linked (has leetcodeUsername) and unlinked
+  // Only include students who are in the official StudentMaster roster
   const linked: Array<{
     studentId: string;
     studentName: string;
     registrationNumber: string;
     section: string;
+    group: string;
     linked: boolean;
     leetcodeUsername: string | null;
     leetcodeProfileUrl: string | null;
@@ -487,6 +528,7 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
     studentName: string;
     registrationNumber: string;
     section: string;
+    group: string;
     linked: boolean;
     leetcodeUsername: string | null;
     leetcodeProfileUrl: string | null;
@@ -503,29 +545,64 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
     rank: number | null;
   }> = [];
 
-  for (const s of students) {
-    const cp = s.codingProfile;
-    const baseEntry = {
-      studentId: s.id,
-      studentName: s.user.fullName,
-      registrationNumber: s.registrationNumber || "",
-      section: s.section?.name || "—",
-      linked: Boolean(cp?.leetcodeUsername),
-      leetcodeUsername: cp?.leetcodeUsername || null,
-      leetcodeProfileUrl: cp?.leetcodeProfileUrl || null,
-      verified: Boolean(cp?.verified),
-      easySolved: cp?.easySolved ?? 0,
-      mediumSolved: cp?.mediumSolved ?? 0,
-      hardSolved: cp?.hardSolved ?? 0,
-      totalSolved: cp?.totalSolved ?? 0,
-      codingPoints: cp?.codingPoints ?? 0,
-      contestRating: cp?.contestRating ?? null,
-      lastSyncedAt: cp?.lastSyncedAt || null,
-      isStale: Boolean(cp?.isStale),
-      verificationStatus: cp?.verificationStatus || "NEVER",
+  // Process linked students (those with CodingProfile)
+  for (const cp of codingProfiles) {
+    const regNo = profileToRegNo.get(cp.studentId) || "";
+    const master = studentMap.get(regNo);
+    // Only include if in official StudentMaster roster
+    if (!master) continue;
+
+    const entry = {
+      studentId: cp.studentId,
+      studentName: master.fullName,
+      registrationNumber: master.registrationNumber,
+      section: master.section || "—",
+      group: master.group,
+      linked: Boolean(cp.leetcodeUsername),
+      leetcodeUsername: cp.leetcodeUsername || null,
+      leetcodeProfileUrl: cp.leetcodeProfileUrl || null,
+      verified: Boolean(cp.verified),
+      easySolved: cp.easySolved ?? 0,
+      mediumSolved: cp.mediumSolved ?? 0,
+      hardSolved: cp.hardSolved ?? 0,
+      totalSolved: cp.totalSolved ?? 0,
+      codingPoints: cp.codingPoints ?? 0,
+      contestRating: cp.contestRating ?? null,
+      lastSyncedAt: cp.lastSyncedAt || null,
+      isStale: Boolean(cp.isStale),
+      verificationStatus: cp.verificationStatus || "NEVER",
     };
-    if (baseEntry.linked) linked.push({ ...baseEntry, rank: 0 });
-    else unlinked.push({ ...baseEntry, rank: null });
+    if (entry.linked) linked.push({ ...entry, rank: 0 });
+    else unlinked.push({ ...entry, rank: null });
+  }
+
+  // Add unlinked students from StudentMaster who don't have a CodingProfile
+  const linkedRegNos = new Set(linked.map((e) => e.registrationNumber));
+  const unlinkedRegNos = new Set(unlinked.map((e) => e.registrationNumber));
+  for (const sm of studentMasters) {
+    if (!linkedRegNos.has(sm.registrationNumber) && !unlinkedRegNos.has(sm.registrationNumber)) {
+      unlinked.push({
+        studentId: sm.id,
+        studentName: sm.fullName,
+        registrationNumber: sm.registrationNumber,
+        section: sm.section || "—",
+        group: sm.group,
+        linked: false,
+        leetcodeUsername: null,
+        leetcodeProfileUrl: null,
+        verified: false,
+        easySolved: 0,
+        mediumSolved: 0,
+        hardSolved: 0,
+        totalSolved: 0,
+        codingPoints: 0,
+        contestRating: null,
+        lastSyncedAt: null,
+        isStale: false,
+        verificationStatus: "NEVER",
+        rank: null,
+      });
+    }
   }
 
   // Rank linked students:
@@ -544,14 +621,11 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
 
   // Assign dense ranks (1-based) to linked students
   linked.forEach((e, idx) => {
-    e.rank = idx + 1; // will add rank field below
+    e.rank = idx + 1;
   });
 
   // Unlinked students appear in a separate unranked section, ordered by registration number
   unlinked.sort((a, b) => (a.registrationNumber || "").localeCompare(b.registrationNumber || ""));
-  unlinked.forEach((e) => {
-    e.rank = null;
-  });
 
   // Paginate the ranked linked list
   const linkedTotal = linked.length;
@@ -564,11 +638,11 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
   // Viewer's own position (even when outside the visible page)
   let viewerPosition: { rank: number | null; section: "linked" | "unlinked" | null } | null = null;
   if (viewerStudentId) {
-    const linkedIdx = linked.findIndex((e) => e.studentId === viewerStudentId);
+    const linkedIdx = linked.findIndex((e) => e.registrationNumber === viewerStudentId);
     if (linkedIdx !== -1) {
       viewerPosition = { rank: linkedIdx + 1, section: "linked" };
     } else {
-      const unlinkedIdx = unlinked.findIndex((e) => e.studentId === viewerStudentId);
+      const unlinkedIdx = unlinked.findIndex((e) => e.registrationNumber === viewerStudentId);
       if (unlinkedIdx !== -1) {
         viewerPosition = { rank: null, section: "unlinked" };
       }

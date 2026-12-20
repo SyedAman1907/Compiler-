@@ -741,14 +741,14 @@ export async function unlinkStudentLeetCodeHandler(req: AuthRequest, res: Respon
 
 export async function leetCodeLeaderboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const student = await prisma.studentProfile.findUnique({
-      where: { userId: req.user!.id },
-      select: { id: true },
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { registrationNumber: true },
     });
     const data = await getLeetCodeLeaderboard(
       Number(req.query.page || 1),
       Number(req.query.limit || 25),
-      student?.id
+      user?.registrationNumber || undefined
     );
     res.json({ success: true, data });
   } catch (err) {
