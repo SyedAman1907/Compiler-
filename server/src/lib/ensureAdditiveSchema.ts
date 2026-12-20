@@ -176,7 +176,7 @@ export async function ensureAdditiveSchema(): Promise<void> {
     `DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_type WHERE typname = 'LabRecordEntryApprovalStatus') THEN CREATE TYPE "LabRecordEntryApprovalStatus" AS ENUM ('PENDING','APPROVED','CORRECTION_REQUIRED','LOCKED'); END IF; END $$;`,
     `CREATE TABLE IF NOT EXISTS "LabRecordEntry" (
       "id" UUID NOT NULL DEFAULT gen_random_uuid(),
-      "laboratoryRecordId" UUID NOT NULL,
+      "laboratoryRecordId" TEXT NOT NULL,
       "experimentNo" INTEGER NOT NULL,
       "experimentTitle" TEXT NOT NULL,
       "date" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,

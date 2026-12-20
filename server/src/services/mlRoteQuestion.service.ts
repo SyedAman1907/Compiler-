@@ -436,68 +436,78 @@ export interface MlRoteQuestionResult {
 }
 
 export async function ensureMlRoteLearningQuestion(): Promise<MlRoteQuestionResult> {
-  // 1. Resolve the ML subject if it already exists (additive; do not create Subject rows
-  //    because Subject requires a Department -> AcademicYear chain that may not exist).
-  //    `code` is indexed but not @unique, so use findFirst.
-  let subject = await prisma.subject.findFirst({ where: { code: ML_SUBJECT_CODE } });
+  // 1. Resolve the ML subject if it already exists
+  const subject = await prisma.subject.findFirst({ where: { code: ML_SUBJECT_CODE } });
 
-  // 2. Idempotent question upsert by slug (prevents duplicate questions)
-  const existing = await prisma.question.findUnique({ where: { slug: ML_QUESTION_SLUG } });
-  if (existing) {
-    // Ensure starter code and test cases are present even if question pre-existed empty
-    await ensureStarterCode(existing.id);
-    await ensureTestCases(existing.id);
-    return { questionId: existing.id, subjectId: existing.subjectId ?? null, slug: existing.slug, created: false };
-  }
+  return prisma.$transaction(async (tx) => {
+    // 2. Idempotent question lookup by slug (never overwrite existing official question or submissions)
+    const existing = await tx.question.findUnique({ where: { slug: ML_QUESTION_SLUG } });
+    if (existing) {
+      if (!existing.starterCode) {
+        await tx.question.update({
+          where: { id: existing.id },
+          data: { starterCode: STARTER_CODE },
+        });
+      }
+      await ensureTestCasesTx(tx, existing.id);
+      return {
+        questionId: existing.id,
+        subjectId: existing.subjectId ?? null,
+        slug: existing.slug,
+        created: false,
+      };
+    }
 
-  const question = await prisma.question.create({
-    data: {
-      title: "Intelligent Knowledge Retrieval System using Learning by Rote",
-      slug: ML_QUESTION_SLUG,
-      description: QUESTION_STATEMENT,
-      inputFormat: "Menu choice (1-9) followed by question/answer/keyword data as prompted.",
-      outputFormat: "Confirmation messages, retrieved answers, or not-found messages; ends with 'Exiting normally. Goodbye!'.",
-      constraints: "Single program execution. In-memory knowledge base. Case-insensitive keyword retrieval.",
-      difficulty: "MEDIUM" as Difficulty,
-      source: QuestionSource.MANUAL,
-      subjectId: subject?.id ?? null,
-      marks: 40,
-      maxMarks: 40,
-      supportedLanguages: ["PYTHON", "PYTHON_ML"],
-      evaluationMethod: "EXACT",
-      evaluationTolerance: 0.01,
-      maxTimeLimit: 15000,
-      maxMemoryLimit: 256,
-      isPublished: true,
-      isApproved: true,
-      createdBy: null,
-      starterCode: STARTER_CODE,
-    },
+    // 3. Create canonical Question parent before dependent TestCases
+    const question = await tx.question.create({
+      data: {
+        title: "Intelligent Knowledge Retrieval System using Learning by Rote",
+        slug: ML_QUESTION_SLUG,
+        description: QUESTION_STATEMENT,
+        inputFormat: "Menu choice (1-9) followed by question/answer/keyword data as prompted.",
+        outputFormat:
+          "Confirmation messages, retrieved answers, or not-found messages; ends with 'Exiting normally. Goodbye!'.",
+        constraints:
+          "Single program execution. In-memory knowledge base. Case-insensitive keyword retrieval.",
+        difficulty: "MEDIUM" as Difficulty,
+        source: QuestionSource.MANUAL,
+        subjectId: subject?.id ?? null,
+        marks: 40,
+        maxMarks: 40,
+        supportedLanguages: ["PYTHON", "PYTHON_ML"],
+        evaluationMethod: "EXACT",
+        evaluationTolerance: 0.01,
+        maxTimeLimit: 15000,
+        maxMemoryLimit: 256,
+        isPublished: true,
+        isApproved: true,
+        createdBy: null,
+        starterCode: STARTER_CODE,
+      },
+    });
+    logger.info(
+      `[ML Rote] Created question "${question.title}" (${question.id}) subject=${subject?.id ?? null}`
+    );
+
+    await ensureTestCasesTx(tx, question.id);
+
+    return {
+      questionId: question.id,
+      subjectId: question.subjectId ?? null,
+      slug: question.slug,
+      created: true,
+    };
   });
-  logger.info(`[ML Rote] Created question "${question.title}" (${question.id}) subject=${subject?.id ?? null}`);
-
-  await ensureStarterCode(question.id);
-  await ensureTestCases(question.id);
-
-  return { questionId: question.id, subjectId: question.subjectId ?? null, slug: question.slug, created: true };
 }
 
-async function ensureStarterCode(questionId: string) {
-  const existing = await prisma.languageStarterCode.findFirst({
-    where: { problemId: questionId, language: "PYTHON" },
-    select: { id: true },
-  });
-  if (existing) return;
-  await prisma.languageStarterCode.create({
-    data: { problemId: questionId, language: "PYTHON", code: STARTER_CODE.PYTHON_ML },
-  });
-  logger.info(`[ML Rote] Seeded starter code for question ${questionId}`);
-}
-
-async function ensureTestCases(questionId: string) {
-  const count = await prisma.testCase.count({ where: { questionId } });
+async function ensureTestCasesTx(tx: any, questionId: string) {
+  const count = await tx.testCase.count({ where: { questionId } });
   if (count > 0) return;
-  await prisma.testCase.createMany({
+  const totalMarks = TEST_CASES.reduce((acc, tc) => acc + Number(tc.marks || 0), 0);
+  if (totalMarks !== 40) {
+    throw new Error(`[ML Rote] Invalid test case marks total (${totalMarks} !== 40)`);
+  }
+  await tx.testCase.createMany({
     data: TEST_CASES.map((tc) => ({
       questionId,
       input: tc.input,

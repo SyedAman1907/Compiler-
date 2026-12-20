@@ -44,11 +44,33 @@ async function ensureAdminSeeded() {
 let server: any = null;
 
 async function bootstrap() {
+  // Essential startup: secrets, DB connectivity, additive schema
   validateRequiredSecrets();
+  await prisma.$queryRaw`SELECT 1`;
   await ensureAdditiveSchema();
-  await ensureAdminSeeded();
-  await ensureDefaultInstitutionalPolicy();
-  await ensureMlRoteLearningQuestion();
+
+  // Optional / idempotent initializations: never crash server startup if noncritical init fails
+  try {
+    await ensureAdminSeeded();
+  } catch (err) {
+    logger.error("[RGMCSE] Admin bootstrap failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+  try {
+    await ensureDefaultInstitutionalPolicy();
+  } catch (err) {
+    logger.error("[RGMCSE] Policy bootstrap failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+  try {
+    await ensureMlRoteLearningQuestion();
+  } catch (err) {
+    logger.error("[RGMCSE] ML Rote question initialization failed (non-fatal)", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
 
   const { io, server: httpServer } = createApp();
   server = httpServer;
@@ -66,9 +88,9 @@ async function bootstrap() {
   startCompilerWorker();
 
   const port = parseInt(process.env.PORT || "5000", 10);
-  httpServer.listen(port, () => {
-    logger.info(`[RGMCSE] Backend running on http://localhost:${port} (${process.env.NODE_ENV || "development"})`);
-    logger.info(`[RGMCSE] API docs: http://localhost:${port}/api-docs`);
+  httpServer.listen(port, "0.0.0.0", () => {
+    logger.info(`[RGMCSE] Backend running on http://0.0.0.0:${port} (${process.env.NODE_ENV || "development"})`);
+    logger.info(`[RGMCSE] API docs: http://0.0.0.0:${port}/api-docs`);
   });
 
   process.on("unhandledRejection", (err) => {
