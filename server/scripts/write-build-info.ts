@@ -18,8 +18,8 @@ try {
 
   const buildTime = new Date().toISOString();
 
-  // Write to a JSON file in the server dist directory
-  const distDir = join(__dirname, "dist");
+  // Write to a JSON file in the server dist directory (one level up from scripts/)
+  const distDir = join(__dirname, "..", "dist");
   if (!existsSync(distDir)) {
     mkdirSync(distDir, { recursive: true });
   }
