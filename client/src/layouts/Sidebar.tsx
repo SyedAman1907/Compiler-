@@ -31,6 +31,11 @@ import {
   Upload,
   MessageCircle,
   Zap,
+  Menu,
+  Server,
+  GitBranch,
+  Globe,
+  Target,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useThemeStore } from "@/stores/themeStore";
@@ -41,20 +46,41 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 
 interface SidebarItem {
   label: string;
-  href: string;
+  href?: string;
   icon: React.ElementType;
   roles: string[];
+  items?: SidebarItem[];
 }
 
 const STUDENT_ITEMS: SidebarItem[] = [
   { label: "Dashboard", href: "/student/dashboard", icon: LayoutDashboard, roles: ["STUDENT"] },
   { label: "My Labs", href: "/student/labs", icon: FileCode, roles: ["STUDENT"] },
   { label: "Smart Viva", href: "/student/viva", icon: GraduationCap, roles: ["STUDENT"] },
-  { label: "Battles", href: "/student/battles", icon: Zap, roles: ["STUDENT"] },
-  { label: "Battle History", href: "/student/battle-history", icon: Clock, roles: ["STUDENT"] },
-  { label: "Rating Leaderboard", href: "/student/rating-leaderboard", icon: Trophy, roles: ["STUDENT"] },
+  {
+    label: "Competitions",
+    icon: Trophy,
+    roles: ["STUDENT"],
+    items: [
+      { label: "Contests", href: "/student/contests", icon: Server, roles: ["STUDENT"] },
+      {
+        label: "Coding Battles",
+        icon: Zap,
+        roles: ["STUDENT"],
+        items: [
+          { label: "Create Battle", href: "/student/battles/create", icon: Plus, roles: ["STUDENT"] },
+          { label: "Join Team", href: "/student/battles/join", icon: Users, roles: ["STUDENT"] },
+          { label: "Active Battle", href: "/student/battles/active", icon: Monitor, roles: ["STUDENT"] },
+          { label: "Battle History", href: "/student/battle-history", icon: Clock, roles: ["STUDENT"] },
+          { label: "Battle Leaderboard", href: "/student/battles/leaderboard", icon: BarChart3, roles: ["STUDENT"] },
+          { label: "My Statistics", href: "/student/rating-leaderboard", icon: Target, roles: ["STUDENT"] },
+        ],
+      },
+      { label: "Academic Leaderboard", href: "/student/leaderboard", icon: Globe, roles: ["STUDENT"] },
+      { label: "LeetCode Leaderboard", href: "/student/leetcode-leaderboard", icon: GitBranch, roles: ["STUDENT"] },
+      { label: "Community Leaderboard", href: "/discussions/leaderboard", icon: MessageCircle, roles: ["STUDENT"] },
+    ],
+  },
   { label: "Discussions", href: "/discussions", icon: MessageCircle, roles: ["STUDENT"] },
-  { label: "Leaderboard", href: "/student/leaderboard", icon: BarChart3, roles: ["STUDENT"] },
   { label: "Compiler", href: "/student/compiler", icon: Code, roles: ["STUDENT"] },
   { label: "Profile", href: "/student/profile", icon: User, roles: ["STUDENT"] },
 ];
@@ -121,14 +147,58 @@ export function Sidebar() {
 
         <nav className="flex-1 overflow-y-auto space-y-1 p-2">
           {items.map((item) => {
-            const active = isActive(item.href);
+            // Grouped section with sub-items
+            if (item.items && item.items.length > 0) {
+              const hasActiveChild = item.items.some((sub) => isActive(sub.href!));
+              const roleMatch = item.roles.includes(userRole);
+              return (
+                <div key={item.label} className="space-y-1">
+                  <div className="flex items-center gap-2.5 rounded-md px-2.5 py-2 text-xs font-semibold uppercase tracking-wider transition-colors">
+                    {hasActiveChild || roleMatch
+                      ? "bg-accent text-dark-espresso"
+                      : "text-muted-foreground opacity-60"}
+                    <item.icon className="h-3 w-3" />
+                    {!collapsed && item.label}
+                  </div>
+                  <div className="ml-2 space-y-0.5">
+                    {item.items.map((sub) => {
+                      const subActive = isActive(sub.href!);
+                      const subRoleMatch = sub.roles.includes(userRole);
+                      return (
+                        <a
+                          key={sub.href}
+                          href={sub.href!}
+                          onClick={(e) => {
+                            if (subRoleMatch) navigate(sub.href!);
+                          }}
+                          className={cn(
+                            "flex items-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
+                            subActive && subRoleMatch
+                              ? "bg-accent/50 text-dark-espresso"
+                              : !subRoleMatch
+                              ? "text-muted-foreground opacity-60 pointer-events-none"
+                              : "text-dark-espresso hover:bg-secondary hover:text-dark-espresso"
+                          )}
+                        >
+                          <sub.icon className="h-3 w-3" />
+                          {!collapsed && sub.label}
+                        </a>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            }
+
+            // Flat item
+            const active = isActive(item.href!);
             const roleMatch = item.roles.includes(userRole);
             return (
               <a
                 key={item.href}
-                href={item.href}
+                href={item.href!}
                 onClick={(e) => {
-                  if (roleMatch) navigate(item.href);
+                  if (roleMatch) navigate(item.href!);
                 }}
                 className={cn(
                   "flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors",

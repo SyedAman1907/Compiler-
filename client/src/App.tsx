@@ -90,6 +90,19 @@ const RatingLeaderboardPage = lazyWithRetry(() =>
 const BattleLeaderboardPage = lazyWithRetry(() =>
   import("@/pages/battles/BattleLeaderboard").then((m) => ({ default: m.BattleLeaderboardPage }))
 );
+// New battle pages
+const BattleCreatePage = lazyWithRetry(() =>
+  import("@/pages/battles/BattleCreate").then((m) => ({ default: m.BattleCreate }))
+);
+const BattleJoinPage = lazyWithRetry(() =>
+  import("@/pages/battles/BattleJoin").then((m) => ({ default: m.BattleJoin }))
+);
+const BattleActivePage = lazyWithRetry(() =>
+  import("@/pages/battles/BattleActive").then((m) => ({ default: m.BattleActive }))
+);
+const LeetCodeLeaderboardPage = lazyWithRetry(() =>
+  import("@/pages/student/LeetCodeLeaderboard").then((m) => ({ default: m.LeetCodeLeaderboard }))
+);
 const FacultyVivaConfig = lazyWithRetry(() =>
   import("@/pages/faculty/VivaConfig").then((m) => ({ default: m.VivaConfigPage }))
 );
@@ -251,6 +264,9 @@ const router = createBrowserRouter([
               { path: "/problems/:problemId/compiler", element: <CompilerWorkspacePage /> },
               { path: "/student/viva", element: <StudentVivaSession /> },
               { path: "/student/battles", element: <BattleArenaPage /> },
+              { path: "/student/battles/create", element: <BattleCreatePage /> },
+              { path: "/student/battles/join", element: <BattleJoinPage /> },
+              { path: "/student/battles/active", element: <BattleActivePage /> },
               { path: "/student/battles/matchmaking", element: <BattleMatchmakingPage /> },
               { path: "/student/battles/:battleId", element: <BattleWorkspacePage /> },
               { path: "/student/battle-history", element: <BattleHistoryPage /> },
@@ -259,6 +275,7 @@ const router = createBrowserRouter([
               { path: "/student/contests", element: <StudentContestsPage /> },
               { path: "/contests/:contestId/compiler", element: <CompilerWorkspacePage /> },
               { path: "/student/leaderboard", element: <AcademicLeaderboardPage /> },
+              { path: "/student/leetcode-leaderboard", element: <LeetCodeLeaderboardPage /> },
               { path: "/student/attendance", element: <StudentAttendancePage /> },
               { path: "/student/performance", element: <StudentPerformancePage /> },
               { path: "/student/profile", element: <MyProfile /> },

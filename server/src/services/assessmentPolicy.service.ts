@@ -45,7 +45,7 @@ const SUSPENSION_DURATION_HOURS = 24;
 
 function getDefaultMaxViolations(): number {
   const v = Number(env.MAX_ASSESSMENT_VIOLATIONS);
-  return Number.isFinite(v) && v >= 1 && v <= 5 ? v : 1;
+  return Number.isFinite(v) && v >= 1 && v <= 5 ? v : 3;
 }
 
 async function getAssessmentThresholds() {
@@ -758,7 +758,7 @@ export async function recordAssessmentViolation(
 
   if (policy.mode === "PRACTICE") {
     const nextCount = policy.violationCount + 1;
-    const isSuspended = nextCount >= policy.maxViolations;
+    const isFinalViolation = nextCount >= policy.maxViolations;
     const eventId = input.eventId || `${dedupeKey}-${Date.now()}`;
     const userRow = await prisma.user.findUnique({
       where: { id: userId },
@@ -771,36 +771,37 @@ export async function recordAssessmentViolation(
         action: "PRACTICE_VIOLATION",
         resource: "PracticeSession",
         resourceId: policy.sessionId,
-        details: { type: input.type || "TAB_SWITCH", description: input.description || "Strict practice violation" },
+        details: { type: input.type || "TAB_SWITCH", description: input.description || "Strict practice violation", violationNumber: nextCount },
       },
     });
 
-    if (userRow?.studentProfile?.id) {
-      await prisma.violation.upsert({
-        where: { eventId },
-        create: {
+    // Only the final (3rd) violation creates a formal Violation record for review.
+    // First and second violations are warnings only — no formal review entry.
+    if (userRow?.studentProfile?.id && isFinalViolation) {
+      await prisma.violation.create({
+        data: {
           studentId: userRow.studentProfile.id,
           attemptId: policy.sessionId,
           eventId,
           type: (input.type || "TAB_SWITCH") as any,
-          severity: isSuspended ? "HIGH" : "MEDIUM",
+          severity: "HIGH",
           reviewStatus: "PENDING",
-          actionTaken: isSuspended ? "SESSION_LOCKED" : nextCount >= policy.maxViolations - 1 ? "FINAL_WARNING" : "WARNING",
-          description: input.description || "Strict practice violation",
+          actionTaken: "SESSION_LOCKED",
+          description: input.description || "Final practice violation — formal review",
         },
-        update: {},
       });
-    }
 
-    // Notify Faculty / HOD and the student of the new reviewable violation.
-    void broadcastNewViolation(userId, userRow?.studentProfile?.id, policy, input.type, input.description);
+      // Notify Faculty / HOD and the student of the formal reviewable violation.
+      void broadcastNewViolation(userId, userRow.studentProfile.id, policy, input.type, input.description);
+    }
 
     return {
       deduplicated: false,
       violationCount: nextCount,
       maxViolations: policy.maxViolations,
-      isSuspended,
-      action: isSuspended ? "SUSPENDED" : nextCount >= policy.maxViolations - 1 ? "FINAL_WARNING" : "WARNING",
+      isSuspended: isFinalViolation,
+      action: isFinalViolation ? "SUSPENDED" : nextCount >= policy.maxViolations - 1 ? "FINAL_WARNING" : "WARNING",
+      formalReview: isFinalViolation,
     };
   }
 
@@ -825,26 +826,32 @@ export async function recordAssessmentViolation(
 
   const nextCount = policy.violationCount + 1;
   const shouldSuspend = nextCount >= policy.maxViolations;
+  const isFinalViolation = shouldSuspend;
   const actionTaken = shouldSuspend
     ? "AUTO_SUBMITTED_AND_LOCKED"
     : nextCount >= policy.maxViolations - 1
     ? "FINAL_WARNING"
     : "WARNING";
 
+  // Only the final (3rd) violation creates a formal Violation record for review.
+  // First and second violations are warnings only — update counter but no formal review entry.
+  const formalReviewData = isFinalViolation
+    ? {
+        type: (input.type || "TAB_SWITCH") as any,
+        description: input.description || "Final violation — formal review",
+        severity: "HIGH",
+        reviewStatus: "PENDING" as any,
+        actionTaken,
+        attemptId: policy.sessionId,
+        eventId,
+      }
+    : null;
+
   if (policy.mode === "LAB" && policy.scheduleOrContestId) {
     await prisma.$transaction([
-      prisma.violation.create({
-        data: {
-          labScheduleId: policy.scheduleOrContestId,
-          studentId: studentProfileId,
-          type: (input.type as any) || "TAB_SWITCH",
-          description: input.description || "Tab switch / focus loss detected",
-          severity: shouldSuspend ? "HIGH" : nextCount === 2 ? "MEDIUM" : "LOW",
-          eventId,
-          actionTaken,
-          attemptId: policy.sessionId,
-        },
-      }),
+      ...(formalReviewData
+        ? [prisma.violation.create({ data: { labScheduleId: policy.scheduleOrContestId, studentId: studentProfileId, ...formalReviewData } })]
+        : []),
       prisma.labParticipant.update({
         where: { id: policy.sessionId },
         data: {
@@ -863,18 +870,9 @@ export async function recordAssessmentViolation(
     ]);
   } else if (policy.mode === "CONTEST" && policy.scheduleOrContestId) {
     await prisma.$transaction([
-      prisma.violation.create({
-        data: {
-          contestId: policy.scheduleOrContestId,
-          studentId: studentProfileId,
-          type: (input.type as any) || "TAB_SWITCH",
-          description: input.description || "Contest tab switch / focus loss detected",
-          severity: shouldSuspend ? "HIGH" : nextCount === 2 ? "MEDIUM" : "LOW",
-          eventId,
-          actionTaken,
-          attemptId: policy.sessionId,
-        },
-      }),
+      ...(formalReviewData
+        ? [prisma.violation.create({ data: { contestId: policy.scheduleOrContestId, studentId: studentProfileId, ...formalReviewData } })]
+        : []),
       prisma.contestRegistration.update({
         where: { id: policy.sessionId },
         data: {
@@ -892,8 +890,10 @@ export async function recordAssessmentViolation(
     ]);
   }
 
-  // Notify Faculty / HOD and the student of the new reviewable violation.
-  void broadcastNewViolation(userId, studentProfileId, policy, input.type, input.description);
+  // Notify Faculty / HOD and the student only for the formal (3rd) violation.
+  if (formalReviewData) {
+    void broadcastNewViolation(userId, studentProfileId, policy, input.type, input.description);
+  }
 
   let autoSubmissionId: string | null = null;
   if (shouldSuspend && !policy.autoSubmittedAt) {
@@ -913,11 +913,8 @@ export async function recordAssessmentViolation(
     maxViolations: policy.maxViolations,
     isSuspended: shouldSuspend,
     autoSubmissionId,
-    action: shouldSuspend
-      ? "SUSPENDED"
-      : nextCount >= policy.maxViolations - 1
-      ? "FINAL_WARNING"
-      : "WARNING",
+    action: shouldSuspend ? "SUSPENDED" : nextCount >= policy.maxViolations - 1 ? "FINAL_WARNING" : "WARNING",
+    formalReview: isFinalViolation,
   };
 }
 

@@ -12,6 +12,16 @@ const createBattleSchema = z.object({
 });
 
 const joinBattleSchema = z.object({ battleId: z.string() });
+const createTeamSchema = z.object({
+  title: z.string().min(3),
+  description: z.string().optional(),
+  type: z.enum(["TEAM"]),
+  difficulty: z.enum(["EASY", "MEDIUM", "HARD", "MIXED"]),
+  timeLimitMinutes: z.number().int().positive().optional(),
+  maxPlayers: z.number().int().min(2).max(8).optional(),
+  teamName: z.string().min(1),
+});
+const joinTeamSchema = z.object({ invitationCode: z.string().min(3) });
 const submitSolutionSchema = z.object({
   battleId: z.string(),
   problemId: z.string(),
@@ -27,6 +37,41 @@ export async function createBattle(req: Request, res: Response, next: NextFuncti
     if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
     const battle = await battleService.createBattle(data, userId);
     res.status(201).json({ success: true, data: battle });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function createTeam(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = createTeamSchema.parse(req.body);
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const result = await battleService.createTeam(data, userId);
+    res.status(201).json({ success: true, data: result });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function joinTeam(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = joinTeamSchema.parse(req.body);
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const result = await battleService.joinTeam(data.invitationCode, userId);
+    res.json({ success: true, data: result });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getActiveBattles(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const battles = await battleService.getActiveBattles(userId);
+    res.json({ success: true, data: battles });
   } catch (err) {
     return next(err);
   }
@@ -175,6 +220,9 @@ export async function getLeaderboard(req: Request, res: Response, next: NextFunc
 
 export const battleController = {
   createBattle,
+  createTeam,
+  joinTeam,
+  getActiveBattles,
   listBattles,
   getBattle,
   joinBattle,

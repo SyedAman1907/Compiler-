@@ -4,9 +4,10 @@ import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 
 interface ActivityHeatmapProps {
-  data: Array<{ date: string; count: number }>;
+  data: Array<{ date: string; count: number; accepted: number; uniqueSolved: number }>;
   year: number;
   totalSubmissions: number;
+  totalAccepted: number;
   activeDays: number;
   longestStreak: number;
   currentStreak: number;
@@ -26,8 +27,8 @@ function getLevel(count: number, maxCount: number): string {
 }
 
 // Generate all dates for a year, starting from the first Monday
-function generateYearDates(year: number): Array<{ date: string; count: number }> {
-  const dates: Array<{ date: string; count: number }> = [];
+function generateYearDates(year: number): string[] {
+  const dates: string[] = [];
   const start = new Date(year, 0, 1);
   // Go back to the first Monday
   const dayOfWeek = start.getDay(); // 0 = Sun, 1 = Mon, ...
@@ -38,19 +39,45 @@ function generateYearDates(year: number): Array<{ date: string; count: number }>
   const current = new Date(start);
 
   while (current < end) {
-    dates.push({
-      date: current.toISOString().split("T")[0],
-      count: 0,
-    });
+    dates.push(current.toISOString().split("T")[0]);
     current.setDate(current.getDate() + 1);
   }
   return dates;
+}
+
+// Organize dates into 7 rows (Mon-Sun) x N columns (weeks)
+function organizeIntoGrid(dates: string[]): string[][] {
+  const grid: string[][] = [[], [], [], [], [], [], []]; // Mon=0 ... Sun=6
+  dates.forEach((dateStr) => {
+    const dateObj = new Date(dateStr + "T00:00:00");
+    const dayIndex = dateObj.getDay(); // 0=Sun, 1=Mon, ...6=Sat
+    const rowIndex = dayIndex === 0 ? 6 : dayIndex - 1; // Convert to Mon=0..Sun=6
+    grid[rowIndex].push(dateStr);
+  });
+  return grid;
+}
+
+// Find month boundaries - the first column index where each month starts
+function findMonthBoundaries(dates: string[]): Array<{ colIndex: number; label: string }> {
+  const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const boundaries: Array<{ colIndex: number; label: string }> = [];
+  const seenMonths = new Set<string>();
+  dates.forEach((dateStr, colIndex) => {
+    const dateObj = new Date(dateStr + "T00:00:00");
+    const monthKey = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, "0")}`;
+    if (!seenMonths.has(monthKey)) {
+      seenMonths.add(monthKey);
+      boundaries.push({ colIndex, label: monthNames[dateObj.getMonth()] });
+    }
+  });
+  return boundaries;
 }
 
 export function ActivityHeatmap({
   data,
   year,
   totalSubmissions,
+  totalAccepted,
   activeDays,
   longestStreak,
   currentStreak,
@@ -59,38 +86,32 @@ export function ActivityHeatmap({
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
 
   const countsByDate = useMemo(() => {
-    const map = new Map<string, number>();
-    data.forEach((d) => map.set(d.date, d.count));
+    const map = new Map<string, { count: number; accepted: number; uniqueSolved: number }>();
+    data.forEach((d) => map.set(d.date, d));
     return map;
   }, [data]);
 
   const allDates = useMemo(() => generateYearDates(year), [year]);
 
-  const maxCount = useMemo(() => {
-    return allDates.reduce((max, d) => Math.max(max, d.count), 0);
-  }, [allDates]);
+  const grid = useMemo(() => organizeIntoGrid(allDates), [allDates]);
 
-  const selectedDay = selectedDate ? countsByDate.get(selectedDate) ?? 0 : 0;
+  const monthBoundaries = useMemo(() => findMonthBoundaries(allDates), [allDates]);
+
+  // Calculate maxCount from actual data
+  const maxCount = useMemo(() => {
+    let max = 0;
+    countsByDate.forEach((v) => { if (v.count > max) max = v.count; });
+    return max;
+  }, [countsByDate]);
+
+  const dayHeaders = ["M", "T", "W", "T", "F", "S", "S"];
 
   const monthNames = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
   ];
 
-  // Day headers (Mon-Sun)
-  const dayHeaders = ["M", "T", "W", "T", "F", "S", "S"];
-
-  // Find month boundaries for month labels
-  const monthBoundaries: Array<{ colIndex: number; label: string }> = [];
-  const seenMonths = new Set<string>();
-  allDates.forEach((d, i) => {
-    const dateObj = new Date(d.date + "T00:00:00");
-    const monthKey = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, "0")}`;
-    if (!seenMonths.has(monthKey)) {
-      seenMonths.add(monthKey);
-      monthBoundaries.push({ colIndex: i, label: monthNames[dateObj.getMonth()] });
-    }
-  });
+  const selectedDay = selectedDate ? countsByDate.get(selectedDate) : null;
 
   return (
     <div className="space-y-6">
@@ -98,7 +119,7 @@ export function ActivityHeatmap({
         <div>
           <h2 className="text-sm font-semibold tracking-tight">Coding Activity Heatmap</h2>
           <p className="text-xs text-muted-foreground">
-            Submissions in Asia/Kolkata timezone. Each square = one day.
+            Activity in Asia/Kolkata timezone. Each square = one day.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -127,6 +148,10 @@ export function ActivityHeatmap({
           <span className="font-semibold">{totalSubmissions}</span>
         </div>
         <div className="flex flex-col gap-0.5">
+          <span className="text-muted-foreground">Accepted</span>
+          <span className="font-semibold text-[#10b981]">{totalAccepted}</span>
+        </div>
+        <div className="flex flex-col gap-0.5">
           <span className="text-muted-foreground">Active Days</span>
           <span className="font-semibold">{activeDays}</span>
         </div>
@@ -142,42 +167,73 @@ export function ActivityHeatmap({
 
       {/* Heatmap grid */}
       <div className="space-y-3">
-        {/* Month labels row */}
-        <div className="flex flex-wrap gap-x-0.5 text-[10px] text-muted-foreground mb-2">
-          {monthBoundaries.map((m) => (
-            <span key={m.colIndex} style={{ marginLeft: `${m.colIndex * 13}px` }}>
-              {m.label}
-            </span>
-          ))}
-        </div>
-
-        {/* Grid: 7 rows x N columns */}
-        <div className="activity-grid overflow-x-auto pb-2">
-          {dayHeaders.map((d, rowIdx) => (
-            <div key={d} className="text-[10px] text-muted-foreground font-medium text-right w-[12px]">
-              {d}
-            </div>
-          ))}
-          {allDates.map((d, colIdx) => {
-            const count = countsByDate.get(d.date) ?? 0;
+        {/* Month labels row - positioned above correct columns */}
+        <div
+          className="relative h-4 mb-1"
+          style={{ width: `${allDates.length * 14}px` }}
+        >
+          {monthBoundaries.map((m, idx) => {
+            const nextCol = monthBoundaries[idx + 1]?.colIndex ?? allDates.length;
+            const width = (nextCol - m.colIndex) * 14;
             return (
-              <div
-                key={d.date}
-                className={`h-[12px] w-[12px] rounded-sm transition-colors cursor-pointer border border-transparent ${getLevel(count, maxCount)}`}
-                onMouseEnter={() => setSelectedDate(d.date)}
-                onMouseLeave={() => setSelectedDate(null)}
-                title={`${d.date}: ${count} submission${count !== 1 ? "s" : ""}`}
-              />
+              <span
+                key={m.label}
+                className="absolute text-[10px] text-muted-foreground font-medium select-none"
+                style={{
+                  left: `${m.colIndex * 14}px`,
+                  width: `${Math.max(width, 20)}px`,
+                  textAlign: "center",
+                }}
+              >
+                {m.label}
+              </span>
             );
           })}
         </div>
 
+        {/* Grid: 7 rows x N columns */}
+        <div className="activity-grid overflow-x-auto pb-2">
+          <div className="flex h-[12px] items-start gap-[2px]">
+            {grid.map((row, rowIdx) => (
+              <div key={dayHeaders[rowIdx]} className="flex flex-col gap-[2px] min-w-[12px]">
+                <span className="text-[10px] text-muted-foreground font-medium w-[12px] shrink-0">
+                  {dayHeaders[rowIdx]}
+                </span>
+                {row.map((dateStr, colIdx) => {
+                  const dayData = countsByDate.get(dateStr);
+                  const count = dayData?.count ?? 0;
+                  return (
+                    <div
+                      key={dateStr}
+                      className={`h-[12px] w-[12px] rounded-sm transition-colors cursor-pointer border border-transparent ${getLevel(count, maxCount)}`}
+                      onMouseEnter={() => setSelectedDate(dateStr)}
+                      onMouseLeave={() => setSelectedDate(null)}
+                      title={
+                        dayData
+                          ? `${dateStr}: ${dayData.count} submission${dayData.count !== 1 ? "s" : ""}, ${dayData.accepted} accepted, ${dayData.uniqueSolved} unique`
+                          : `${dateStr}: No activity`
+                      }
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+
         {/* Tooltip */}
-        {selectedDate && selectedDay > 0 && (
-          <div className="flex items-center gap-2 p-2 rounded bg-card border border-border text-xs shadow-sm">
+        {selectedDate && selectedDay && (
+          <div className="flex items-center gap-3 p-2.5 rounded bg-card border border-border text-xs shadow-sm">
             <span className="font-medium">{selectedDate}</span>
-            <span className="text-muted-foreground">•</span>
-            <span className="font-semibold">{selectedDay} submission{selectedDay !== 1 ? "s" : ""}</span>
+            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+              {selectedDay.count} submission{selectedDay.count !== 1 ? "s" : ""}
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-green-100 text-green-800">
+              {selectedDay.accepted} accepted
+            </span>
+            <span className="px-1.5 py-0.5 rounded bg-blue-100 text-blue-800">
+              {selectedDay.uniqueSolved} unique
+            </span>
           </div>
         )}
       </div>

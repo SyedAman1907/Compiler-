@@ -47,6 +47,98 @@ export async function createBattle(data: {
   return battle;
 }
 
+export async function createTeam(data: {
+  title: string;
+  description?: string;
+  type: BattleType;
+  difficulty: string;
+  timeLimitMinutes?: number;
+  maxPlayers?: number;
+  teamName: string;
+}, creatorId: string) {
+  const slug = data.teamName.toLowerCase().replace(/\s+/g, "-") + "-" + Date.now().toString(36);
+  const invitationCode = `${data.teamName.substring(0, 3).toUpperCase()}-${Date.now().toString(36).toUpperCase().slice(0, 4)}`;
+
+  const battle = await prisma.codingBattle.create({
+    data: {
+      title: data.title,
+      slug,
+      description: data.description,
+      type: data.type,
+      status: BattleStatus.WAITING,
+      creatorId,
+      problemId: null,
+      timeLimitMinutes: data.timeLimitMinutes ?? 30,
+      maxParticipants: data.maxPlayers ?? 4,
+      isPrivate: true,
+      invitationCode,
+    },
+    include: {
+      creator: { select: { id: true, fullName: true, registrationNumber: true } },
+    },
+  });
+
+  // Add creator as first participant (captain)
+  await prisma.battleParticipant.create({
+    data: { battleId: battle.id, userId: creatorId, score: 0, problemsSolved: 0, totalPenalty: 0 },
+  });
+
+  await logger.info && logger.info("[Battle] Team created", { battleId: battle.id, teamName: data.teamName, invitationCode, creatorId });
+  return { battle, invitationCode };
+}
+
+export async function joinTeam(invitationCode: string, userId: string) {
+  const battle = await prisma.codingBattle.findUnique({
+    where: { invitationCode },
+    include: { participants: true },
+  });
+  if (!battle) throw new ApiError("Invalid team invitation code", 404);
+  if (battle.status !== BattleStatus.WAITING) {
+    throw new ApiError("Team battle is not open for joining", 400);
+  }
+  if (battle.creatorId === userId) {
+    throw new ApiError("Captain cannot join their own team via code", 400);
+  }
+
+  const existing = battle.participants.find((p) => p.userId === userId);
+  if (existing) throw new ApiError("Already joined this team", 409);
+
+  if (battle.participants.length >= (battle.maxParticipants || 4)) {
+    throw new ApiError("Team is full", 400);
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const participant = await tx.battleParticipant.create({
+      data: { battleId: battle.id, userId, score: 0, problemsSolved: 0, totalPenalty: 0 },
+    });
+
+    if (battle.participants.length + 1 >= (battle.maxParticipants || 4)) {
+      await tx.codingBattle.update({
+        where: { id: battle.id },
+        data: { status: BattleStatus.STARTED, startedAt: new Date() },
+      });
+    }
+
+    return { battleId: battle.id, battleTitle: battle.title, invitationCode: battle.invitationCode };
+  });
+}
+
+export async function getActiveBattles(userId: string) {
+  const battles = await prisma.codingBattle.findMany({
+    where: {
+      status: { in: [BattleStatus.WAITING, BattleStatus.STARTED] },
+      OR: [{ creatorId: userId }, { participants: { some: { userId } } }],
+    },
+    include: {
+      creator: { select: { id: true, fullName: true, registrationNumber: true } },
+      participants: { include: { user: { select: { id: true, fullName: true, registrationNumber: true } } } },
+      _count: { select: { participants: true } },
+    },
+    orderBy: { updatedAt: "desc" },
+  });
+  return battles;
+}
+
 export async function joinBattle(battleId: string, userId: string) {
   const battle = await prisma.codingBattle.findUnique({
     where: { id: battleId },

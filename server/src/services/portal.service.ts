@@ -96,11 +96,12 @@ export async function getStudentActivityHeatmap(userId: string, year: number) {
       status: "ACCEPTED",
       submittedAt: { gte: yearStart, lte: yearEnd },
     },
-    select: { submittedAt: true },
+    select: { submittedAt: true, problemId: true },
   });
 
   // Aggregate by day (Asia/Kolkata date)
-  const dailyCounts: Record<string, number> = {};
+  const dailyCounts: Record<string, { count: number; accepted: number; uniqueSolved: number }> = {};
+  const dailyProblems: Record<string, Set<string>> = {};
   for (const sub of submissions) {
     // Convert to Asia/Kolkata date string (YYYY-MM-DD)
     const d = new Date(sub.submittedAt);
@@ -111,11 +112,21 @@ export async function getStudentActivityHeatmap(userId: string, year: number) {
       day: "2-digit",
     });
     // en-CA format: YYYY-MM-DD
-    dailyCounts[kolkataStr] = (dailyCounts[kolkataStr] || 0) + 1;
+    if (!dailyCounts[kolkataStr]) {
+      dailyCounts[kolkataStr] = { count: 0, accepted: 0, uniqueSolved: 0 };
+      dailyProblems[kolkataStr] = new Set();
+    }
+    dailyCounts[kolkataStr].count += 1;
+    dailyCounts[kolkataStr].accepted += 1;
+    dailyProblems[kolkataStr].add(sub.problemId || "");
+  }
+  // Set unique solved counts
+  for (const [date, problems] of Object.entries(dailyProblems)) {
+    dailyCounts[date].uniqueSolved = problems.size;
   }
 
   // Build daily array for every day of the year
-  const days: Array<{ date: string; count: number }> = [];
+  const days: Array<{ date: string; count: number; accepted: number; uniqueSolved: number }> = [];
   const current = new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0));
   const end = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
   while (current <= end) {
@@ -125,9 +136,12 @@ export async function getStudentActivityHeatmap(userId: string, year: number) {
       month: "2-digit",
       day: "2-digit",
     });
+    const dayData = dailyCounts[kolkataStr] || { count: 0, accepted: 0, uniqueSolved: 0 };
     days.push({
       date: kolkataStr,
-      count: dailyCounts[kolkataStr] || 0,
+      count: dayData.count,
+      accepted: dayData.accepted,
+      uniqueSolved: dayData.uniqueSolved,
     });
     current.setUTCDate(current.getUTCDate() + 1);
   }
@@ -136,6 +150,7 @@ export async function getStudentActivityHeatmap(userId: string, year: number) {
     year,
     totalDays: days.length,
     totalSubmissions: submissions.length,
+    totalAccepted: submissions.length,
     activeDays: days.filter((d) => d.count > 0).length,
     maxDailyCount: Math.max(...days.map((d) => d.count), 0),
     days,

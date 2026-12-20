@@ -189,8 +189,25 @@ export function CommunityLeaderboardPage() {
     return <ErrorState title="Failed to load community leaderboard" onRetry={() => refetch()} />;
   }
 
-  const entries = data.entries || [];
-  const pagination = data.pagination || { page: 1, totalPages: 1, total: entries.length };
+  // LeetCode tab returns { ranked, unranked, viewerPosition, pagination }
+  // Contests/Community tabs return { entries, pagination }
+  let entries: any[] = [];
+  let pagination = data.pagination || { page: 1, totalPages: 1, total: 0 };
+
+  if (tab === "leetcode" && data.ranked) {
+    const ranked: any[] = data.ranked || [];
+    const unranked: any[] = data.unranked || [];
+    entries = [
+      ...ranked.map((r: any) => ({ ...r, section: "linked" as const })),
+      ...unranked.map((r: any) => ({ ...r, section: "unlinked" as const })),
+    ];
+    pagination = {
+      ...pagination,
+      total: (data.pagination as any)?.linkedCount ?? ranked.length,
+    };
+  } else {
+    entries = data.entries || [];
+  }
 
   return (
     <div className="space-y-4">

@@ -127,6 +127,7 @@ export function StudentPerformancePage() {
         data={heatmap.days || []}
         year={heatmap.year || selectedYear}
         totalSubmissions={heatmap.totalSubmissions || 0}
+        totalAccepted={heatmap.totalAccepted || 0}
         activeDays={heatmap.activeDays || 0}
         longestStreak={streak.longestStreak || 0}
         currentStreak={streak.currentStreak || 0}

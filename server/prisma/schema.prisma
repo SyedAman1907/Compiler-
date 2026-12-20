@@ -987,6 +987,7 @@ model CodingBattle {
   battleInvitations BattleInvitation[]
   battleSubmissions BattleSubmission[]
   battleResults     BattleResult[]
+  battleQuestions   BattleQuestion[]
 
   @@index([status])
   @@index([type])
@@ -1166,6 +1167,39 @@ model BattleResult {
 
   @@index([battleId])
   @@index([winnerId])
+}
+
+// --- Battle Question Allocation ---
+
+enum BattleQuestionAllocationStatus {
+  PENDING
+  ACTIVE
+  COMPLETED
+  EXPIRED
+}
+
+model BattleQuestion {
+  id             String                    @id @default(uuid()) @db.Uuid
+  battleId       String                    @db.Uuid
+  questionId     String                    @db.Uuid
+  teamId         String?                   @db.Uuid // null means allocated to both teams
+  orderIndex     Int                       @default(0)
+  durationMinutes Int                      @default(5)
+  marks          Int                       @default(0)
+  difficulty     String
+  status         BattleQuestionAllocationStatus @default(PENDING)
+  startedAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime                  @default(now())
+
+  battle CodingBattle @relation(fields: [battleId], references: [id], onDelete: Cascade)
+  question Question   @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@index([battleId])
+  @@index([questionId])
+  @@index([teamId])
+  @@index([status])
+  @@index([battleId, teamId])
 }
 
 // --- Rating System ---
@@ -2322,6 +2356,7 @@ model Question {
   testCases        TestCase[]
   labQuestions     LabQuestion[]
   contestQuestions ContestQuestion[]
+  battleQuestions  BattleQuestion[]
   practiceProgress PracticeProgress[]
   labScores        LabScore[]
   submissions      Submission[]
