@@ -54,7 +54,7 @@ describe("Anti-Cheating Policy", () => {
     expect(policy.maxLabViolations).toBe(3);
     expect(policy.maxContestViolations).toBe(3);
     expect(policy.practiceMaxViolations).toBe(3);
-    expect(policy.forcedFullscreen).toBe(false);
+    expect(policy.forcedFullscreen).toBe(true);
     expect(policy.automaticMaximization).toBe(false);
     expect(policy.internalNavigationViolation).toBe(false);
     expect(policy.startNewSessionBypass).toBe(false);

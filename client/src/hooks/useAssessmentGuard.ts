@@ -63,9 +63,12 @@ export function useAssessmentGuard({
   const [isSuspended, setIsSuspended] = useState(false);
   const [violationBanner, setViolationBanner] = useState<string | null>(null);
   const [leaseConflict, setLeaseConflict] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(Boolean(document.fullscreenElement));
+  const [fullscreenRequired, setFullscreenRequired] = useState<boolean>(false);
 
   const leaseTokenRef = useRef<string | null>(null);
   const lastViolationTsRef = useRef<number>(0);
+  const lastFullscreenTsRef = useRef<number>(0);
   const codeRef = useRef(code);
   const langRef = useRef(language);
   const probRef = useRef(problemId);
@@ -75,6 +78,11 @@ export function useAssessmentGuard({
   langRef.current = language;
   probRef.current = problemId;
   execRef.current = isExecuting;
+
+  // Update fullscreen-required flag based on policy
+  useEffect(() => {
+    setFullscreenRequired(Boolean(policy?.requireFullscreen && policy.antiCheatingEnabled && policy.sessionId && policy.mode !== "PRACTICE"));
+  }, [policy]);
 
   useEffect(() => {
     if (policy) {
@@ -95,7 +103,6 @@ export function useAssessmentGuard({
   const reportViolation = useCallback(
     async (type: string, description: string) => {
       if (!policy?.antiCheatingEnabled || isSuspended) return;
-      // Do not penalize while code execution / output modal / network is disconnected
       if (!navigator.onLine) return;
       const now = Date.now();
       if (now - lastViolationTsRef.current < 5000) return;
@@ -130,6 +137,33 @@ export function useAssessmentGuard({
       }
     },
     [policy, isSuspended]
+  );
+
+  // Report fullscreen state to server + broadcast via Socket.IO
+  const reportFullscreenState = useCallback(
+    async (entered: boolean) => {
+      if (!policy?.antiCheatingEnabled || !policy.sessionId || policy.mode === "PRACTICE") return;
+      if (!navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastFullscreenTsRef.current < 1000) return; // debounce 1s
+      lastFullscreenTsRef.current = now;
+
+      setIsFullscreen(entered);
+
+      try {
+        await api.post("/portal/assessment/fullscreen", {
+          entered,
+          mode: policy.mode,
+          sessionId: policy.sessionId,
+          problemId: probRef.current || undefined,
+          code: codeRef.current,
+          language: langRef.current,
+        });
+      } catch {
+        // Ignore network failures for fullscreen reporting
+      }
+    },
+    [policy]
   );
 
   // Lease acquisition + heartbeat for multi-tab / multi-device protection
@@ -173,7 +207,7 @@ export function useAssessmentGuard({
     };
   }, [policy?.antiCheatingEnabled, policy?.sessionId, policy?.mode, reportViolation]);
 
-  // External tab switch, pagehide, and clipboard listeners (internal navigation & blur ignored)
+  // External tab switch, pagehide, clipboard, and fullscreen listeners
   useEffect(() => {
     if (!policy?.antiCheatingEnabled || isSuspended) {
       return;
@@ -189,6 +223,14 @@ export function useAssessmentGuard({
       void reportViolation("PAGE_EXIT", "Navigated away from monitored browser page");
     };
 
+    const onFullscreenChange = () => {
+      const nowInFullscreen = Boolean(document.fullscreenElement);
+      if (nowInFullscreen !== isFullscreen) {
+        // Report fullscreen state change to server (records violation on exit if applicable)
+        void reportFullscreenState(nowInFullscreen);
+      }
+    };
+
     const onClipboard = (e: ClipboardEvent) => {
       if (policy.allowClipboard === false) {
         const target = e.target as HTMLElement | null;
@@ -200,6 +242,7 @@ export function useAssessmentGuard({
 
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
     document.addEventListener("copy", onClipboard);
     document.addEventListener("paste", onClipboard);
     document.addEventListener("cut", onClipboard);
@@ -207,11 +250,12 @@ export function useAssessmentGuard({
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
       document.removeEventListener("copy", onClipboard);
       document.removeEventListener("paste", onClipboard);
       document.removeEventListener("cut", onClipboard);
     };
-  }, [policy, isSuspended, reportViolation]);
+  }, [policy, isSuspended, reportViolation, reportFullscreenState, isFullscreen]);
 
   return {
     violationCount,
@@ -219,5 +263,8 @@ export function useAssessmentGuard({
     isSuspended,
     violationBanner,
     leaseConflict,
+    isFullscreen,
+    fullscreenRequired,
+    reportFullscreenState,
   };
 }

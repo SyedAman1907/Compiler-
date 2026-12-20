@@ -36,6 +36,11 @@ export function socketHandler(io: IOServer): void {
     const user = socket.user;
     logger.info("[Socket] Connected", { userId: user?.id, socketId: socket.id });
 
+    // Join user-specific room for targeted emissions (e.g. fullscreen state)
+    if (user?.id) {
+      socket.join(`user:${user.id}`);
+    }
+
     socket.on("join:contest", (contestId: string) => {
       socket.join(`contest:${contestId}`);
     });
@@ -216,6 +221,31 @@ export function socketHandler(io: IOServer): void {
       if (typeof sessionId === "string" && sessionId.trim()) {
         socket.leave(`compiler:session:${sessionId.trim()}`);
       }
+    });
+
+    // Fullscreen state change events from client
+    socket.on("fullscreen:enter", (payload: { mode?: string; sessionId?: string | null }) => {
+      if (!user?.id) return;
+      try {
+        io.to(`user:${user.id}`).emit("fullscreen:enter", {
+          userId: user.id,
+          mode: payload?.mode || null,
+          sessionId: payload?.sessionId || null,
+          timestamp: new Date().toISOString(),
+        });
+      } catch {}
+    });
+
+    socket.on("fullscreen:exit", (payload: { mode?: string; sessionId?: string | null }) => {
+      if (!user?.id) return;
+      try {
+        io.to(`user:${user.id}`).emit("fullscreen:exit", {
+          userId: user.id,
+          mode: payload?.mode || null,
+          sessionId: payload?.sessionId || null,
+          timestamp: new Date().toISOString(),
+        });
+      } catch {}
     });
 
     socket.on("disconnect", () => {
