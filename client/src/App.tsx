@@ -68,6 +68,28 @@ const StudentPerformancePage = lazyWithRetry(() =>
 const MyProfile = lazyWithRetry(() =>
   import("@/pages/student/MyProfile").then((m) => ({ default: m.MyProfile }))
 );
+const StudentVivaSession = lazyWithRetry(() =>
+  import("@/pages/student/VivaSession").then((m) => ({ default: m.VivaSessionPage }))
+);
+// Battles
+const BattleArenaPage = lazyWithRetry(() =>
+  import("@/pages/battles/BattleArena").then((m) => ({ default: m.BattleArena }))
+);
+const BattleMatchmakingPage = lazyWithRetry(() =>
+  import("@/pages/battles/BattleMatchmaking").then((m) => ({ default: m.BattleMatchmaking }))
+);
+const BattleWorkspacePage = lazyWithRetry(() =>
+  import("@/pages/battles/BattleWorkspace").then((m) => ({ default: m.BattleWorkspace }))
+);
+const BattleHistoryPage = lazyWithRetry(() =>
+  import("@/pages/battles/BattleHistory").then((m) => ({ default: m.BattleHistory }))
+);
+const RatingLeaderboardPage = lazyWithRetry(() =>
+  import("@/pages/battles/RatingLeaderboard").then((m) => ({ default: m.RatingLeaderboard }))
+);
+const FacultyVivaConfig = lazyWithRetry(() =>
+  import("@/pages/faculty/VivaConfig").then((m) => ({ default: m.VivaConfigPage }))
+);
 
 const HodCompilerMonitoringPage = lazyWithRetry(() =>
   import("@/features/admin/HodCompilerMonitoring").then((m) => ({
@@ -217,6 +239,12 @@ const router = createBrowserRouter([
               { path: "/student/labs", element: <StudentLabsPage /> },
               { path: "/student/practice", element: <PracticeProblemsPage /> },
               { path: "/student/compiler", element: <CompilerWorkspacePage /> },
+              { path: "/student/viva", element: <StudentVivaSession /> },
+              { path: "/student/battles", element: <BattleArenaPage /> },
+              { path: "/student/battles/matchmaking", element: <BattleMatchmakingPage /> },
+              { path: "/student/battles/:battleId", element: <BattleWorkspacePage /> },
+              { path: "/student/battle-history", element: <BattleHistoryPage /> },
+              { path: "/student/rating-leaderboard", element: <RatingLeaderboardPage /> },
               { path: "/student/contests", element: <StudentContestsPage /> },
               { path: "/student/leaderboard", element: <AcademicLeaderboardPage /> },
               { path: "/student/attendance", element: <StudentAttendancePage /> },
@@ -230,6 +258,7 @@ const router = createBrowserRouter([
             element: <ProtectedRoute allowedRoles={["FACULTY"]} />,
             children: [
               { path: "/faculty/dashboard", element: <FacultyDashboardPage /> },
+              { path: "/faculty/viva", element: <FacultyVivaConfig /> },
               { path: "/faculty/students", element: <FacultyStudentsPage /> },
               { path: "/faculty/labs", element: <FacultyLabSessions /> },
               { path: "/faculty/questions", element: <FacultyQuestionBank /> },

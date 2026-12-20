@@ -2,7 +2,8 @@ import crypto from "crypto";
 import { Language, SubmissionStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
-import { enqueueSubmissionProcessing } from "./submission.service";
+import { enqueueSubmissionProcessing, getIo } from "./submission.service";
+import { env } from "../config/env";
 
 export type AssessmentMode = "PRACTICE" | "LAB" | "CONTEST";
 
@@ -24,6 +25,7 @@ export interface AssessmentPolicy {
   compilerAccessStatus?: "ACTIVE" | "REVIEW_LOCKED" | "SUSPENDED" | "ACTIVE_AFTER_EXPIRY";
   suspensionStartAt?: string | null;
   suspensionExpiresAt?: string | null;
+  suspensionDurationHours: number;
   lastViolation?: {
     type: string;
     timestamp: string;
@@ -33,20 +35,70 @@ export interface AssessmentPolicy {
   } | null;
   remainingSeconds: number | null;
   autoSubmittedAt: string | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
 }
 
 const recentViolationWindow = new Map<string, number>();
+
+const SUSPENSION_DURATION_HOURS = 24;
+
+function getDefaultMaxViolations(): number {
+  const v = Number(env.MAX_ASSESSMENT_VIOLATIONS);
+  return Number.isFinite(v) && v >= 1 && v <= 5 ? v : 3;
+}
 
 async function getAssessmentThresholds() {
   const row = await prisma.platformSettings
     .findUnique({ where: { key: "assessment_policy_config" } })
     .catch(() => null);
   const val = (row?.value as Record<string, any> | null) || {};
+  const savedMax = Number(val.maxLabViolations || val.maxViolations || 0);
+  const maxViolations = Number.isFinite(savedMax) && savedMax >= 1 && savedMax <= 5 ? savedMax : getDefaultMaxViolations();
   return {
-    maxLabViolations: Math.max(1, Math.min(5, Number(val.maxLabViolations || 1))),
-    maxContestViolations: Math.max(1, Math.min(5, Number(val.maxContestViolations || 1))),
-    gracePeriodMs: Math.max(1000, Math.min(10000, Number(val.gracePeriodMs || 3000))),
+    maxLabViolations: maxViolations,
+    maxContestViolations: maxViolations,
+    gracePeriodMs: Math.max(1000, Math.min(300000, Number(val.gracePeriodMs || 3000))),
   };
+}
+
+/**
+ * Seed the institutional anti-cheating policy defaults into PostgreSQL if they are
+ * not already present. Additive and idempotent: never overwrites an existing saved
+ * policy, so admin changes survive restarts. Safe to run on every boot.
+ */
+export async function ensureDefaultInstitutionalPolicy(): Promise<void> {
+  const [cfg, practice] = await Promise.all([
+    prisma.platformSettings.findUnique({ where: { key: "assessment_policy_config" } }).catch(() => null),
+    prisma.platformSettings.findUnique({ where: { key: "practice_anti_cheating" } }).catch(() => null),
+  ]);
+  const defaultMax = getDefaultMaxViolations();
+  if (!cfg) {
+    await prisma.platformSettings.create({
+      data: {
+        key: "assessment_policy_config",
+        value: {
+          maxLabViolations: defaultMax,
+          maxContestViolations: defaultMax,
+          gracePeriodMs: 3000,
+        },
+      },
+    }).catch(() => {});
+  }
+  if (!practice) {
+    await prisma.platformSettings.create({
+      data: {
+        key: "practice_anti_cheating",
+        value: {
+          enabled: true,
+          maxViolations: defaultMax,
+          requireFullscreen: false,
+          allowClipboard: true,
+          showWatermark: true,
+        },
+      },
+    }).catch(() => {});
+  }
 }
 
 export async function getHodAntiCheatingPolicy() {
@@ -56,14 +108,26 @@ export async function getHodAntiCheatingPolicy() {
   ]);
   const cVal = (cfg?.value as Record<string, any> | null) || {};
   const pVal = (practice?.value as Record<string, any> | null) || {};
+  const updatedAt = cfg?.updatedAt || practice?.updatedAt || null;
+  const updatedBy = cfg?.updatedBy || practice?.updatedBy || null;
+  const savedMax = Number(cVal.maxLabViolations || cVal.maxViolations || 0);
+  const maxViolations = Number.isFinite(savedMax) && savedMax >= 1 && savedMax <= 5 ? savedMax : getDefaultMaxViolations();
   return {
-    maxLabViolations: Math.max(1, Math.min(5, Number(cVal.maxLabViolations || 1))),
-    maxContestViolations: Math.max(1, Math.min(5, Number(cVal.maxContestViolations || 1))),
-    gracePeriodMs: Number(cVal.gracePeriodMs || 3000),
+    maxLabViolations: maxViolations,
+    maxContestViolations: maxViolations,
+    practiceMaxViolations: maxViolations,
+    suspensionDurationHours: SUSPENSION_DURATION_HOURS,
+    gracePeriodMs: Math.max(1000, Math.min(300000, Number(cVal.gracePeriodMs || 3000))),
+    gracePeriodSeconds: Math.round(Math.max(1000, Math.min(300000, Number(cVal.gracePeriodMs || 3000))) / 1000),
     practiceStrictEnabled: Boolean(pVal.enabled),
-    practiceMaxViolations: 1,
     practiceRequireFullscreen: false,
     practiceAllowClipboard: pVal.allowClipboard !== false,
+    forcedFullscreen: false,
+    automaticMaximization: false,
+    internalNavigationViolation: false,
+    startNewSessionBypass: false,
+    updatedAt: updatedAt ? new Date(updatedAt).toISOString() : null,
+    updatedBy,
   };
 }
 
@@ -74,26 +138,34 @@ export async function updateHodAntiCheatingPolicy(
     maxContestViolations?: number;
     gracePeriodMs?: number;
     practiceStrictEnabled?: boolean;
-    practiceMaxViolations?: number;
-    practiceRequireFullscreen?: boolean;
     practiceAllowClipboard?: boolean;
   }
 ) {
   const current = await getHodAntiCheatingPolicy();
+  const nextGracePeriodMs = Math.max(
+    1000,
+    Math.min(300000, Number(input.gracePeriodMs ?? current.gracePeriodMs))
+  );
+
+  const clampMax = (v: number, current: number): number =>
+    Number.isFinite(v) ? Math.max(1, Math.min(5, v)) : current;
+  const nextMaxLab = clampMax(input.maxLabViolations ?? current.maxLabViolations, current.maxLabViolations);
+  const nextMaxContest = clampMax(input.maxContestViolations ?? current.maxContestViolations, current.maxContestViolations);
+
   const nextCfg = {
-    maxLabViolations: Math.max(1, Math.min(5, Number(input.maxLabViolations ?? current.maxLabViolations))),
-    maxContestViolations: Math.max(1, Math.min(5, Number(input.maxContestViolations ?? current.maxContestViolations))),
-    gracePeriodMs: Math.max(1000, Math.min(10000, Number(input.gracePeriodMs ?? current.gracePeriodMs))),
+    maxLabViolations: nextMaxLab,
+    maxContestViolations: nextMaxContest,
+    gracePeriodMs: nextGracePeriodMs,
   };
   const nextPractice = {
     enabled: input.practiceStrictEnabled ?? current.practiceStrictEnabled,
-    maxViolations: Math.max(1, Math.min(5, Number(input.practiceMaxViolations ?? current.practiceMaxViolations))),
+    maxViolations: nextMaxLab,
     requireFullscreen: false,
     allowClipboard: input.practiceAllowClipboard ?? current.practiceAllowClipboard,
-    showWatermark: input.practiceStrictEnabled ?? current.practiceStrictEnabled,
+    showWatermark: Boolean(input.practiceStrictEnabled ?? current.practiceStrictEnabled),
   };
 
-  await Promise.all([
+  const [cfgRow, practiceRow] = await Promise.all([
     prisma.platformSettings.upsert({
       where: { key: "assessment_policy_config" },
       create: { key: "assessment_policy_config", value: nextCfg, updatedBy: actorId },
@@ -110,12 +182,115 @@ export async function updateHodAntiCheatingPolicy(
         action: "HOD_ANTI_CHEATING_POLICY_UPDATED",
         resource: "PlatformSettings",
         resourceId: "assessment_policy_config",
-        details: { nextCfg, nextPractice },
+        details: {
+          previous: { gracePeriodMs: current.gracePeriodMs, practiceStrictEnabled: current.practiceStrictEnabled },
+          next: { gracePeriodMs: nextGracePeriodMs, practiceStrictEnabled: nextPractice.enabled },
+        },
       },
     }),
   ]);
 
+  // Invalidate any cached policy so all portals consume the saved values immediately.
+  void prisma.platformSettings
+    .findUnique({ where: { key: "assessment_policy_config" } })
+    .catch(() => {});
+
   return getHodAntiCheatingPolicy();
+}
+
+interface SuspensionState {
+  active: boolean;
+  suspendedAt: string | null;
+  expiresAt: string;
+  expired?: boolean;
+}
+
+async function getUserSuspension(userId: string): Promise<SuspensionState | null> {
+  const suspSetting = await prisma.platformSettings
+    .findUnique({ where: { key: `suspension:${userId}` } })
+    .catch(() => null);
+  const suspVal = (suspSetting?.value as Record<string, any> | null) || null;
+  if (!suspVal?.expiresAt) return null;
+  const expMs = new Date(suspVal.expiresAt).getTime();
+  if (Date.now() < expMs) {
+    return {
+      active: true,
+      suspendedAt: suspVal.suspendedAt || null,
+      expiresAt: suspVal.expiresAt,
+    };
+  }
+  // Expired suspension: clean up so access is restored on the next policy read.
+  await Promise.all([
+    prisma.platformSettings.delete({ where: { key: `suspension:${userId}` } }).catch(() => {}),
+    prisma.user.update({ where: { id: userId }, data: { isSuspended: false, suspensionReason: null } }).catch(() => {}),
+    prisma.auditLog
+      .create({
+        data: { actorId: userId, action: "SUSPENSION_EXPIRED", resource: "User", resourceId: userId },
+      })
+      .catch(() => {}),
+  ]);
+  return { active: false, expired: true, expiresAt: suspVal.expiresAt, suspendedAt: null };
+}
+
+function applySuspensionOverlay(
+  policy: AssessmentPolicy,
+  suspension: SuspensionState | null
+): AssessmentPolicy {
+  if (!suspension) return policy;
+  if (suspension.expired) {
+    return {
+      ...policy,
+      isSuspended: false,
+      violationCount: 0,
+      compilerAccessStatus: "ACTIVE_AFTER_EXPIRY",
+      suspensionStartAt: null,
+      suspensionExpiresAt: null,
+    };
+  }
+  return {
+    ...policy,
+    isSuspended: true,
+    compilerAccessStatus: "SUSPENDED",
+    suspensionStartAt: suspension.suspendedAt,
+    suspensionExpiresAt: suspension.expiresAt,
+  };
+}
+
+async function broadcastNewViolation(
+  userId: string,
+  studentId: string | null | undefined,
+  policy: AssessmentPolicy,
+  type: string | null | undefined,
+  description: string | null | undefined
+) {
+  try {
+    const io = getIo();
+    if (!io) return;
+    let studentName: string | null = null;
+    let registrationNumber: string | null = null;
+    if (studentId) {
+      const sp = await prisma.studentProfile
+        .findUnique({ where: { id: studentId }, select: { user: { select: { fullName: true, registrationNumber: true } } } })
+        .catch(() => null);
+      studentName = sp?.user?.fullName || null;
+      registrationNumber = sp?.user?.registrationNumber || null;
+    }
+    io.emit("violation:recorded", {
+      userId,
+      studentId,
+      studentName,
+      registrationNumber,
+      type: type || "TAB_SWITCH",
+      description,
+      mode: policy.mode,
+      sessionId: policy.sessionId,
+      violationCount: policy.violationCount,
+      maxViolations: policy.maxViolations,
+      isSuspended: policy.isSuspended,
+      recordedAt: new Date().toISOString(),
+    });
+    io.emit("policy:updated", { source: "assessment-policy", updatedAt: new Date().toISOString() });
+  } catch {}
 }
 
 export async function getActiveAssessmentPolicy(userId: string): Promise<AssessmentPolicy> {
@@ -147,8 +322,11 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
     allowDiscussions: true,
     violationCount: 0,
     isSuspended: false,
+    suspensionDurationHours: SUSPENSION_DURATION_HOURS,
     remainingSeconds: null,
     autoSubmittedAt: null,
+    updatedAt: null,
+    updatedBy: null,
   };
 
   if (!user || user.role !== "STUDENT" || !user.studentProfile?.id) {
@@ -185,7 +363,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       0,
       Math.floor((activeLabPart.labSchedule.scheduledEndAt.getTime() - now.getTime()) / 1000)
     );
-    return {
+    const base: AssessmentPolicy = {
       mode: "LAB",
       sessionId: activeLabPart.id,
       scheduleOrContestId: activeLabPart.labSchedule.id,
@@ -193,16 +371,21 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       registrationNumber: user.registrationNumber || activeLabPart.registrationNumber,
       antiCheatingEnabled: true,
       maxViolations: thresholds.maxLabViolations,
-      requireFullscreen: true,
+      requireFullscreen: false,
       allowClipboard: false,
       showWatermark: true,
       allowAi: false,
       allowDiscussions: false,
       violationCount: activeLabPart.violationCount,
       isSuspended: activeLabPart.isSuspended,
+      suspensionDurationHours: SUSPENSION_DURATION_HOURS,
       remainingSeconds,
       autoSubmittedAt: activeLabPart.autoSubmittedAt?.toISOString() || null,
+      updatedAt: activeLabPart.updatedAt?.toISOString() || null,
+      updatedBy: null,
     };
+    const suspension = await getUserSuspension(user.id);
+    return applySuspensionOverlay(base, suspension);
   }
 
   // 2. Check active live contest participation
@@ -235,7 +418,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
         )
       : null;
     const restricted = activeContestReg.contest.antiCheatingEnabled;
-    return {
+    const base: AssessmentPolicy = {
       mode: "CONTEST",
       sessionId: activeContestReg.id,
       scheduleOrContestId: activeContestReg.contest.id,
@@ -243,16 +426,21 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       registrationNumber: user.registrationNumber || null,
       antiCheatingEnabled: restricted,
       maxViolations: thresholds.maxContestViolations,
-      requireFullscreen: restricted,
+      requireFullscreen: false,
       allowClipboard: !restricted,
       showWatermark: restricted,
       allowAi: false,
       allowDiscussions: false,
       violationCount: activeContestReg.violationCount,
       isSuspended: activeContestReg.isSuspended,
+      suspensionDurationHours: SUSPENSION_DURATION_HOURS,
       remainingSeconds,
       autoSubmittedAt: activeContestReg.autoSubmittedAt?.toISOString() || null,
+      updatedAt: null,
+      updatedBy: null,
     };
+    const suspension = await getUserSuspension(user.id);
+    return applySuspensionOverlay(base, suspension);
   }
 
   // 3. Check HOD-configurable Practice Mode anti-cheating setting
@@ -297,7 +485,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
             createdAt: { gte: effectiveStart },
           },
         });
-    const maxV = 1;
+    const maxV = thresholds.maxLabViolations;
     const [suspSetting, latestViolation] = await Promise.all([
       prisma.platformSettings.findUnique({ where: { key: `suspension:${user.id}` } }).catch(() => null),
       studentProfile
@@ -337,7 +525,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       compilerAccessStatus = "REVIEW_LOCKED";
     }
 
-    return {
+    const base: AssessmentPolicy = {
       ...practiceDefault,
       sessionId,
       title: "Strict Practice Mode",
@@ -349,6 +537,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       allowAi: false,
       violationCount: vCount,
       isSuspended: activeSuspended,
+      suspensionDurationHours: SUSPENSION_DURATION_HOURS,
       compilerAccessStatus,
       suspensionStartAt,
       suspensionExpiresAt,
@@ -361,7 +550,11 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
             reviewedAt: latestViolation.reviewedAt?.toISOString() || null,
           }
         : null,
+      updatedAt: practiceSetting?.updatedAt?.toISOString() || null,
+      updatedBy: practiceSetting?.updatedBy || null,
     };
+    const suspension = await getUserSuspension(user.id);
+    return applySuspensionOverlay(base, suspension);
   }
 
   return practiceDefault;
@@ -599,6 +792,9 @@ export async function recordAssessmentViolation(
       });
     }
 
+    // Notify Faculty / HOD and the student of the new reviewable violation.
+    void broadcastNewViolation(userId, userRow?.studentProfile?.id, policy, input.type, input.description);
+
     return {
       deduplicated: false,
       violationCount: nextCount,
@@ -696,6 +892,9 @@ export async function recordAssessmentViolation(
     ]);
   }
 
+  // Notify Faculty / HOD and the student of the new reviewable violation.
+  void broadcastNewViolation(userId, studentProfileId, policy, input.type, input.description);
+
   let autoSubmissionId: string | null = null;
   if (shouldSuspend && !policy.autoSubmittedAt) {
     autoSubmissionId = await performAutoSubmission({
@@ -734,6 +933,7 @@ export async function reviewViolationRecord(
   const now = new Date();
   const reason = input.notes.trim();
   const nextStatus = input.action === "DISMISS" ? "DISMISSED" : "CONFIRMED";
+  let studentUserId: string | undefined;
 
   const updated = await prisma.$transaction(async (tx) => {
     const v = await tx.violation.findUnique({
@@ -755,7 +955,7 @@ export async function reviewViolationRecord(
       },
     });
 
-    const studentUserId = v.student?.userId;
+    studentUserId = v.student?.userId;
 
     if (input.action === "CONFIRM" && studentUserId) {
       const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000);
@@ -792,6 +992,19 @@ export async function reviewViolationRecord(
           suspensionReason: reason,
         },
       });
+      // Authoritative suspension record (used by LAB/CONSESSION enforcement and audit).
+      if (v.labScheduleId) {
+        await tx.suspension.create({
+          data: {
+            labScheduleId: v.labScheduleId,
+            studentId: v.studentId,
+            reason,
+            suspendedBy: actorId,
+            suspendedAt: now,
+            isActive: true,
+          },
+        });
+      }
     }
 
     if (input.action === "DISMISS") {
@@ -820,6 +1033,23 @@ export async function reviewViolationRecord(
 
     return saved;
   });
+
+  // Broadcast the review outcome to all connected portals (HOD, Faculty, Student) so
+  // every client refreshes from the authoritative backend policy.
+  try {
+    const io = getIo();
+    if (io) {
+      io.emit("violation:reviewed", {
+        violationId,
+        action: input.action,
+        reason,
+        reviewedBy: actorId,
+        reviewedAt: now,
+        studentUserId,
+      });
+      io.emit("policy:updated", { source: "assessment-policy", updatedAt: now.toISOString() });
+    }
+  } catch {}
 
   return updated;
 }

@@ -20,13 +20,15 @@ export function AdminViolations() {
   const [statusFilter, setStatusFilter] = useState("");
 
   const [policy, setPolicy] = useState({
-    maxLabViolations: 1,
-    maxContestViolations: 1,
-    gracePeriodMs: 3000,
+    practiceMaxViolations: 3,
+    labMaxViolations: 3,
+    contestMaxViolations: 3,
+    suspensionDurationHours: 24,
+    gracePeriodSeconds: 3,
     practiceStrictEnabled: false,
-    practiceMaxViolations: 1,
-    practiceRequireFullscreen: false,
     practiceAllowClipboard: true,
+    updatedAt: null as string | null,
+    updatedBy: null as string | null,
   });
   const [savingPolicy, setSavingPolicy] = useState(false);
 
@@ -38,7 +40,20 @@ export function AdminViolations() {
         api.get("/portal/hod/anti-cheating/policy").catch(() => ({ data: { data: null } })),
       ]);
       setViolations(vRes.data?.data || []);
-      if (pRes.data?.data) setPolicy(pRes.data.data);
+      if (pRes.data?.data) {
+        const p = pRes.data.data;
+        setPolicy({
+          practiceMaxViolations: Number(p.practiceMaxViolations ?? 3),
+          labMaxViolations: Number(p.maxLabViolations ?? 3),
+          contestMaxViolations: Number(p.maxContestViolations ?? 3),
+          suspensionDurationHours: Number(p.suspensionDurationHours ?? 24),
+          gracePeriodSeconds: Number(p.gracePeriodSeconds ?? 3),
+          practiceStrictEnabled: Boolean(p.practiceStrictEnabled),
+          practiceAllowClipboard: Boolean(p.practiceAllowClipboard),
+          updatedAt: p.updatedAt ?? null,
+          updatedBy: p.updatedBy ?? null,
+        });
+      }
     } finally {
       setLoading(false);
     }
@@ -67,8 +82,15 @@ export function AdminViolations() {
   async function handleSavePolicy() {
     setSavingPolicy(true);
     try {
-      await api.put("/portal/hod/anti-cheating/policy", policy);
-      toast.success("HOD anti-cheating policy updated");
+      await api.put("/portal/hod/anti-cheating/policy", {
+        maxLabViolations: policy.labMaxViolations,
+        maxContestViolations: policy.contestMaxViolations,
+        gracePeriodMs: policy.gracePeriodSeconds * 1000,
+        practiceStrictEnabled: policy.practiceStrictEnabled,
+        practiceAllowClipboard: policy.practiceAllowClipboard,
+      });
+      toast.success("Institutional anti-cheating policy saved");
+      await loadData();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || "Failed to save policy");
     } finally {
@@ -120,62 +142,98 @@ export function AdminViolations() {
       title="Anti-Cheating & Violation Reports"
       subtitle="Configure institutional enforcement thresholds, review violations, and export audit reports"
     >
-      {/* Central HOD Policy Configuration */}
+      {/* Central HOD Policy Configuration — single source of truth in PostgreSQL */}
       <Card className="mb-6">
         <CardHeader className="py-3">
           <CardTitle className="text-sm">Institutional Anti-Cheating Policy</CardTitle>
+          <span className="text-[10px] text-muted-foreground">
+            Authoritative values are persisted in PostgreSQL and consumed by the HOD portal, Faculty portal,
+            student compiler, practice/lab/contest workspaces, backend middleware, Socket.IO authorization,
+            and violation reporting. Default maximum: 3 violations (1st warning, 2nd final warning, 3rd automatic
+            submission). Fullscreen and workspace maximization are always disabled; internal navigation never
+            counts as a violation.
+          </span>
         </CardHeader>
-        <CardContent className="grid grid-cols-1 sm:grid-cols-5 gap-3 items-end">
-          <div>
-            <Label className="text-xs">Lab Max Violations (2 or 3)</Label>
-            <Input
-              type="number"
-              min={2}
-              max={5}
-              value={policy.maxLabViolations}
-              onChange={(e) => setPolicy((p) => ({ ...p, maxLabViolations: Number(e.target.value) || 3 }))}
-            />
+        <CardContent className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+            <div>
+              <Label className="text-xs">Practice Maximum Violations</Label>
+              <Input
+                type="number"
+                min={1}
+                max={5}
+                value={policy.practiceMaxViolations}
+                onChange={(e) => setPolicy((p) => ({ ...p, practiceMaxViolations: Number(e.target.value) || 3 }))}
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Laboratory Maximum Violations</Label>
+              <Input
+                type="number"
+                min={1}
+                max={5}
+                value={policy.labMaxViolations}
+                onChange={(e) => setPolicy((p) => ({ ...p, labMaxViolations: Number(e.target.value) || 3 }))}
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Contest Maximum Violations</Label>
+              <Input
+                type="number"
+                min={1}
+                max={5}
+                value={policy.contestMaxViolations}
+                onChange={(e) => setPolicy((p) => ({ ...p, contestMaxViolations: Number(e.target.value) || 3 }))}
+              />
+            </div>
+            <div>
+              <Label className="text-xs">Suspension Duration (hours)</Label>
+              <Input type="number" min={24} max={24} value={policy.suspensionDurationHours} readOnly className="bg-muted" />
+            </div>
           </div>
-          <div>
-            <Label className="text-xs">Contest Max Violations</Label>
-            <Input
-              type="number"
-              min={2}
-              max={5}
-              value={policy.maxContestViolations}
-              onChange={(e) => setPolicy((p) => ({ ...p, maxContestViolations: Number(e.target.value) || 3 }))}
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end">
+            <div>
+              <Label className="text-xs">Event Grace Window (seconds)</Label>
+              <p className="text-[10px] text-muted-foreground">Deduplicates repeated browser events from the same incident. Default 3s.</p>
+              <Input
+                type="number"
+                min={1}
+                max={300}
+                value={policy.gracePeriodSeconds}
+                onChange={(e) => setPolicy((p) => ({ ...p, gracePeriodSeconds: Number(e.target.value) || 3 }))}
+              />
+            </div>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={policy.practiceStrictEnabled}
+                onChange={(e) =>
+                  setPolicy((p) => ({ ...p, practiceStrictEnabled: e.target.checked }))
+                }
+              />
+              Strict Practice Mode
+            </label>
+            <div>
+              <Label className="text-xs">Clipboard in Practice</Label>
+              <Input
+                type="checkbox"
+                checked={policy.practiceAllowClipboard}
+                onChange={(e) =>
+                  setPolicy((p) => ({ ...p, practiceAllowClipboard: e.target.checked }))
+                }
+              />
+            </div>
           </div>
-          <div>
-            <Label className="text-xs">Event Grace Window (ms)</Label>
-            <Input
-              type="number"
-              min={1000}
-              max={10000}
-              step={500}
-              value={policy.gracePeriodMs}
-              onChange={(e) => setPolicy((p) => ({ ...p, gracePeriodMs: Number(e.target.value) || 3000 }))}
-            />
+          <div className="flex flex-wrap items-center gap-4 text-[10px] text-muted-foreground">
+            <span>Last updated: {policy.updatedAt ? new Date(policy.updatedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) : "—"} IST</span>
+            <span>Updated by: {policy.updatedBy || "—"}</span>
           </div>
-          <label className="flex items-center gap-2 text-xs pb-2">
-            <input
-              type="checkbox"
-              checked={policy.practiceStrictEnabled}
-              onChange={(e) =>
-                setPolicy((p) => ({
-                  ...p,
-                  practiceStrictEnabled: e.target.checked,
-                  practiceRequireFullscreen: e.target.checked,
-                  practiceAllowClipboard: !e.target.checked,
-                }))
-              }
-            />
-            Strict Practice Mode
-          </label>
-          <Button onClick={() => void handleSavePolicy()} disabled={savingPolicy}>
-            <Save className="h-3.5 w-3.5 mr-1.5" />
-            {savingPolicy ? "Saving..." : "Save Policy"}
-          </Button>
+          <div className="flex items-end gap-2">
+            <Button onClick={() => void handleSavePolicy()} disabled={savingPolicy}>
+              <Save className="h-3.5 w-3.5 mr-1.5" />
+              {savingPolicy ? "Saving..." : "Save Policy"}
+            </Button>
+          </div>
         </CardContent>
       </Card>
 

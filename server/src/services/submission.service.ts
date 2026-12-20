@@ -1,12 +1,17 @@
 import { Prisma, SubmissionStatus, Language } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { logger } from "../lib/logger";
 import { ApiError } from "../middleware/error";
 import { addSubmissionJob } from "../queues/connection";
 import { getExecutionProvider } from "./compiler/execution-router";
+import { autoCreateLabRecordEntry } from "./labRecordEntry.service";
 
 let io: any = null;
 export function setIo(socketIo: any) {
   io = socketIo;
+}
+export function getIo(): any {
+  return io;
 }
 
 export interface RunCodeInput {
@@ -352,6 +357,29 @@ export async function processSubmissionAsync(
       },
     });
 
+    // Auto-create lab record entry for accepted submissions in lab allocations
+    if (finalStatus === SubmissionStatus.ACCEPTED) {
+      void autoCreateLabRecordEntry({
+        submissionId,
+        userId,
+        problemId,
+        code,
+        language,
+        obtainedMarks,
+        passedTestCases: passed,
+        totalTestCases: testCases.length,
+        executionTime: Math.round(maxTime),
+        memoryUsed: maxMemory,
+        stdout: results?.[results.length - 1]?.output ?? null,
+        stderr: results?.[results.length - 1]?.error ?? null,
+      }).catch((err) => {
+        logger.warn(
+          "[Submission] Lab record entry auto-creation failed",
+          { submissionId, error: err instanceof Error ? err.message : String(err) }
+        );
+      });
+    }
+
     // Create test result records
     await prisma.submissionTestResult.createMany({
       data: results.map((r) => ({
@@ -369,6 +397,16 @@ export async function processSubmissionAsync(
     // Update leaderboard if contest submission and accepted
     if (contestId && finalStatus === SubmissionStatus.ACCEPTED) {
       await updateLeaderboardEntry(contestId, userId, problemId, score);
+      // Broadcast leaderboard update to all contest participants
+      if (io) {
+        io.to(`contest:${contestId}`).emit("leaderboard:update", {
+          contestId,
+          userId,
+          problemId,
+          score,
+          timestamp: new Date().toISOString(),
+        });
+      }
     }
 
     // Emit socket event

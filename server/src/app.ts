@@ -16,6 +16,8 @@ import { getCircuitBreaker, getAllBreakerStates } from "./lib/circuitBreaker";
 import { errorHandler, notFound } from "./middleware/error";
 import { rateLimiter } from "./middleware/rateLimit";
 import { requestLogger } from "./middleware/requestLogger";
+import { correlationIdMiddleware } from "./middleware/correlationId";
+import { csrfProtection, csrfTokenHandler } from "./middleware/csrf";
 import authRoutes from "./routes/auth";
 import userRoutes from "./routes/users";
 import contestRoutes from "./routes/contests";
@@ -43,6 +45,10 @@ import academicImportRoutes from "./routes/academicImport";
 import compilerRoutes from "./routes/compiler";
 import portalRoutes from "./routes/portal";
 import facultyRoutes from "./routes/faculty";
+import vivaRoutes from "./routes/viva";
+import labRecordEntryRoutes from "./routes/labRecordEntry";
+import contestProblemRoutes from "./routes/contestProblem";
+import contestSubmissionRoutes from "./routes/contestSubmission";
 import { ensureDraftLabSubjectsAndPrograms } from "./services/labProgramLibrary.service";
 import { importRoutes } from "./controllers/import.controller";
 import { profileRoutes } from "./controllers/profile.controller";
@@ -135,6 +141,7 @@ export function createApp(): AppWithIO {
   app.use(express.json({ limit: "2mb" }));
   app.use(express.urlencoded({ extended: true, limit: "2mb" }));
   app.use(cookieParser());
+  app.use(correlationIdMiddleware);
   app.use(requestLogger);
   app.use(rateLimiter);
 
@@ -148,6 +155,9 @@ export function createApp(): AppWithIO {
       time: new Date().toISOString(),
     });
   });
+
+  // CSRF token endpoint - call after login to obtain a token for state-changing requests
+  app.get("/api/csrf-token", csrfTokenHandler);
 
   app.get(["/ready", "/api/ready"], async (_req, res) => {
     const checks: Record<string, any> = {};
@@ -232,6 +242,10 @@ app.use("/api/import", academicImportRoutes);
 app.use("/api/compiler", compilerRoutes);
 app.use("/api/portal", portalRoutes);
   app.use("/api/faculty", facultyRoutes);
+app.use("/api/viva", vivaRoutes);
+app.use("/api/lab-records", labRecordEntryRoutes);
+app.use("/api/contests", contestProblemRoutes);
+app.use("/api/contests", contestSubmissionRoutes);
   void ensureDraftLabSubjectsAndPrograms();
 
 // Credential import (HOD Excel import)
@@ -296,6 +310,9 @@ forumRoutes.forEach(({ method, path, handler }) => {
       res.sendFile(path.join(clientDist, "index.html"));
     });
   }
+
+  // CSRF protection for state-changing requests (exempts GET/HEAD/OPTIONS and /api/auth)
+  app.use(csrfProtection);
 
   app.use(notFound);
   app.use(errorHandler);

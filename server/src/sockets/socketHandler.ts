@@ -61,6 +61,79 @@ export function socketHandler(io: IOServer): void {
       socket.leave(`battle:${battleId}`);
     });
 
+    // Battle invitation events
+    socket.on("battle:invitation", async (payload: { battleId: string; toUserId: string; roomCode?: string }) => {
+      if (!payload?.battleId || !payload?.toUserId || !user?.id) return;
+      try {
+        // Emit to the invited user's matchmaking room
+        io.to(`matchmaking:user:${payload.toUserId}`).emit("battle:invitation", {
+          battleId: payload.battleId,
+          fromUserId: user.id,
+          fromUserName: (user as any)?.fullName || "Unknown",
+          roomCode: payload.roomCode || null,
+          timestamp: new Date().toISOString(),
+        });
+      } catch {}
+    });
+
+    socket.on("battle:invitation:respond", async (payload: { battleId: string; fromUserId: string; accepted: boolean; roomCode?: string }) => {
+      if (!payload?.battleId || !payload?.fromUserId || !user?.id) return;
+      try {
+        
+        io.to(`matchmaking:user:${payload.fromUserId}`).emit("battle:invitation:response", {
+          battleId: payload.battleId,
+          toUserId: user.id,
+          toUserName: (user as any)?.fullName || "Unknown",
+          accepted: payload.accepted,
+          roomCode: payload.roomCode || null,
+          timestamp: new Date().toISOString(),
+        });
+      } catch {}
+    });
+
+    // Battle ready check
+    socket.on("battle:ready", (payload: { battleId: string; userId: string; ready: boolean }) => {
+      if (!payload?.battleId || !user?.id) return;
+      try {
+        
+        io.to(`battle:${payload.battleId}`).emit("battle:ready", {
+          battleId: payload.battleId,
+          userId: payload.userId,
+          ready: payload.ready,
+          timestamp: new Date().toISOString(),
+        });
+      } catch {}
+    });
+
+    // Battle progress (submission updates during battle)
+    socket.on("battle:progress", (payload: { battleId: string; userId: string; score: number; problemsSolved: number }) => {
+      if (!payload?.battleId || !user?.id) return;
+      try {
+        
+        io.to(`battle:${payload.battleId}`).emit("battle:progress", {
+          battleId: payload.battleId,
+          userId: payload.userId,
+          score: payload.score,
+          problemsSolved: payload.problemsSolved,
+          timestamp: new Date().toISOString(),
+        });
+      } catch {}
+    });
+
+    // Battle reconnection
+    socket.on("battle:reconnect", (payload: { battleId: string }) => {
+      if (!payload?.battleId || !user?.id) return;
+      try {
+        socket.join(`battle:${payload.battleId}`);
+        
+        io.to(`battle:${payload.battleId}`).emit("battle:reconnect", {
+          battleId: payload.battleId,
+          userId: user.id,
+          timestamp: new Date().toISOString(),
+        });
+      } catch {}
+    });
+
     socket.on("join:matchmaking", () => {
       socket.join(`matchmaking:user:${user?.id}`);
     });

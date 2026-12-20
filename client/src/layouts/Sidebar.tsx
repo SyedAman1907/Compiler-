@@ -30,6 +30,7 @@ import {
   FileText,
   Upload,
   MessageCircle,
+  Zap,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useThemeStore } from "@/stores/themeStore";
@@ -48,6 +49,10 @@ interface SidebarItem {
 const STUDENT_ITEMS: SidebarItem[] = [
   { label: "Dashboard", href: "/student/dashboard", icon: LayoutDashboard, roles: ["STUDENT"] },
   { label: "My Labs", href: "/student/labs", icon: FileCode, roles: ["STUDENT"] },
+  { label: "Smart Viva", href: "/student/viva", icon: GraduationCap, roles: ["STUDENT"] },
+  { label: "Battles", href: "/student/battles", icon: Zap, roles: ["STUDENT"] },
+  { label: "Battle History", href: "/student/battle-history", icon: Clock, roles: ["STUDENT"] },
+  { label: "Rating Leaderboard", href: "/student/rating-leaderboard", icon: Trophy, roles: ["STUDENT"] },
   { label: "Discussions", href: "/discussions", icon: MessageCircle, roles: ["STUDENT"] },
   { label: "Leaderboard", href: "/student/leaderboard", icon: BarChart3, roles: ["STUDENT"] },
   { label: "Compiler", href: "/student/compiler", icon: Code, roles: ["STUDENT"] },
@@ -56,6 +61,7 @@ const STUDENT_ITEMS: SidebarItem[] = [
 
 const FACULTY_ITEMS: SidebarItem[] = [
   { label: "Dashboard", href: "/faculty/dashboard", icon: LayoutDashboard, roles: ["FACULTY"] },
+  { label: "Smart Viva", href: "/faculty/viva", icon: GraduationCap, roles: ["FACULTY"] },
   { label: "Discussions", href: "/discussions", icon: MessageCircle, roles: ["FACULTY"] },
   { label: "Submissions", href: "/faculty/submissions", icon: ClipboardList, roles: ["FACULTY"] },
 ];

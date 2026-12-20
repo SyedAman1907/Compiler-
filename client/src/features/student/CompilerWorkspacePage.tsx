@@ -11,8 +11,6 @@ import {
   Copy,
   Download,
   Expand,
-  Maximize2,
-  Minimize2,
   Moon,
   Play,
   RefreshCw,
@@ -154,7 +152,6 @@ export function CompilerWorkspacePage() {
   const [consoleHeightPx, setConsoleHeightPx] = useState<number>(Number(initialPrefs.consoleHeightPx) || 240);
   const [consoleCollapsed, setConsoleCollapsed] = useState<boolean>(Boolean(initialPrefs.consoleCollapsed));
   const [activeTab, setActiveTab] = useState<ConsoleTab>(initialPrefs.activeTab || "console");
-  const [fullscreen, setFullscreen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -712,11 +709,7 @@ export function CompilerWorkspacePage() {
   return (
     <div
       ref={rootRef}
-      className={
-        fullscreen
-          ? "fixed inset-0 z-50 flex flex-col overflow-hidden"
-          : "flex h-[calc(100vh-4.25rem)] min-h-[580px] flex-col overflow-hidden border"
-      }
+      className="flex h-[calc(100vh-4.25rem)] min-h-[580px] flex-col overflow-hidden border"
       style={{ backgroundColor: palette.appBg, borderColor: palette.border, color: palette.text }}
     >
       {/* Watermark during monitored session */}
@@ -901,17 +894,6 @@ export function CompilerWorkspacePage() {
             aria-label="Settings"
           >
             <Settings2 className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={() => setFullscreen((f) => !f)}
-            className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
-            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
-            aria-label={fullscreen ? "Restore Layout" : "Expand Workspace"}
-            title={fullscreen ? "Restore Layout" : "Expand Workspace"}
-          >
-            {fullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-            <span className="hidden xl:inline">{fullscreen ? "Restore" : "Expand"}</span>
           </button>
         </div>
 

@@ -201,6 +201,10 @@ model User {
   matchmakingQueues       MatchmakingQueue[]
   captainedTeams          Team[]
   battleParticipants      BattleParticipant[]
+  createdVivaConfigurations VivaConfiguration[] @relation("VivaConfigurationCreator")
+  evaluatedVivaEvaluations VivaEvaluation[] @relation("VivaEvaluationEvaluator")
+  sentBattleInvitations   BattleInvitation[] @relation("BattleInvitationFrom")
+  receivedBattleInvitations BattleInvitation[] @relation("BattleInvitationTo")
 
   @@index([email])
   @@index([registrationNumber])
@@ -249,6 +253,9 @@ model StudentProfile {
   attendance          Attendance[]
   labParticipants     LabParticipant[]
   codingProfile       CodingProfile?
+  vivaSessions        VivaSession[]
+  vivaAnswers         VivaAnswer[]
+  vivaEvaluations     VivaEvaluation[]
 
   @@index([userId])
   @@index([registrationNumber])
@@ -956,6 +963,9 @@ model CodingBattle {
   matchmaking     MatchmakingQueue?
   ratingHistories RatingHistory[]
   team            Team?               @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  battleInvitations BattleInvitation[]
+  battleSubmissions BattleSubmission[]
+  battleResults     BattleResult[]
 
   @@index([status])
   @@index([type])
@@ -984,6 +994,7 @@ model BattleParticipant {
 
   battle CodingBattle @relation(fields: [battleId], references: [id], onDelete: Cascade)
   user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  submissions BattleSubmission[]
 
   @@unique([battleId, userId])
   @@index([battleId])
@@ -1051,6 +1062,89 @@ model TeamMember {
   @@unique([teamId, userId])
   @@index([teamId])
   @@index([userId])
+}
+
+// --- Battle Invitations, Submissions & Results ---
+
+enum BattleInvitationStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum BattleSubmissionStatus {
+  QUEUED
+  ACCEPTED
+  WRONG_ANSWER
+  COMPILATION_ERROR
+  RUNTIME_ERROR
+  TIME_LIMIT_EXCEEDED
+  SYSTEM_ERROR
+}
+
+model BattleInvitation {
+  id            String   @id @default(uuid()) @db.Uuid
+  battleId      String   @db.Uuid
+  fromUserId    String   @db.Uuid
+  toUserId      String   @db.Uuid
+  status        BattleInvitationStatus @default(PENDING)
+  roomCode      String?  @unique
+  expiresAt     DateTime?
+  acceptedAt    DateTime?
+  createdAt     DateTime @default(now())
+
+  battle CodingBattle @relation(fields: [battleId], references: [id], onDelete: Cascade)
+  fromUser User       @relation("BattleInvitationFrom", fields: [fromUserId], references: [id])
+  toUser   User       @relation("BattleInvitationTo", fields: [toUserId], references: [id])
+
+  @@index([battleId])
+  @@index([fromUserId])
+  @@index([toUserId])
+  @@index([status])
+  @@index([roomCode])
+}
+
+model BattleSubmission {
+  id           String   @id @default(uuid()) @db.Uuid
+  battleId     String   @db.Uuid
+  participantId String  @db.Uuid
+  problemId    String   @db.Uuid
+  language     String
+  code         String   @db.Text
+  status       BattleSubmissionStatus @default(QUEUED)
+  score        Int      @default(0)
+  passedTestCases Int   @default(0)
+  totalTestCases Int    @default(0)
+  executionTime Int?
+  submittedAt  DateTime @default(now())
+
+  battle CodingBattle @relation(fields: [battleId], references: [id], onDelete: Cascade)
+  participant BattleParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+
+  @@index([battleId])
+  @@index([participantId])
+  @@index([status])
+}
+
+model BattleResult {
+  id           String   @id @default(uuid()) @db.Uuid
+  battleId     String   @db.Uuid
+  winnerId     String?  @db.Uuid
+  isDraw       Boolean  @default(false)
+  participantAScore Int   @default(0)
+  participantBScore Int   @default(0)
+  participantAProblemsSolved Int @default(0)
+  participantBProblemsSolved Int @default(0)
+  ratingChangeA Int      @default(0)
+  ratingChangeB Int      @default(0)
+  battleDurationMs Int?
+  completedAt  DateTime @default(now())
+
+  battle CodingBattle @relation(fields: [battleId], references: [id], onDelete: Cascade)
+
+  @@index([battleId])
+  @@index([winnerId])
 }
 
 // --- Rating System ---
@@ -2210,6 +2304,7 @@ model Question {
   practiceProgress PracticeProgress[]
   labScores        LabScore[]
   submissions      Submission[]
+  vivaConfigurations VivaConfiguration[]
 
   @@index([slug])
   @@index([difficulty])
@@ -2276,6 +2371,7 @@ model LabSchedule {
   suspensions     Suspension[]
   feedbackForms   FeedbackForm[]
   labScores       LabScore[]
+  vivaConfigurations VivaConfiguration[]
 
   @@index([subjectId])
   @@index([sectionId])
@@ -2500,6 +2596,159 @@ model PracticeProgress {
   @@unique([studentId, problemId])
   @@index([studentId])
   @@index([topic])
+  @@index([status])
+}
+
+// =============================================================================
+// SMART VIVA
+// =============================================================================
+
+enum VivaStatus {
+  SCHEDULED
+  IN_PROGRESS
+  SUBMITTED
+  EVALUATED
+  EXPIRED
+  CANCELLED
+}
+
+enum VivaQuestionType {
+  CONCEPTUAL
+  CODE_UNDERSTANDING
+  ALGORITHM
+  COMPLEXITY
+  ERROR_HANDLING
+  ALTERNATIVE_APPROACH
+  FOLLOW_UP
+}
+
+enum VivaEvaluationStatus {
+  PENDING
+  COMPLETED
+  FLAGGED_FOR_REVIEW
+}
+
+model VivaConfiguration {
+  id              String   @id @default(uuid()) @db.Uuid
+  labScheduleId   String   @db.Uuid
+  questionId      String   @db.Uuid
+  enabled         Boolean  @default(false)
+  questionCount   Int      @default(5)
+  durationMinutes Int      @default(5)
+  difficulty      String   @default("adaptive") // EASY, MEDIUM, HARD, ADAPTIVE
+  maxMarks        Int      @default(10)
+  passingScore    Int      @default(4)
+  autoApprove     Boolean  @default(false)
+  allowFollowUp   Boolean  @default(false)
+  availableFrom   DateTime?
+  availableTo     DateTime?
+  createdBy       String   @db.Uuid // faculty user id
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  labSchedule LabSchedule @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
+  question    Question    @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  creator     User?       @relation("VivaConfigurationCreator", fields: [createdBy], references: [id])
+  sessions    VivaSession[]
+
+  @@unique([labScheduleId, questionId])
+  @@index([labScheduleId])
+  @@index([enabled])
+}
+
+model VivaSession {
+  id               String      @id @default(uuid()) @db.Uuid
+  vivaConfigId     String      @db.Uuid
+  studentId        String      @db.Uuid
+  status           VivaStatus  @default(SCHEDULED)
+  currentQuestion  Int         @default(0)
+  totalQuestions   Int         @default(0)
+  score            Int         @default(0)
+  maxScore         Int         @default(0)
+  startedAt        DateTime?
+  submittedAt      DateTime?
+  evaluatedAt      DateTime?
+  expiresAt        DateTime?
+  timeLimitSeconds Int
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  vivaConfig VivaConfiguration @relation(fields: [vivaConfigId], references: [id], onDelete: Cascade)
+  student    StudentProfile    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  questions  VivaQuestion[]
+  answers    VivaAnswer[]
+  evaluation VivaEvaluation?
+
+  @@unique([vivaConfigId, studentId])
+  @@index([studentId])
+  @@index([status])
+  @@index([expiresAt])
+}
+
+model VivaQuestion {
+  id           String            @id @default(uuid()) @db.Uuid
+  vivaSessionId String          @db.Uuid
+  questionText String           @db.Text
+  concept      String?
+  questionType VivaQuestionType @default(CONCEPTUAL)
+  difficulty   String           @default("MEDIUM")
+  orderIndex   Int              @default(0)
+  modelAnswer  String?          @db.Text // hidden from student during viva
+  aiGenerated  Boolean          @default(true)
+  facultyEdited Boolean         @default(false)
+  createdAt    DateTime         @default(now())
+
+  vivaSession VivaSession @relation(fields: [vivaSessionId], references: [id], onDelete: Cascade)
+  answers     VivaAnswer[]
+
+  @@index([vivaSessionId])
+  @@index([orderIndex])
+}
+
+model VivaAnswer {
+  id            String   @id @default(uuid()) @db.Uuid
+  vivaQuestionId String  @db.Uuid
+  vivaSessionId  String  @db.Uuid
+  studentId      String  @db.Uuid
+  answerText     String  @db.Text
+  submittedAt    DateTime @default(now())
+  isFollowUp     Boolean  @default(false)
+  followUpTo     String?  @db.Uuid // references parent VivaAnswer
+
+  vivaQuestion VivaQuestion @relation(fields: [vivaQuestionId], references: [id], onDelete: Cascade)
+  vivaSession  VivaSession  @relation(fields: [vivaSessionId], references: [id], onDelete: Cascade)
+  student      StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([vivaQuestionId])
+  @@index([vivaSessionId])
+  @@index([studentId])
+}
+
+model VivaEvaluation {
+  id              String             @id @default(uuid()) @db.Uuid
+  vivaSessionId   String             @db.Uuid
+  studentId       String             @db.Uuid
+  totalScore      Int                @default(0)
+  maxScore        Int                @default(0)
+  percentage      Float              @default(0)
+  passed          Boolean            @default(false)
+  status          VivaEvaluationStatus @default(PENDING)
+  feedback        String?            @db.Text
+  missingConcepts String?            @db.Text
+  confidence      String?            // HIGH, MEDIUM, LOW
+  reviewRequired  Boolean            @default(false)
+  facultyOverride Json?            // { overriddenMarks, reason, overriddenBy, overriddenAt }
+  evaluatedBy     String?          @db.Uuid // faculty
+  evaluatedAt     DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  vivaSession VivaSession   @relation(fields: [vivaSessionId], references: [id], onDelete: Cascade)
+  student     StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  evaluator   User?         @relation("VivaEvaluationEvaluator", fields: [evaluatedBy], references: [id])
+
+  @@unique([vivaSessionId])
+  @@index([studentId])
   @@index([status])
 }
 
@@ -2870,6 +3119,7 @@ model LaboratoryRecord {
   @@index([subjectCode])
   @@index([pdfStatus])
   @@index([approvalStatus])
+  entries LabRecordEntry[]
 }
 
 model CodingProfile {
@@ -2916,4 +3166,94 @@ model LeetCodeSyncHistory {
 
   @@index([codingProfileId])
   @@index([syncedAt])
+}
+
+// =============================================================================
+// DIGITAL LAB RECORDS - ENTRY LEVEL LIFECYCLE (Phase 4)
+// =============================================================================
+
+enum LabRecordEntryStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  CORRECTION_REQUIRED
+  APPROVED
+  LOCKED
+}
+
+enum LabRecordEntryApprovalStatus {
+  PENDING
+  APPROVED
+  CORRECTION_REQUIRED
+  LOCKED
+}
+
+model LabRecordEntry {
+  id                String                   @id @default(uuid()) @db.Uuid
+  laboratoryRecordId String                  @db.Uuid
+  experimentNo      Int
+  experimentTitle   String
+  date              DateTime?               @default(now())
+  aim               String?
+  problemStatement  String?
+  requiredTools     String?
+  algorithm         String?
+  sourceCode        String?
+  sampleInput       String?
+  actualOutput      String?
+  testCaseResults   Json?
+  result            String?
+  programmingMarks  Int                     @default(0)
+  vivaMarks         Int                     @default(0)
+  facultyRemarks    String?
+  status            LabRecordEntryStatus   @default(DRAFT)
+  entryApprovalStatus LabRecordEntryApprovalStatus @default(PENDING)
+  version           Int                     @default(1)
+  submittedAt       DateTime?
+  reviewedAt        DateTime?
+  reviewedBy        String?                 @db.Uuid
+  reviewReason      String?
+  lockedAt          DateTime?
+  lockedBy          String?                 @db.Uuid
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  laboratoryRecord LaboratoryRecord @relation(fields: [laboratoryRecordId], references: [id], onDelete: Cascade)
+  versions         LabRecordVersion[]
+  approvals        LabRecordApproval[]
+
+  @@unique([laboratoryRecordId, experimentNo])
+  @@index([laboratoryRecordId])
+  @@index([status])
+  @@index([entryApprovalStatus])
+  @@index([experimentNo])
+}
+
+model LabRecordVersion {
+  id           String   @id @default(uuid()) @db.Uuid
+  entryId      String   @db.Uuid
+  versionNo    Int
+  changedFields Json?
+  changedBy    String?  @db.Uuid
+  changedAt    DateTime @default(now())
+
+  entry LabRecordEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@index([entryId])
+  @@index([versionNo])
+}
+
+model LabRecordApproval {
+  id           String   @id @default(uuid()) @db.Uuid
+  entryId      String   @db.Uuid
+  status       LabRecordEntryApprovalStatus @default(PENDING)
+  approvedBy   String?  @db.Uuid
+  approvedAt   DateTime?
+  reason       String?
+  createdAt    DateTime @default(now())
+
+  entry LabRecordEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+
+  @@index([entryId])
+  @@index([status])
 }

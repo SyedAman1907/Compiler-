@@ -17,6 +17,7 @@ import { e2bCompiler } from "@/services/compiler/e2b.provider";
 import { assertAssessmentNotLocked } from "@/services/assessmentPolicy.service";
 import { enqueueSubmissionProcessing } from "@/services/submission.service";
 import { getSubmissionQueue } from "@/queues/connection";
+import { resolveQuestion, submissionLinks } from "@/services/questionResolver.service";
 import { AuthRequest } from "@/middleware/auth";
 import jwt from "jsonwebtoken";
 import { env } from "@/config/env";
@@ -233,19 +234,18 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
       return;
     }
 
-    const problem = await prisma.problem.findUnique({
-      where: { id: data.problemId },
-      include: { testCases: { where: { isSample: true }, orderBy: { orderIndex: "asc" } } },
+    const question = await resolveQuestion(data.problemId, {
+      requirePublished: false,
+      includeHidden: false,
     });
-    if (!problem) throw new ApiError("Problem not found", 404);
 
-    if (data.stdin !== undefined || problem.testCases.length === 0) {
+    if (data.stdin !== undefined || question.testCases.length === 0) {
       const outcome = await provider.execute({
         language: data.language,
         code: data.code,
-        stdin: data.stdin ?? problem.testCases[0]?.input ?? "",
-        timeoutMs: problem.maxTimeLimit || 5000,
-        memoryLimitMb: problem.maxMemoryLimit || 256,
+        stdin: data.stdin ?? question.testCases[0]?.input ?? "",
+        timeoutMs: question.maxTimeLimit,
+        memoryLimitMb: question.maxMemoryLimit,
       });
       res.json({
         success: true,
@@ -271,13 +271,13 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
     let overallStatus: SubmissionStatus = SubmissionStatus.ACCEPTED;
     let compileOutput: string | null = null;
 
-    for (const tc of problem.testCases) {
+    for (const tc of question.testCases) {
       const outcome = await provider.execute({
         language: data.language,
         code: data.code,
         stdin: tc.input,
-        timeoutMs: problem.maxTimeLimit || 5000,
-        memoryLimitMb: problem.maxMemoryLimit || 256,
+        timeoutMs: question.maxTimeLimit,
+        memoryLimitMb: question.maxMemoryLimit,
       });
       totalExecTime = Math.max(totalExecTime, outcome.executionTimeMs);
       if (outcome.status === SubmissionStatus.COMPILATION_ERROR) {
@@ -308,7 +308,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
         provider: provider.name,
         status: overallStatus,
         stdout: testResults.map((t, i) => `Case ${i + 1}: ${t.passed ? "PASSED" : t.status}\n${t.output}`).join("\n---\n"),
-        totalTestCases: problem.testCases.length,
+        totalTestCases: question.testCases.length,
         passedTestCases,
         executionTime: totalExecTime,
         compileOutput,
@@ -346,13 +346,11 @@ export async function submitCodeHandler(req: Request, res: Response, next: NextF
       throw new ApiError("Account is suspended", 403);
     }
 
-    const [problemRow, questionRow] = await Promise.all([
-      prisma.problem.findUnique({ where: { id: data.problemId }, select: { id: true } }),
-      prisma.question.findUnique({ where: { id: data.problemId }, select: { id: true } }),
-    ]);
-    if (!problemRow && !questionRow) {
-      throw new ApiError("Question or problem not found", 404);
-    }
+    const question = await resolveQuestion(data.problemId, {
+      requirePublished: false,
+      includeHidden: false,
+    });
+    const { problemId, questionId } = submissionLinks(question.kind, question.id);
 
     // Prevent duplicate submissions from rapid double-clicks within 5s
     const dupHash = crypto
@@ -368,8 +366,8 @@ export async function submitCodeHandler(req: Request, res: Response, next: NextF
     const submission = await prisma.submission.create({
       data: {
         userId,
-        problemId: problemRow ? data.problemId : null,
-        questionId: questionRow ? data.problemId : null,
+        problemId,
+        questionId,
         language: data.language,
         code: data.code,
         status: SubmissionStatus.QUEUED,

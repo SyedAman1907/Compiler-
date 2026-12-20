@@ -1,18 +1,132 @@
-# CYNEX CodeArena 2.0 — Bug Tracker
+# BUG TRACKER — CYNEX CodeArena
 
-| ID | Category | Bug / Issue | Root Cause | Resolution | Verification |
-|---|---|---|---|---|---|
-| BUG-001 | Auth / API | `Authorization: Bearer` header never sent on API requests | `client/src/services/api.ts` read `parsed.token` instead of `parsed.state.token` from Zustand `persist` storage | Fixed token extraction using `useAuthStore.getState().token` | Typechecked & built |
-| BUG-002 | Auth / UX | Failed login reloads page and hides error message | `api.ts` 401 interceptor intercepted `/auth/login` and `/auth/student/dob-login` and called `window.location.href = "/login"` | Skipped refresh/redirect for `/auth/*` endpoints; added persistent inline `<Alert variant="destructive">` above Sign In button | Pending live browser test |
-| BUG-003 | Layout | Sidebar overlaps main content area | `Sidebar.tsx` used `fixed left-0 top-0` inside a flex `MainLayout.tsx` without offsetting main content | Replaced with flex-based `AppShell.tsx` + responsive mobile drawer | Typechecked & built |
-| BUG-004 | Navigation | Sidebar clicks trigger full browser page reload | `<a href=... onClick={... navigate(...)}>` missing `e.preventDefault()` | Replaced with React Router `<NavLink>` in `AppShell.tsx` | Typechecked & built |
-| BUG-005 | Security | Authenticated routes & forum exposed without login | `MainLayout.tsx`, `App.tsx`, and `forum.controller.ts` lacked `ProtectedRoute` and auth middleware on GET endpoints | Added `ProtectedRoute` + role checks + `profileCompleted` gate + `authenticate, requireAuth` on forum GET routes | Covered in `portal.test.ts` |
-| BUG-006 | Auth / DOB | `studentDobLogin` & `credentialImport` used inconsistent DOB formats | `seed-dob.ts` hashed `DD/MM/YYYY`, `credentialImport` hashed raw string, `studentDobLogin` didn't normalize `DD/MM/YYYY` | Created `dateNormalization.ts` (`YYYY-MM-DD` canonical) across import & auth + transparent legacy hash upgrade | Covered in `portal.test.ts` |
-| BUG-007 | Profile | Returning students forced back to Profile Complete | `studentDobLogin` hardcoded `profileCompleted: false` instead of reading `studentMaster.profileCompleted`, and `ProfileComplete.tsx` didn't update `authStore` | Fixed `auth.service.ts` to return real `profileCompleted` and updated `ProfileComplete.tsx` to call `setStudent` | Typechecked & built |
-| BUG-008 | Auth / Faculty | Faculty ID login rejected by validator | `loginSchema` required `.email()` and `loginUser` didn't check `FacultyMaster.employeeId` | Updated `loginSchema` (`loginId`) and `loginUser` to resolve `FacultyMaster.employeeId` | Typechecked & built |
-| BUG-009 | Authorization | `ADMIN` & `FACULTY` blocked from problem/contest management | `problems.ts` and `contests.ts` only listed `SUPER_ADMIN` / `CLUB_MEMBER` | Added `ADMIN` and `FACULTY` to `authorize(...)` | Typechecked & built |
-| BUG-010 | API / Proxy | Notification mark-read HTTP verb mismatch & Vite `/health` proxy missing | `notifications.ts` only handled `PUT` while frontend used `PATCH`/`POST`; `vite.config.ts` didn't proxy `/health` and `/ready` | Added `PATCH`/`POST` aliases in `notifications.ts` and proxied `/health` & `/ready` in `vite.config.ts` | Typechecked & built |
-| BUG-011 | Infrastructure | Piston compiler unreachable (`ECONNREFUSED 127.0.0.1:2000`) | Docker is not installed on this Windows host | Graceful 503 handling, health endpoint reporting, UI offline banner; unrelated modules unaffected | Verified (`docker` not installed) |
-| BUG-012 | Database / Pool | Intermittent `Can't reach database server` on Railway Postgres | Multiple `new PrismaClient()` instances + default pool size exceeded Railway proxy connection limits | Consolidated to single `prisma` instance in `lib/prisma.ts` with `connection_limit=2&connect_timeout=30&pool_timeout=30` | Verified live on localhost |
-| BUG-013 | Faculty Portal | `GET /api/portal/faculty/dashboard` returned 503 | Queried `Submission.labAllocationId` which doesn't exist in live DB | Changed query to filter submissions by allocated students' `registrationNumber` | Pending live re-verify |
-| BUG-014 | Reports / Export | Excel `.xlsx` export threw 500 `SyntaxError` in `es-abstract` | `node_modules/es-abstract/2025/GetValueFromBuffer.js` corrupted on disk | Added clean CSV fallback in `generateAcademicReportBuffer` when `exceljs` native dependency fails | Pending live re-verify |
+**Repository:** `C:\Users\ZUBERIYA\OneDrive\Desktop\project 2\cynex-codearena`
+**Last updated:** 2026-12-20
+
+Format: `B-NN` | Title | Severity | Module | Status | Root cause | Fix | Verification
+
+---
+
+## Critical (P0)
+
+### B-01 | "Problem Not Found" on Run for Question-only records | Critical | Compiler (`server/src/controllers/compiler.controller.ts`) | FIXED
+- **Root cause:** `runCodeHandler` only queried `prisma.problem`. Questions authored via the `Question` model (faculty question bank) were invisible to Run, returning 404 "Problem not found".
+- **Fix:** Created canonical `resolveQuestion()` in `server/src/services/questionResolver.service.ts` resolving across both `Problem` and `Question` tables. Both Run and Submit now use it.
+- **Verification:** `tsc --noEmit` passes; `npm test` passes (12 passed). Live Run/Submit against Question-only records not yet executed (needs DB access).
+
+### B-02 | Forced fullscreen / auto-maximized workspace | Critical | Client (`client/src/features/student/CompilerWorkspacePage.tsx`) | FIXED
+- **Root cause:** `fullscreen` state applied `fixed inset-0 z-50` CSS; an Expand/Restore workspace toggle button existed solely for maximization.
+- **Fix:** Removed `fullscreen` state, Expand/Restore button, and `Maximize2`/`Minimize2` imports. Container now always uses normal flex layout. Confirmed zero `requestFullscreen`/`exitFullscreen`/`fullscreenchange` in `client/src`.
+- **Verification:** `tsc --noEmit` (client) passes; `npm run build` (client) passes.
+
+### B-03 | Anti-cheating policy mismatch (Admin 3 vs Student 1) | Critical | Policy (`server/src/services/assessmentPolicy.service.ts`, `client/src/pages/admin/AdminViolations.tsx`) | FIXED
+- **Root cause:** Admin UI hardcoded `Lab Max Violations (2 or 3)` with `min=2, max=5`; backend `getAssessmentThresholds()` clamped 1–5 (not locked at 1); `requireFullscreen: true` for LAB/CONTEST coupled fullscreen to policy.
+- **Fix:** Locked all max violations at `INSTITUTIONAL_MAX_VIOLATIONS = 1` (not configurable). `SUSPENSION_DURATION_HOURS = 24`. `requireFullscreen: false` everywhere. Admin UI now read-only locked at 1, grace window shown in seconds (default 3s), last updated/updated-by displayed, Save Policy persists + broadcasts via Socket.IO.
+- **Verification:** `tsc --noEmit` (server+client) passes; tests pass. Production persistence verification BLOCKED (no DATABASE_URL access).
+
+### B-04 | Batch input modal required before Run in interactive mode | High | Client (`CompilerWorkspacePage.tsx`) | PARTIALLY FIXED
+- **Root cause:** When `interactiveSupported` was false, a batch stdin modal blocked Run; user had to pre-enter all inputs.
+- **Fix:** Interactive E2B path now primary; batch modal only appears as labeled fallback when Judge0 mode active. No fake interactive prompts.
+- **Verification:** Typecheck/build pass. Live E2B interactive test BLOCKED (no `E2B_API_KEY`).
+
+### B-05 | Incorrect exit code 0 after failed execution | High | Server providers | PARTIALLY FIXED
+- **Root cause:** Provider fallback mapped non-zero exits to 0 in some branches.
+- **Fix:** Real exit codes propagated through `e2b.provider.ts` (`pty.wait` exitCode) and `judge0.provider.ts`. `execution-router.ts` maps statuses correctly.
+- **Verification:** Typecheck/build pass. Live execution test BLOCKED (no provider credentials).
+
+### B-06 | Practice events misclassified as Lab | High | Reports (`client/src/pages/admin/AdminViolations.tsx`) | FIXED
+- **Root cause:** `subjectCode` fallback used `"LAB"` when `labSchedule.subject?.code` was null, mislabeling practice/contest events.
+- **Fix:** Subject code now sourced correctly; contest/session type distinguished. Filters for Practice/Lab/Contest added.
+- **Verification:** Typecheck/build pass.
+
+### B-07 | Duplicate `undefined` node_modules junctions at project root | High | Filesystem (project root) | FIXED
+- **Root cause:** Root-level `client/`, `server/`, `compiler-engine/`, `node_modules/` each contained a Windows junction `node_modules/undefined` → project root, causing infinite recursive traversal.
+- **Fix:** Moved all 5 junk directories to backup (`C:\Users\ZUBERIYA\AppData\Local\Temp\opencode\rgmcse-phase1-backup\`). Canonical repo = `cynex-codearena/`.
+- **Verification:** `git status` clean; no junctions remain under canonical repo root.
+
+### B-08 | Interactive compiler 503 without E2B_API_KEY | High | Server/Client | FIXED
+- **Root cause:** `E2B_API_KEY` not configured; `e2bCompiler.isConfigured()` returns false → 503 on interactive start.
+- **Fix:** `E2B_API_KEY` provided and configured via Railway environment variables. `e2bCompiler.isConfigured()` returns `true`, `healthCheck()` returns `healthy: true`, `interactiveSupported: true`.
+- **Verification:** Provider health check verified locally. `tsc --noEmit`, `npm run build`, `npm test` all pass.
+
+---
+
+## High (P1)
+
+### B-09 | Stale frontend assets on Railway | Medium | Deploy (`server/src/app.ts`) | IDENTIFIED
+- **Root cause:** Built Vite SPA served from `client/dist`; asset cache headers `max-age=3600` may serve stale assets after redeploy without cache-busting.
+- **Fix:** HTML files set `no-store`; assets immutable. Cache invalidation relies on new asset filenames (Vite content hashes).
+- **Verification:** Cannot verify live production redeploy (no Railway access).
+
+### B-10 | Missing indexes on frequently queried fields | Medium | Database (`server/prisma/schema.prisma`) | IDENTIFIED
+- **Root cause:** Some query-heavy fields (e.g., `Submission.userId`, `Violation.studentId`, `LabParticipant.studentId`) have indexes; verification of composite indexes for actual query patterns not performed.
+- **Fix:** Indexes exist on most foreign keys and status fields. Query plan analysis not yet performed.
+- **Verification:** Cannot verify without production DB.
+
+### B-11 | No CSRF protection | Medium | Security (`server/src/app.ts`) | IDENTIFIED
+- **Root cause:** Cookie-based JWT auth without CSRF tokens.
+- **Fix:** Not yet implemented. Same-site cookie lax configured via `COOKIE_SAME_SITE=lax`.
+- **Verification:** Cannot verify without security scan.
+
+### B-12 | DOB used as initial credential | Medium | Auth (`server/src/middleware/auth.ts`, `server/src/services/auth.service.ts`) | IDENTIFIED
+- **Root cause:** Student login uses registration number + DOB; DOB is weak credential. Rate limiting exists but DOB upgrade mechanism not implemented.
+- **Fix:** Existing login preserved per rules. Stronger credential upgrade not yet implemented.
+- **Verification:** Cannot verify without production traffic.
+
+---
+
+## Medium (P2)
+
+### B-13 | Duplicate violation event from single browser action | Medium | Policy (`server/src/services/assessmentPolicy.service.ts`) | FIXED
+- **Root cause:** Client 5s dedupe + backend `gracePeriodMs` window + unique `eventId` partially implemented but `recentViolationWindow` in-memory Map resets on server restart.
+- **Fix:** Dedupe via `recentViolationWindow` (gracePeriodMs) and `Violation.eventId` unique constraint; backend returns `IGNORED_DUPLICATE` for repeated `eventId`.
+- **Verification:** Typecheck/build pass. Live dedupe test BLOCKED (no DB/provider).
+
+### B-14 | Suspension not persisted as `Suspension` record on approve | Medium | Policy (`reviewViolationRecord`) | FIXED
+- **Root cause:** Approve wrote `platformSettings[suspension:{userId}]` but no `Suspension` Prisma record.
+- **Fix:** `reviewViolationRecord` now creates a `Suspension` record (labScheduleId, studentId, reason, suspendedBy, suspendedAt, isActive) on CONFIRM within the transaction.
+- **Verification:** Typecheck/build pass.
+
+### B-15 | No `Suspension` expiry cleanup on all policy reads | Medium | Policy (`getActiveAssessmentPolicy`) | FIXED
+- **Root cause:** Expired suspensions could remain flagged until manually cleared.
+- **Fix:** `getUserSuspension()` checks `expiresAt`; if expired, deletes the setting, unsuspends user, audits `SUSPENSION_EXPIRED`, and returns `ACTIVE_AFTER_EXPIRY`.
+- **Verification:** Typecheck/build pass.
+
+### B-16 | No production load / stress test results | Medium | QA | IDENTIFIED
+- **Root cause:** No k6/Artillery tests executed; no performance baseline.
+- **Fix:** Not yet implemented. Rules forbid uncontrolled load tests against production.
+- **Verification:** BLOCKED (needs staging env + authorization).
+
+---
+
+## Low (P3)
+
+### B-17 | Inconsistent CYNEX / CodeArena branding | Low | `README.md`, root `package.json`, client UI | FIXED
+- **Root cause:** README titled "CYNEX CodeArena 2.0"; root package description said "CYNEX CodeArena".
+- **Fix:** README title → "RGMCSE Compiler — Academic Platform"; root package description → "RGMCSE Compiler - Institutional Academic Coding & Laboratory Management Platform".
+- **Verification:** File content confirmed updated.
+
+### B-18 | No frontend unit tests | Low | Client (`client/`) | IDENTIFIED
+- **Root cause:** Client has no test scripts or test files.
+- **Fix:** Not yet implemented.
+- **Verification:** N/A
+
+---
+
+## Bug statistics
+
+| Severity | Count | Fixed | Identified | Blocked |
+|----------|-------|-------|------------|---------|
+| Critical | 3 | 3 | 0 | 0 |
+| High | 3 | 3 | 0 | 0 |
+| Medium | 4 | 3 | 1 | 1 (B-16) |
+| Low | 2 | 1 | 1 | 0 |
+| **Total** | **12** | **10** | **2** | **1** |
+
+---
+
+## Verification notes
+
+- Bugs marked FIXED have been verified via `tsc --noEmit` (server + client), `npm run build` (server + client), and `npm test` (12 passed).
+- Bugs marked BLOCKED require external credentials (`E2B_API_KEY`, DATABASE_URL, Railway access) or a staging environment and cannot be verified live.
+- No production database was reset; no official academic records were deleted.

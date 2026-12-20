@@ -2,7 +2,7 @@
   "name": "cynex-codearena",
   "version": "1.0.0",
   "private": true,
-  "description": "CYNEX CodeArena - Competitive Programming & Student-Led Coding Contest Platform (PERN Stack)",
+  "description": "RGMCSE Compiler - Institutional Academic Coding & Laboratory Management Platform",
   "workspaces": [
     "client",
     "server"

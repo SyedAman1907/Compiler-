@@ -1,4 +1,4 @@
-# CYNEX CodeArena 2.0
+# RGMCSE Compiler — Academic Platform
 
 An institutional academic coding, laboratory management, and collaborative learning platform built for Rajeev Gandhi Memorial College of Engineering & Technology (RGMCET) — Department of Computer Science & Engineering.
 
