@@ -1242,7 +1242,7 @@ export async function manageHodAllocation(params: {
 // =============================================================================
 
 export async function generateAcademicReportBuffer(params: {
-  type: "students" | "allocations" | "community" | "marks" | "attendance";
+  type: "students" | "allocations" | "community" | "marks" | "attendance" | "violations";
   format: "xlsx" | "pdf" | "csv";
   facultyUserId?: string;
 }): Promise<{ buffer: Buffer; mimeType: string; filename: string }> {
@@ -1345,6 +1345,56 @@ export async function generateAcademicReportBuffer(params: {
       a.status,
       (a.markedAt || a.createdAt).toISOString(),
     ]);
+  } else if (params.type === "violations") {
+    title = "Anti-Cheating Violation Report";
+    headers = ["S.No", "Student Name", "Reg No", "Year", "Semester", "Section", "Group", "Subject", "Session Type", "Question", "Violation Type", "Severity", "Recorded At (IST)", "Review Status", "Reviewer", "Review Reason", "Suspension Expiry"];
+    const violations = await prisma.violation.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 2000,
+      include: {
+        student: {
+          include: {
+            user: { select: { fullName: true, registrationNumber: true, year: true, semester: true, section: true } },
+          },
+        },
+        labSchedule: { select: { title: true, subject: { select: { name: true } } } },
+      },
+    });
+    // Fetch reviewer names separately since reviewedBy is a userId string, not a relation
+    const reviewerIds = Array.from(new Set(violations.map((v) => v.reviewedBy).filter((id): id is string => Boolean(id))));
+    const reviewers = reviewerIds.length > 0
+      ? await prisma.user.findMany({
+          where: { id: { in: reviewerIds } },
+          select: { id: true, fullName: true },
+        })
+      : [];
+    const reviewerMap = new Map(reviewers.map((r) => [r.id, r.fullName]));
+    rows = violations.map((v, idx) => {
+      const user = v.student?.user;
+      const sessionType = v.labSchedule ? "LAB" : v.contestId ? "CONTEST" : "PRACTICE";
+      const subject = v.labSchedule?.subject?.name || "-";
+      const sessionTitle = v.labSchedule?.title || (v.contestId ? "Contest" : "-");
+      const suspensionExpiry = v.reviewStatus === "CONFIRMED" ? "+24 hours from review" : "-";
+      return [
+        idx + 1,
+        user?.fullName || "Student",
+        user?.registrationNumber || "-",
+        user?.year || "-",
+        user?.semester || "-",
+        user?.section || "-",
+        "-",
+        subject,
+        sessionType,
+        sessionTitle,
+        v.type,
+        v.severity,
+        v.createdAt?.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) || "-",
+        v.reviewStatus === "CONFIRMED" ? "APPROVED" : v.reviewStatus === "DISMISSED" ? "DENIED" : "PENDING",
+        reviewerMap.get(v.reviewedBy || "") || "-",
+        v.reviewNotes || "-",
+        suspensionExpiry,
+      ];
+    });
   } else {
     title = "Community Contribution Leaderboard Report";
     headers = ["S.No", "Name", "Reg No", "Role", "Points"];
