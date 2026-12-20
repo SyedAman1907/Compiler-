@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { api } from "@/services/api";
 import { DataTable, type Column } from "@/components/tables/DataTable";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ErrorState, EmptyState } from "@/components/feedback/States";
 import { TableSkeleton } from "@/components/skeletons/Skeletons";
+import { ActivityHeatmap } from "@/components/ActivityHeatmap";
 
 export function StudentAttendancePage() {
   const { data, isLoading, isError, refetch } = useQuery({
@@ -88,8 +90,9 @@ export function StudentAttendancePage() {
 }
 
 export function StudentPerformancePage() {
+  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["student-academics"],
+    queryKey: ["student-academics", selectedYear],
     queryFn: async () => {
       const res = await api.get("/portal/student/academics");
       return res.data.data;
@@ -101,15 +104,34 @@ export function StudentPerformancePage() {
 
   const scores = data?.scores || [];
   const submissions = data?.submissions || [];
+  const heatmap = data?.heatmap || {
+    year: selectedYear,
+    totalSubmissions: 0,
+    activeDays: 0,
+    maxDailyCount: 1,
+    days: [],
+  };
+  const streak = data?.streak || { currentStreak: 0, longestStreak: 0 };
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold tracking-tight">Academic Performance & Marks</h1>
         <p className="text-xs text-muted-foreground mt-0.5">
-          Official laboratory scores and recent coding submissions
+          Official laboratory scores, activity heatmap, and recent coding submissions
         </p>
       </div>
+
+      {/* Activity Heatmap Section */}
+      <ActivityHeatmap
+        data={heatmap.days || []}
+        year={heatmap.year || selectedYear}
+        totalSubmissions={heatmap.totalSubmissions || 0}
+        activeDays={heatmap.activeDays || 0}
+        longestStreak={streak.longestStreak || 0}
+        currentStreak={streak.currentStreak || 0}
+        onYearChange={setSelectedYear}
+      />
 
       <div className="space-y-3">
         <h2 className="text-sm font-semibold">Laboratory Marks</h2>

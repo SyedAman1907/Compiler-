@@ -3,6 +3,7 @@ import argon2 from "argon2";
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { revokeAllUserSessions } from "./auth.service";
+import { getStreak } from "./streak.service";
 import { formatFacultyName } from "../utils/formatters";
 import { cacheAside, invalidateCachePrefix } from "../lib/cache";
 
@@ -332,10 +333,11 @@ export async function getStudentAttendanceAndMarks(userId: string) {
   });
   const studentProfileId = user?.studentProfile?.id;
   if (!studentProfileId) {
-    return { attendance: [], scores: [], submissions: [] };
+    return { attendance: [], scores: [], submissions: [], heatmap: [], streak: { currentStreak: 0, longestStreak: 0 } };
   }
 
-  const [attendance, scores, submissions] = await Promise.all([
+  const currentYear = new Date().getFullYear();
+  const [attendance, scores, submissions, heatmap, streak] = await Promise.all([
     prisma.attendance.findMany({
       where: { studentId: studentProfileId },
       include: {
@@ -378,9 +380,11 @@ export async function getStudentAttendanceAndMarks(userId: string) {
         problem: { select: { id: true, title: true, difficulty: true } },
       },
     }),
+    getStudentActivityHeatmap(userId, currentYear),
+    getStreak(userId),
   ]);
 
-  return { attendance, scores, submissions };
+  return { attendance, scores, submissions, heatmap, streak };
 }
 
 // =============================================================================

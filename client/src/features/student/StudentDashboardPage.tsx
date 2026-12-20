@@ -29,6 +29,15 @@ export function StudentDashboardPage() {
     },
   });
 
+  const { data: academicsData } = useQuery({
+    queryKey: ["student-academics-heatmap"],
+    queryFn: async () => {
+      const res = await api.get("/portal/student/academics");
+      return res.data.data;
+    },
+    enabled: Boolean(data), // only fetch after dashboard loads
+  });
+
   if (isLoading) return <DashboardSkeleton />;
   if (isError || !data) {
     return (
@@ -41,6 +50,8 @@ export function StudentDashboardPage() {
   }
 
   const { student, laboratories, stats, todaySessions, upcomingSessions, notifications } = data;
+  const heatmap = academicsData?.heatmap || { year: new Date().getFullYear(), totalSubmissions: 0, activeDays: 0, days: [] };
+  const streak = academicsData?.streak || { currentStreak: 0, longestStreak: 0 };
 
   return (
     <div className="space-y-6">
@@ -147,7 +158,14 @@ export function StudentDashboardPage() {
 
       {/* Activity Heatmap */}
       <div className="lg:col-span-1 rounded-md border border-border bg-card p-4">
-        <ActivityHeatmap className="w-full" />
+        <ActivityHeatmap
+          data={heatmap.days || []}
+          year={heatmap.year || new Date().getFullYear()}
+          totalSubmissions={heatmap.totalSubmissions || 0}
+          activeDays={heatmap.activeDays || 0}
+          longestStreak={streak.longestStreak || 0}
+          currentStreak={streak.currentStreak || 0}
+        />
       </div>
 
       {/* Assigned Laboratories & Faculty */}
