@@ -256,12 +256,32 @@ model StudentProfile {
   vivaSessions        VivaSession[]
   vivaAnswers         VivaAnswer[]
   vivaEvaluations     VivaEvaluation[]
+  solvedProblems      SolvedProblem[]
 
   @@index([userId])
   @@index([registrationNumber])
   @@index([departmentId])
   @@index([sectionId])
   @@index([isActive])
+}
+
+// Tracks unique problems solved by each student.
+// Composite unique constraint prevents double-counting when a student
+// submits the same problem multiple times (including different languages).
+// This is the database-level enforcement for the problemsSolved counter.
+model SolvedProblem {
+  id        String   @id @default(uuid()) @db.Uuid
+  studentId String   @db.Uuid
+  problemId String   @db.Uuid
+  solvedAt  DateTime @default(now())
+  language  String?  // Language used for first accepted submission
+
+  student StudentProfile @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  problem Problem?     @relation(fields: [problemId], references: [id], onDelete: SetNull)
+
+  @@unique([studentId, problemId])
+  @@index([studentId])
+  @@index([problemId])
 }
 
 model Club {
@@ -490,6 +510,7 @@ model Problem {
   codeSnapshots       CodeSnapshot[]
   discussions         Discussion[]
   battles             CodingBattle[]
+  solvedBy            SolvedProblem[]
 
   @@index([slug])
   @@index([difficulty])

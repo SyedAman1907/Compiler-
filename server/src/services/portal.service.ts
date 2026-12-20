@@ -6,6 +6,7 @@ import { revokeAllUserSessions } from "./auth.service";
 import { getStreak } from "./streak.service";
 import { formatFacultyName } from "../utils/formatters";
 import { cacheAside, invalidateCachePrefix } from "../lib/cache";
+import { getStudentStats, emptyStats } from "./studentStats.service";
 
 function loadExcelJS(): any {
   return require("exceljs");
@@ -153,7 +154,7 @@ async function _getStudentDashboard(userId: string) {
       year: true,
       semester: true,
       section: true,
-      studentProfile: { select: { id: true, problemsSolved: true, acceptedSubmissions: true, totalSubmissions: true } },
+      studentProfile: { select: { id: true } },
     },
   });
   if (!user || !user.registrationNumber) {
@@ -180,27 +181,19 @@ async function _getStudentDashboard(userId: string) {
 
   const studentProfileId = user.studentProfile?.id;
 
+  // Use centralized stats service for authoritative counting
+  const stats = await getStudentStats(userId);
+
   const [
-    submissionsCount,
-    acceptedCount,
     notifications,
-    pointsAgg,
     attendanceRecords,
-    labScores,
-    practiceCount,
     labParticipants,
   ] = await Promise.all([
-    prisma.submission.count({ where: { userId } }),
-    prisma.submission.count({ where: { userId, status: "ACCEPTED" } }),
     prisma.notification.findMany({
       where: { userId },
       orderBy: { createdAt: "desc" },
       take: 6,
       select: { id: true, title: true, content: true, type: true, isRead: true, createdAt: true },
-    }),
-    prisma.communityPointsLedger.aggregate({
-      where: { userId },
-      _sum: { points: true },
     }),
     studentProfileId
       ? prisma.attendance.findMany({
@@ -214,16 +207,6 @@ async function _getStudentDashboard(userId: string) {
           take: 20,
         })
       : Promise.resolve([]),
-    studentProfileId
-      ? prisma.labScore.findMany({
-          where: { studentId: studentProfileId },
-          orderBy: { updatedAt: "desc" },
-          take: 20,
-        })
-      : Promise.resolve([]),
-    studentProfileId
-      ? prisma.practiceProgress.count({ where: { studentId: studentProfileId, status: "COMPLETED" } })
-      : Promise.resolve(0),
     studentProfileId
       ? prisma.labParticipant.findMany({
           where: { studentId: studentProfileId },
@@ -277,11 +260,6 @@ async function _getStudentDashboard(userId: string) {
   );
 
   const presentCount = attendanceRecords.filter((a) => a.status === "PRESENT" || a.status === "LATE").length;
-  const attendancePct =
-    attendanceRecords.length > 0 ? Math.round((presentCount / attendanceRecords.length) * 100) : 0;
-
-  const totalMarks = labScores.reduce((acc, s) => acc + (s.bestScore || 0), 0);
-  const maxMarks = labScores.length * 100;
 
   return {
     student: {
@@ -308,15 +286,16 @@ async function _getStudentDashboard(userId: string) {
       faculty: a.faculty,
     })),
     stats: {
-      programsSolved: user.studentProfile?.problemsSolved || acceptedCount,
-      totalSubmissions: user.studentProfile?.totalSubmissions || submissionsCount,
-      practiceSolved: practiceCount,
-      communityPoints: pointsAgg._sum.points || 0,
-      attendancePercentage: attendancePct,
-      attendanceCount: presentCount,
-      totalSessionsAttended: attendanceRecords.length,
-      totalMarks,
-      maxMarks,
+      // Use centralized stats - problemsSolved counts unique problems, not all submissions
+      programsSolved: stats.problemsSolved,
+      totalSubmissions: stats.totalSubmissions,
+      practiceSolved: stats.practiceSolved,
+      communityPoints: stats.communityPoints,
+      attendancePercentage: stats.attendancePercentage,
+      attendanceCount: stats.attendanceCount,
+      totalSessionsAttended: stats.totalSessionsAttended,
+      totalMarks: stats.totalMarks,
+      maxMarks: stats.maxMarks,
     },
     todaySessions,
     upcomingSessions,
@@ -333,10 +312,11 @@ export async function getStudentAttendanceAndMarks(userId: string) {
   });
   const studentProfileId = user?.studentProfile?.id;
   if (!studentProfileId) {
-    return { attendance: [], scores: [], submissions: [], heatmap: [], streak: { currentStreak: 0, longestStreak: 0 } };
+    return { attendance: [], scores: [], submissions: [], heatmap: [], streak: { currentStreak: 0, longestStreak: 0 }, stats: emptyStats() };
   }
 
   const currentYear = new Date().getFullYear();
+  const stats = await getStudentStats(userId);
   const [attendance, scores, submissions, heatmap, streak] = await Promise.all([
     prisma.attendance.findMany({
       where: { studentId: studentProfileId },
@@ -384,7 +364,7 @@ export async function getStudentAttendanceAndMarks(userId: string) {
     getStreak(userId),
   ]);
 
-  return { attendance, scores, submissions, heatmap, streak };
+  return { attendance, scores, submissions, heatmap, streak, stats };
 }
 
 // =============================================================================

@@ -569,8 +569,8 @@ async function updateLeaderboardEntry(contestId: string, userId: string, problem
   let newProblemsSolved = problemsSolved;
   let newTotalScore = totalScore;
 
-  if (priorAccepted <= 1) {
-    newProblemsSolved = problemsSolved + (priorAccepted === 0 ? 1 : 0);
+  if (priorAccepted === 0) {
+    newProblemsSolved = problemsSolved + 1;
     newTotalScore = totalScore + marks;
   }
 
@@ -638,20 +638,7 @@ export async function processAcceptedSubmission(params: {
 
   // Use a transaction for all authoritative updates
   const result = await prisma.$transaction(async (tx) => {
-    // 1. Check if this problem was already solved by this student (idempotency)
-    const existingAccepted = await tx.submission.findFirst({
-      where: {
-        userId,
-        problemId,
-        status: SubmissionStatus.ACCEPTED,
-        id: { not: submissionId }, // exclude current submission
-      },
-      select: { id: true, submittedAt: true },
-    });
-
-    const isFirstAccept = !existingAccepted;
-
-    // 2. Get the student profile
+    // 2. Get the student profile first (needed for SolvedProblem foreign key)
     const user = await tx.user.findUnique({
       where: { id: userId },
       select: { id: true, studentProfile: { select: { id: true } } },
@@ -661,6 +648,26 @@ export async function processAcceptedSubmission(params: {
     }
 
     const studentProfileId = user.studentProfile.id;
+
+    // 1. Atomically record this problem as solved for this student.
+    // SolvedProblem has @@unique([studentId, problemId]) so concurrent
+    // submissions for the same problem cannot both create a record.
+    // We use try/catch create: if the unique constraint rejects the insert,
+    // this is a re-solve and we must NOT increment problemsSolved again.
+    let isFirstAccept = false;
+    try {
+      await tx.solvedProblem.create({
+        data: {
+          studentId: studentProfileId,
+          problemId,
+          language,
+        },
+      });
+      isFirstAccept = true;
+    } catch {
+      // Unique constraint violation on (studentId, problemId) — already solved.
+      isFirstAccept = false;
+    }
 
     // 3. Update StudentProfile counters (only count first acceptance per problem)
     if (isFirstAccept) {
@@ -829,14 +836,14 @@ export async function processAcceptedSubmission(params: {
           contestId: "academic",
           userId,
           rank: 0,
-          totalScore: Math.round(obtainedMarks),
+          totalScore: isFirstAccept ? Math.round(obtainedMarks) : 0,
           problemsSolved: isFirstAccept ? 1 : 0,
           submissionCount: 1,
           penaltyTime: 0,
           lastAcceptedAt: new Date(),
         },
         update: {
-          totalScore: { increment: Math.round(obtainedMarks) },
+          totalScore: isFirstAccept ? { increment: Math.round(obtainedMarks) } : {},
           problemsSolved: isFirstAccept ? { increment: 1 } : undefined,
           submissionCount: { increment: 1 },
           lastAcceptedAt: new Date(),
