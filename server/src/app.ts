@@ -156,6 +156,17 @@ export function createApp(): AppWithIO {
     });
   });
 
+  // Version endpoint for deployment verification
+  app.get("/version", (_req, res) => {
+    res.json({
+      service: "cynex-codearena-backend",
+      commit: process.env.COMMIT_SHA || "unknown",
+      buildTime: process.env.BUILD_TIMESTAMP || "unknown",
+      version: "2.0.0",
+      time: new Date().toISOString(),
+    });
+  });
+
   // CSRF token endpoint - call after login to obtain a token for state-changing requests
   app.get("/api/csrf-token", csrfTokenHandler);
 

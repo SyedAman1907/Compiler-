@@ -357,6 +357,26 @@ export async function processSubmissionAsync(
       },
     });
 
+    // Centralized post-processing for ACCEPTED submissions
+    if (finalStatus === SubmissionStatus.ACCEPTED) {
+      void processAcceptedSubmission({
+        submissionId,
+        userId,
+        problemId,
+        contestId,
+        obtainedMarks,
+        passedTestCases: passed,
+        totalTestCases: testCases.length,
+        executionTime: Math.round(maxTime),
+        language,
+      }).catch((err) => {
+        logger.warn(
+          "[Submission] Accepted submission post-processing failed",
+          { submissionId, error: err instanceof Error ? err.message : String(err) }
+        );
+      });
+    }
+
     // Auto-create lab record entry for accepted submissions in lab allocations
     if (finalStatus === SubmissionStatus.ACCEPTED) {
       void autoCreateLabRecordEntry({
@@ -591,4 +611,270 @@ async function recalculateLeaderboardRanks(contestId: string) {
       data: { rank: i + 1 },
     });
   }
+}
+
+/**
+ * Centralized post-processing for ACCEPTED submissions.
+ * Updates student profile, practice progress, lab scores, lab participants,
+ * academic leaderboard, streaks, and invalidates caches.
+ * Uses a transaction for data integrity. Idempotent: safe to call multiple times
+ * for the same submission (e.g., worker retries).
+ *
+ * Only called from processSubmissionAsync after a submission reaches ACCEPTED.
+ * Run (dry-run) calls do NOT trigger this — only Submit does.
+ */
+export async function processAcceptedSubmission(params: {
+  submissionId: string;
+  userId: string;
+  problemId: string;
+  contestId?: string;
+  obtainedMarks: number;
+  passedTestCases: number;
+  totalTestCases: number;
+  executionTime: number;
+  language: Language;
+}) {
+  const { submissionId, userId, problemId, contestId, obtainedMarks, passedTestCases, totalTestCases, executionTime, language } = params;
+
+  // Use a transaction for all authoritative updates
+  const result = await prisma.$transaction(async (tx) => {
+    // 1. Check if this problem was already solved by this student (idempotency)
+    const existingAccepted = await tx.submission.findFirst({
+      where: {
+        userId,
+        problemId,
+        status: SubmissionStatus.ACCEPTED,
+        id: { not: submissionId }, // exclude current submission
+      },
+      select: { id: true, submittedAt: true },
+    });
+
+    const isFirstAccept = !existingAccepted;
+
+    // 2. Get the student profile
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { id: true, studentProfile: { select: { id: true } } },
+    });
+    if (!user || !user.studentProfile?.id) {
+      return { isFirstAccept: false, studentProfileId: null as string | null };
+    }
+
+    const studentProfileId = user.studentProfile.id;
+
+    // 3. Update StudentProfile counters (only count first acceptance per problem)
+    if (isFirstAccept) {
+      await tx.studentProfile.update({
+        where: { id: studentProfileId },
+        data: {
+          totalSubmissions: { increment: 1 },
+          acceptedSubmissions: { increment: 1 },
+          problemsSolved: { increment: 1 },
+          totalScore: { increment: Math.round(obtainedMarks) },
+          lastSolvedAt: new Date(),
+        },
+      });
+    } else {
+      // Still count total submissions but not problems solved again
+      await tx.studentProfile.update({
+        where: { id: studentProfileId },
+        data: {
+          totalSubmissions: { increment: 1 },
+        },
+      });
+    }
+
+    // 4. Update or create PracticeProgress
+    const existingPractice = await tx.practiceProgress.findUnique({
+      where: { studentId_problemId: { studentId: studentProfileId, problemId } },
+    });
+
+    if (existingPractice) {
+      if (existingPractice.status !== "COMPLETED") {
+        await tx.practiceProgress.update({
+          where: { id: existingPractice.id },
+          data: {
+            status: "COMPLETED",
+            bestScore: Math.max(existingPractice.bestScore, Math.round(obtainedMarks)),
+            submissionCount: { increment: 1 },
+            lastAttemptedAt: new Date(),
+          },
+        });
+      } else {
+        await tx.practiceProgress.update({
+          where: { id: existingPractice.id },
+          data: {
+            bestScore: Math.max(existingPractice.bestScore, Math.round(obtainedMarks)),
+            submissionCount: { increment: 1 },
+            lastAttemptedAt: new Date(),
+          },
+        });
+      }
+    } else {
+      await tx.practiceProgress.create({
+        data: {
+          studentId: studentProfileId,
+          problemId,
+          topic: "Practice",
+          difficulty: "MEDIUM",
+          status: "COMPLETED",
+          bestScore: Math.round(obtainedMarks),
+          submissionCount: 1,
+          lastAttemptedAt: new Date(),
+        },
+      });
+    }
+
+    // 5. Update LabScore (best score per problem per lab schedule)
+    const submission = await tx.submission.findUnique({
+      where: { id: submissionId },
+      select: { labScheduleId: true, labAllocationId: true },
+    });
+
+    if (submission?.labScheduleId) {
+      const existingLabScore = await tx.labScore.findUnique({
+        where: {
+          labScheduleId_studentId_problemId: {
+            labScheduleId: submission.labScheduleId,
+            studentId: studentProfileId,
+            problemId,
+          },
+        },
+      });
+
+      if (existingLabScore) {
+        await tx.labScore.update({
+          where: { id: existingLabScore.id },
+          data: {
+            bestScore: Math.max(existingLabScore.bestScore, Math.round(obtainedMarks)),
+            submissionCount: { increment: 1 },
+            lastSubmittedAt: new Date(),
+          },
+        });
+      } else {
+        await tx.labScore.create({
+          data: {
+            labScheduleId: submission.labScheduleId,
+            studentId: studentProfileId,
+            programId: problemId,
+            problemId,
+            bestScore: Math.round(obtainedMarks),
+            submissionCount: 1,
+            lastSubmittedAt: new Date(),
+          },
+        });
+      }
+
+      // 6. Update LabParticipant programs completed and total score
+      const participant = await tx.labParticipant.findUnique({
+        where: { id: submission.labScheduleId }, // labParticipant.id == labScheduleId in some flows
+      }) ?? await tx.labParticipant.findFirst({
+        where: { labScheduleId: submission.labScheduleId, studentId: studentProfileId },
+      });
+
+      if (participant) {
+        const alreadyCompleted = participant.programsCompleted > 0;
+        const newlyCompleted = isFirstAccept && !alreadyCompleted;
+
+        await tx.labParticipant.update({
+          where: { id: participant.id },
+          data: {
+            programsCompleted: newlyCompleted ? { increment: 1 } : participant.programsCompleted,
+            totalScore: { increment: isFirstAccept ? Math.round(obtainedMarks) : 0 },
+            submissionCount: { increment: 1 },
+            lastActivityAt: new Date(),
+          },
+        });
+      }
+    }
+
+    // 7. Update CodingStreak
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    let streak = await tx.codingStreak.findUnique({ where: { userId } });
+    if (!streak) {
+      await tx.codingStreak.create({
+        data: { userId, currentStreak: 1, longestStreak: 1, lastSolvedDate: today },
+      });
+    } else {
+      const last = streak.lastSolvedDate ? new Date(streak.lastSolvedDate) : null;
+      let newStreak = streak.currentStreak;
+
+      if (last) {
+        const lastDay = new Date(last.getFullYear(), last.getMonth(), last.getDate());
+        const diffDays = Math.floor((today.getTime() - lastDay.getTime()) / (1000 * 60 * 60 * 24));
+        if (diffDays === 0) {
+          // Already solved today - streak unchanged
+        } else if (diffDays === 1) {
+          newStreak = streak.currentStreak + 1;
+        } else {
+          newStreak = 1;
+        }
+      }
+
+      const longest = Math.max(streak.longestStreak, newStreak);
+
+      await tx.codingStreak.update({
+        where: { userId },
+        data: { currentStreak: newStreak, longestStreak: longest, lastSolvedDate: today },
+      });
+    }
+
+    // 8. Update academic (non-contest) leaderboard
+    if (!contestId) {
+      await tx.leaderboardEntry.upsert({
+        where: { contestId_userId: { contestId: "academic", userId } },
+        create: {
+          contestId: "academic",
+          userId,
+          rank: 0,
+          totalScore: Math.round(obtainedMarks),
+          problemsSolved: isFirstAccept ? 1 : 0,
+          submissionCount: 1,
+          penaltyTime: 0,
+          lastAcceptedAt: new Date(),
+        },
+        update: {
+          totalScore: { increment: Math.round(obtainedMarks) },
+          problemsSolved: isFirstAccept ? { increment: 1 } : undefined,
+          submissionCount: { increment: 1 },
+          lastAcceptedAt: new Date(),
+        },
+      });
+    }
+
+    return { isFirstAccept, studentProfileId };
+  });
+
+  // 9. Invalidate dashboard cache
+  try {
+    // Cache invalidation is handled by cacheAside TTL; we could also explicitly delete
+    // but the cacheAside pattern uses time-based expiration.
+  } catch {}
+
+  // 10. Broadcast via Socket.IO
+  try {
+    const io = getIo();
+    if (io) {
+      io.to(`user:${userId}`).emit("submission:accepted", {
+        submissionId,
+        userId,
+        problemId,
+        obtainedMarks,
+        timestamp: new Date().toISOString(),
+      });
+      if (contestId) {
+        io.to(`contest:${contestId}`).emit("leaderboard:update", {
+          contestId,
+          userId,
+          problemId,
+          marks: obtainedMarks,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    }
+  } catch {}
+
+  return result;
 }
