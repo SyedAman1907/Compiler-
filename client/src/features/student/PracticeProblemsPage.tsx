@@ -70,6 +70,13 @@ export function PracticeProblemsPage() {
       render: (p) => (
         <Link
           to={`/student/compiler?problemId=${p.id}`}
+          onClick={(e) => {
+            const el = document.documentElement;
+            const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
+            if (req) {
+              void req.call(el).catch(() => {});
+            }
+          }}
           className="font-semibold text-foreground hover:text-accent transition-colors"
         >
           {p.title}
@@ -123,7 +130,16 @@ export function PracticeProblemsPage() {
       render: (p) => (
         <>
           <Button asChild variant="outline" size="sm">
-            <Link to={`/student/compiler?problemId=${p.id}`}>
+            <Link
+              to={`/student/compiler?problemId=${p.id}`}
+              onClick={(e) => {
+                const el = document.documentElement;
+                const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
+                if (req) {
+                  void req.call(el).catch(() => {});
+                }
+              }}
+            >
               <Code2 className="h-3.5 w-3.5 mr-1.5" />
               {p.userStatus === "SOLVED" ? "Review" : p.userStatus === "ATTEMPTED" ? "Continue" : "Solve"}
             </Link>
@@ -156,7 +172,16 @@ export function PracticeProblemsPage() {
           </p>
         </div>
         <Button asChild variant="orange" size="sm">
-          <Link to="/student/compiler">
+          <Link
+            to="/student/compiler"
+            onClick={(e) => {
+              const el = document.documentElement;
+              const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
+              if (req) {
+                void req.call(el).catch(() => {});
+              }
+            }}
+          >
             <Terminal className="h-3.5 w-3.5 mr-1.5" />
             Interactive Sandbox
           </Link>

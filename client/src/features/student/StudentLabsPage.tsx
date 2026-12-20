@@ -93,7 +93,16 @@ export function StudentLabsPage() {
           </p>
         </div>
         <Button asChild variant="orange" size="sm">
-          <Link to="/student/compiler">
+          <Link
+            to="/student/compiler"
+            onClick={(e) => {
+              const el = document.documentElement;
+              const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
+              if (req) {
+                void req.call(el).catch(() => {});
+              }
+            }}
+          >
             <Terminal className="h-3.5 w-3.5 mr-1.5" />
             Launch Coding Workspace
           </Link>
@@ -161,6 +170,13 @@ export function StudentLabsPage() {
                           <span className="truncate font-medium">{p.title}</span>
                           <Link
                             to={`/student/compiler?problemId=${p.id}&labMode=1&subject=${lab.subjectCode}`}
+                            onClick={(e) => {
+                              const el = document.documentElement;
+                              const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
+                              if (req) {
+                                void req.call(el).catch(() => {});
+                              }
+                            }}
                             className="shrink-0 text-accent font-semibold hover:underline"
                           >
                             Open Lab →
@@ -223,7 +239,18 @@ export function StudentLabsPage() {
                   Verified Official Allocation
                 </span>
                 <Button asChild variant="outline" size="sm">
-                  <Link to="/student/compiler">Open IDE</Link>
+                  <Link
+                    to="/student/compiler"
+                    onClick={(e) => {
+                      const el = document.documentElement;
+                      const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
+                      if (req) {
+                        void req.call(el).catch(() => {});
+                      }
+                    }}
+                  >
+                    Open IDE
+                  </Link>
                 </Button>
               </div>
             </div>

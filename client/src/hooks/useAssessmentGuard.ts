@@ -79,9 +79,17 @@ export function useAssessmentGuard({
   probRef.current = problemId;
   execRef.current = isExecuting;
 
-  // Update fullscreen-required flag based on policy
+  // Update fullscreen-required flag based on policy.
+  // Fullscreen is mandatory across PRACTICE / LAB / CONTEST when requireFullscreen is true.
   useEffect(() => {
-    setFullscreenRequired(Boolean(policy?.requireFullscreen && policy.antiCheatingEnabled && policy.sessionId && policy.mode !== "PRACTICE"));
+    setFullscreenRequired(
+      Boolean(
+        policy?.requireFullscreen &&
+          policy.antiCheatingEnabled &&
+          policy.sessionId &&
+          policy.requireFullscreen
+      )
+    );
   }, [policy]);
 
   useEffect(() => {
@@ -142,7 +150,7 @@ export function useAssessmentGuard({
   // Report fullscreen state to server + broadcast via Socket.IO
   const reportFullscreenState = useCallback(
     async (entered: boolean) => {
-      if (!policy?.antiCheatingEnabled || !policy.sessionId || policy.mode === "PRACTICE") return;
+      if (!policy?.antiCheatingEnabled || !policy.sessionId) return;
       if (!navigator.onLine) return;
       const now = Date.now();
       if (now - lastFullscreenTsRef.current < 1000) return; // debounce 1s
@@ -207,7 +215,7 @@ export function useAssessmentGuard({
     };
   }, [policy?.antiCheatingEnabled, policy?.sessionId, policy?.mode, reportViolation]);
 
-  // External tab switch, pagehide, clipboard, and fullscreen listeners
+  // External tab switch, pagehide, clipboard, fullscreen, blur/focus listeners
   useEffect(() => {
     if (!policy?.antiCheatingEnabled || isSuspended) {
       return;
@@ -231,6 +239,30 @@ export function useAssessmentGuard({
       }
     };
 
+    const onFullscreenError = () => {
+      // Fullscreen request was rejected by the browser — not a violation, but the
+      // student must use the Enter Fullscreen button to proceed.
+      setIsFullscreen(false);
+      setFullscreenRequired(true);
+    };
+
+    const onBlur = () => {
+      // If we lose focus while in fullscreen, check if we actually exited
+      if (isFullscreen && !document.fullscreenElement) {
+        setIsFullscreen(false);
+        void reportFullscreenState(false);
+      }
+    };
+
+    const onFocus = () => {
+      // Re-sync fullscreen state on regain focus
+      const nowInFullscreen = Boolean(document.fullscreenElement);
+      if (nowInFullscreen !== isFullscreen) {
+        setIsFullscreen(nowInFullscreen);
+        void reportFullscreenState(nowInFullscreen);
+      }
+    };
+
     const onClipboard = (e: ClipboardEvent) => {
       if (policy.allowClipboard === false) {
         const target = e.target as HTMLElement | null;
@@ -243,6 +275,9 @@ export function useAssessmentGuard({
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("fullscreenchange", onFullscreenChange);
+    document.addEventListener("fullscreenerror", onFullscreenError);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("focus", onFocus);
     document.addEventListener("copy", onClipboard);
     document.addEventListener("paste", onClipboard);
     document.addEventListener("cut", onClipboard);
@@ -251,11 +286,20 @@ export function useAssessmentGuard({
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("fullscreenchange", onFullscreenChange);
+      document.removeEventListener("fullscreenerror", onFullscreenError);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("focus", onFocus);
       document.removeEventListener("copy", onClipboard);
       document.removeEventListener("paste", onClipboard);
       document.removeEventListener("cut", onClipboard);
     };
-  }, [policy, isSuspended, reportViolation, reportFullscreenState, isFullscreen]);
+  }, [
+    policy,
+    isSuspended,
+    reportViolation,
+    reportFullscreenState,
+    isFullscreen,
+  ]);
 
   return {
     violationCount,

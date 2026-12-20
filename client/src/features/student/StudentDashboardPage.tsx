@@ -56,7 +56,16 @@ export function StudentDashboardPage() {
         </div>
         <div className="flex items-center gap-2">
           <Button asChild variant="outline" size="sm">
-            <Link to="/student/compiler">
+            <Link
+              to="/student/compiler"
+              onClick={(e) => {
+                const el = document.documentElement;
+                const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
+                if (req) {
+                  void req.call(el).catch(() => {});
+                }
+              }}
+            >
               <Terminal className="h-3.5 w-3.5 mr-1.5" />
               Open Compiler
             </Link>
@@ -139,7 +148,18 @@ export function StudentDashboardPage() {
               </p>
             </div>
             <Button asChild variant="orange" size="sm">
-              <Link to="/student/compiler">Continue Coding →</Link>
+              <Link
+                to="/student/compiler"
+                onClick={(e) => {
+                  const el = document.documentElement;
+                  const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
+                  if (req) {
+                    void req.call(el).catch(() => {});
+                  }
+                }}
+              >
+                Continue Coding →
+              </Link>
             </Button>
           </div>
         );

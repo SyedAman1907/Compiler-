@@ -85,12 +85,30 @@ export function ProblemDetails() {
                   <p className="text-sm text-muted-foreground mb-2">Sample test cases are visible. Hidden cases are evaluated on submit.</p>
                   <div className="flex gap-2">
                     <Button className="flex-1" asChild>
-                      <Link to={`/problems/${problemId}/compiler`}>
+                      <Link
+                        to={`/problems/${problemId}/compiler`}
+                        onClick={(e) => {
+                          const el = document.documentElement;
+                          const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
+                          if (req) {
+                            void req.call(el).catch(() => {});
+                          }
+                        }}
+                      >
                         <Terminal className="mr-2 h-4 w-4" /> Open in Compiler
                       </Link>
                     </Button>
                     <Button className="flex-1" asChild>
-                      <Link to={`/problems/${problemId}/compiler`}>
+                      <Link
+                        to={`/problems/${problemId}/compiler`}
+                        onClick={(e) => {
+                          const el = document.documentElement;
+                          const req = el.requestFullscreen || (el as any).webkitRequestFullscreen || (el as any).msRequestFullscreen;
+                          if (req) {
+                            void req.call(el).catch(() => {});
+                          }
+                        }}
+                      >
                         <Code className="mr-2 h-4 w-4" /> Write Solution
                       </Link>
                     </Button>
