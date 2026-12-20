@@ -49,6 +49,8 @@ interface E2bInteractiveSession {
   exitCode: number | null;
   startedAt: number;
   timeoutTimer: NodeJS.Timeout;
+  finalized: boolean;
+  socketIds: Set<string>;
 }
 
 const activeSessions = new Map<string, E2bInteractiveSession>();
@@ -289,6 +291,8 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
         outputBytes: 0,
         exitCode: null,
         startedAt: Date.now(),
+        finalized: false,
+        socketIds: new Set(),
         timeoutTimer: setTimeout(() => {
           void this.terminateSession(sessionId, "TIMED_OUT");
         }, timeoutMs),
@@ -300,11 +304,14 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
       const pushChunk = (stream: "stdout" | "stderr", rawText: string) => {
         if (!rawText) return;
         const exitMatch = rawText.match(/__RGMCSE_EXIT__:(-?\d+)/);
-        if (exitMatch) {
+        if (exitMatch && session.status === "RUNNING") {
           const parsedCode = Number(exitMatch[1]);
           if (Number.isFinite(parsedCode)) {
             session.exitCode = parsedCode;
           }
+          // The program has finished (exit marker emitted). Finalize promptly
+          // instead of waiting for the interactive shell to exit.
+          void this.finalizeSession(sessionId);
         }
         // Strip E2B shell banner, prompt, internal cd/run command echo, exit marker, and logout noise
         let text = rawText
@@ -349,62 +356,20 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
       await sandbox.pty.sendInput(
         pty.pid,
         Buffer.from(
-          `stty -echo 2>/dev/null; cd /home/user && ${runCmd}; rc=$?; printf "\\n__RGMCSE_EXIT__:%d\\n" "$rc"; exit $rc\n`,
+          // Deliberately do NOT exit the shell: `exit $rc` produces a "logout"
+          // banner and couples session lifetime to shell exit. The completion
+          // is detected deterministically via the __RGMCSE_EXIT__ marker above.
+          `stty -echo 2>/dev/null; cd /home/user && ${runCmd}; printf "\\n__RGMCSE_EXIT__:%d\\n" "$?"\n`,
           "utf8"
         )
       );
 
-      pty.wait?.()
-        .then(async (res: any) => {
-          if (session.exitCode === null) {
-            session.exitCode = typeof res?.exitCode === "number" ? res.exitCode : 0;
-          }
-          if (session.status === "RUNNING") {
-            session.status = session.exitCode === 0 ? "COMPLETED" : "RUNTIME_ERROR";
-          }
-          if (session.status === "COMPLETED") totalCompletedSessions += 1;
-          else totalFailedSessions += 1;
-          const duration = Date.now() - session.startedAt;
-          totalDurationMs += duration;
-
-          // Retrieve generated PNG/JPEG artifacts securely (<= 2MB each, up to 3)
-          const artifacts: Array<{ filename: string; mimeType: string; base64: string }> = [];
-          try {
-            const files = await sandbox.files.list("/home/user");
-            const imgFiles = (files || [])
-              .filter((f: any) => /\.(png|jpe?g)$/i.test(f?.name || ""))
-              .slice(0, 3);
-            for (const f of imgFiles) {
-              const bytes = await sandbox.files.read(`/home/user/${f.name}`, { format: "bytes" });
-              if (bytes && bytes.length <= 2_000_000) {
-                artifacts.push({
-                  filename: f.name,
-                  mimeType: /\.png$/i.test(f.name) ? "image/png" : "image/jpeg",
-                  base64: Buffer.from(bytes).toString("base64"),
-                });
-              }
-            }
-          } catch {}
-
-          socketIoRef?.to(`compiler:session:${sessionId}`).emit("compiler:exit", {
-            sessionId,
-            status: session.status,
-            exitCode: session.exitCode,
-            executionTimeMs: duration,
-            artifacts,
-          });
-        })
-        .catch(() => {
-          if (session.status === "RUNNING") {
-            session.status = "RUNTIME_ERROR";
-            totalFailedSessions += 1;
-          }
-        })
-        .finally(() => {
-          setTimeout(() => {
-            void this.terminateSession(sessionId, session.status);
-          }, 15_000).unref?.();
-        });
+      // Fallback safety net: if the exit marker is never observed (e.g. the
+      // shell fails before running the program), finalize once the execution
+      // timeout fires so the client is never left stuck in RUNNING.
+      pty.wait?.().catch(() => {
+        // Shell is intentionally kept alive; ignore wait rejection/resolution.
+      });
 
       return {
         sessionId,
@@ -463,6 +428,93 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
     const safeCols = Math.max(20, Math.min(240, Math.round(cols || 120)));
     const safeRows = Math.max(8, Math.min(80, Math.round(rows || 32)));
     await session.sandbox.pty.resize?.(session.ptyHandle.pid, { cols: safeCols, rows: safeRows }).catch(() => undefined);
+  }
+
+  /**
+   * Finalize a running interactive session: record exit code/status, emit the
+   * exit event to the client, and schedule sandbox cleanup. Idempotent.
+   */
+  async finalizeSession(sessionId: string) {
+    const session = activeSessions.get(sessionId);
+    if (!session || session.finalized) return;
+    session.finalized = true;
+    clearTimeout(session.timeoutTimer);
+
+    if (session.exitCode === null) {
+      session.exitCode = 0;
+    }
+    if (session.status === "RUNNING") {
+      session.status = session.exitCode === 0 ? "COMPLETED" : "RUNTIME_ERROR";
+    }
+    if (session.status === "COMPLETED") totalCompletedSessions += 1;
+    else totalFailedSessions += 1;
+    const duration = Date.now() - session.startedAt;
+    totalDurationMs += duration;
+
+    // Retrieve generated PNG/JPEG artifacts securely (<= 2MB each, up to 3).
+    const artifacts: Array<{ filename: string; mimeType: string; base64: string }> = [];
+    try {
+      const files = await session.sandbox.files.list("/home/user");
+      const imgFiles = (files || [])
+        .filter((f: any) => /\.(png|jpe?g)$/i.test(f?.name || ""))
+        .slice(0, 3);
+      for (const f of imgFiles) {
+        const bytes = await session.sandbox.files.read(`/home/user/${f.name}`, { format: "bytes" });
+        if (bytes && bytes.length <= 2_000_000) {
+          artifacts.push({
+            filename: f.name,
+            mimeType: /\.png$/i.test(f.name) ? "image/png" : "image/jpeg",
+            base64: Buffer.from(bytes).toString("base64"),
+          });
+        }
+      }
+    } catch {}
+
+    socketIoRef?.to(`compiler:session:${sessionId}`).emit("compiler:exit", {
+      sessionId,
+      status: session.status,
+      exitCode: session.exitCode,
+      executionTimeMs: duration,
+      artifacts,
+    });
+
+    // Give the client a moment to flush the exit event, then destroy the sandbox.
+    setTimeout(() => {
+      void this.terminateSession(sessionId, session.status);
+    }, 1_500).unref?.();
+  }
+
+  trackSocket(sessionId: string, socketId: string) {
+    const session = activeSessions.get(sessionId);
+    if (session) {
+      session.socketIds.add(socketId);
+    }
+  }
+
+  untrackSocket(sessionId: string, socketId: string) {
+    const session = activeSessions.get(sessionId);
+    if (session) {
+      session.socketIds.delete(socketId);
+      if (session.socketIds.size === 0 && session.status === "RUNNING") {
+        // Client disconnected with no other subscribers: clean up the sandbox
+        // so abandoned E2B sessions do not linger.
+        void this.terminateSession(sessionId, "STOPPED");
+      }
+    }
+  }
+
+  /**
+   * Called when a Socket.IO socket disconnects. Removes the socket from every
+   * session it subscribed to and terminates any session that no longer has
+   * subscribers, preventing abandoned E2B sandboxes.
+   */
+  socketDisconnected(socketId: string) {
+    for (const [sessionId, session] of activeSessions) {
+      session.socketIds.delete(socketId);
+      if (session.socketIds.size === 0 && session.status === "RUNNING") {
+        void this.terminateSession(sessionId, "STOPPED");
+      }
+    }
   }
 
   getMetrics() {

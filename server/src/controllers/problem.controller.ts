@@ -103,7 +103,7 @@ export async function getProblemForStudent(req: Request, res: Response, next: Ne
           category: q.subject?.name || "Laboratory",
           subjectCode: q.subject?.code || null,
           subjectName: q.subject?.name || null,
-          starterCode: (q as any).starterCode || {},
+          // starterCode/reference solutions are never returned to students.
           testCases: publicTestCases,
           isPublished: q.isPublished,
         },

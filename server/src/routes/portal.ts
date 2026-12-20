@@ -75,7 +75,8 @@ router.get("/student/ml-rote-question", authorize("STUDENT"), getMlRoteQuestionH
 router.get("/student/lab-programs", authorize("STUDENT"), async (req: any, res, next) => {
   try {
     const subjectCode = (req.query.subjectCode as string) || undefined;
-    const data = await listLabPrograms({ subjectCode, includeDrafts: false });
+    // Student view: hide hidden test cases and expected outputs.
+    const data = await listLabPrograms({ subjectCode, includeDrafts: false, studentView: true });
     res.json({ success: true, data });
   } catch (err) {
     next(err);

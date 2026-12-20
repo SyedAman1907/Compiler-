@@ -165,6 +165,7 @@ export function socketHandler(io: IOServer): void {
         return;
       }
       socket.join(`compiler:session:${sessionId}`);
+      e2bCompiler.trackSocket(sessionId, socket.id);
       if (cursor >= 0) {
         try {
           const replay = e2bCompiler.getSessionOutput(sessionId, user.id, cursor);
@@ -219,12 +220,19 @@ export function socketHandler(io: IOServer): void {
 
     socket.on("compiler:leave", (sessionId: string) => {
       if (typeof sessionId === "string" && sessionId.trim()) {
-        socket.leave(`compiler:session:${sessionId.trim()}`);
+        const sid = sessionId.trim();
+        socket.leave(`compiler:session:${sid}`);
+        e2bCompiler.untrackSocket(sid, socket.id);
       }
     });
 
     socket.on("disconnect", () => {
       logger.info("[Socket] Disconnected", { userId: user?.id, socketId: socket.id });
+      // Clean up any E2B interactive sessions owned by this socket that have
+      // no remaining subscribers, so abandoned sandboxes are not left running.
+      try {
+        e2bCompiler.socketDisconnected(socket.id);
+      } catch {}
     });
 
     socket.on("error", (err) => {

@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   Expand,
+  Maximize,
   Moon,
   Play,
   RefreshCw,
@@ -230,6 +231,17 @@ export function CompilerWorkspacePage() {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const dragModeRef = useRef<"horizontal" | "vertical" | null>(null);
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
+  const terminalInputElRef = useRef<HTMLInputElement | null>(null);
+  // Tracks how many characters of server output have been rendered, so the
+  // Socket.IO stream and the polling fallback never append the same text twice.
+  const renderedOutputRef = useRef<number>(0);
+  // Prevents overlapping polls while a session is active.
+  const pollingActiveRef = useRef<boolean>(false);
+  const socketConnectedRef = useRef<boolean>(false);
+  // Buffers xterm keystrokes into complete lines before sending to the running
+  // process (programs read line-by-line; sending every keystroke + "\n" breaks
+  // scanf/input() style programs).
+  const xtermLineBufferRef = useRef<string>("");
 
   const compilerStatus = useCompilerStatus();
 
@@ -314,6 +326,14 @@ export function CompilerWorkspacePage() {
     setExecState("Ready");
   }, [problemId]);
 
+  // Auto-focus the runtime input field when a session is running so the
+  // student can type immediately without clicking the field.
+  useEffect(() => {
+    if (running && compilerStatus.interactiveSupported && terminalInputElRef.current) {
+      terminalInputElRef.current.focus();
+    }
+  }, [running, compilerStatus.interactiveSupported]);
+
   const handleLanguageChange = useCallback(
     (nextLang: string) => {
       if (nextLang === language) return;
@@ -384,9 +404,28 @@ export function CompilerWorkspacePage() {
       window.clearTimeout(pollTimerRef.current);
       pollTimerRef.current = null;
     }
+    pollingActiveRef.current = false;
   }, []);
 
   useEffect(() => () => stopPolling(), [stopPolling]);
+
+  // Append only the portion of server output not yet rendered. Keeps the
+  // Socket.IO stream and the polling fallback from duplicating text.
+  const appendServerOutput = useCallback(
+    (text: string) => {
+      if (!text) return;
+      const prev = renderedOutputRef.current;
+      if (text.length <= prev) return;
+      const delta = text.slice(prev);
+      renderedOutputRef.current = text.length;
+      setConsoleText((p) => p + delta);
+    },
+    []
+  );
+
+  const resetRenderedOutput = useCallback(() => {
+    renderedOutputRef.current = 0;
+  }, []);
 
   const handleRun = useCallback(async (overrideStdin?: string) => {
     // Mandatory fullscreen enforcement
@@ -411,6 +450,7 @@ export function CompilerWorkspacePage() {
     setConsoleText("");
     setExecError(null);
     setExecResult(null);
+    resetRenderedOutput();
 
     const finalizeRun = (d: any, initialText = "") => {
       stopPolling();
@@ -517,54 +557,89 @@ export function CompilerWorkspacePage() {
       let cursor = Number(data?.nextCursor ?? data?.chunks?.length ?? 0);
       let consecutiveErrors = 0;
 
-      // Real-time Socket.IO streaming (with polling fallback)
+      // Real-time Socket.IO streaming (primary), polling (fallback only when
+      // the socket is unavailable). Running both simultaneously caused duplicate
+      // output; we now stream through one channel at a time.
       const accessToken = useAuthStore.getState().token || undefined;
       const sock = accessToken ? getSocket(accessToken) : null;
+
       const onSockOutput = (ev: any) => {
         if (ev?.sessionId !== sid || !ev?.chunk) return;
         if (typeof ev.chunk.seq === "number" && ev.chunk.seq < cursor) return;
         cursor = Math.max(cursor, (ev.chunk.seq ?? cursor) + 1);
-        setConsoleText((prev) => prev + String(ev.chunk.text || ""));
+        appendServerOutput(String(ev.chunk.text || ""));
       };
       const onSockExit = (ev: any) => {
         if (ev?.sessionId !== sid) return;
         sock?.off("compiler:output", onSockOutput);
         sock?.off("compiler:exit", onSockExit);
+        sock?.off("disconnect", onSockDisconnect);
+        socketConnectedRef.current = false;
         finalizeRun({ ...ev, chunks: [] });
       };
-      if (sock) {
+      const onSockDisconnect = () => {
+        socketConnectedRef.current = false;
+        // If the socket drops mid-execution, fall back to polling so the
+        // session does not stall and the client is not left in RUNNING.
+        if (interactiveIdRef.current === sid) {
+          scheduleNextPoll();
+        }
+      };
+      const startSocketStreaming = () => {
+        if (!sock) return;
+        socketConnectedRef.current = true;
         sock.on("compiler:output", onSockOutput);
         sock.on("compiler:exit", onSockExit);
+        sock.on("disconnect", onSockDisconnect);
         sock.emit("compiler:join", { sessionId: sid, cursor });
+      };
+      const stopSocketStreaming = () => {
+        socketConnectedRef.current = false;
+        if (!sock) return;
+        sock.off("compiler:output", onSockOutput);
+        sock.off("compiler:exit", onSockExit);
+        sock.off("disconnect", onSockDisconnect);
+      };
+
+      let socketStarted = false;
+      if (sock) {
+        startSocketStreaming();
+        socketStarted = true;
       }
 
       const scheduleNextPoll = () => {
-        if (!interactiveIdRef.current) return;
+        if (!interactiveIdRef.current || pollingActiveRef.current || socketConnectedRef.current) return;
         pollTimerRef.current = window.setTimeout(async () => {
           const activeSid = interactiveIdRef.current;
           if (!activeSid) return;
+          pollingActiveRef.current = true;
           try {
             const outRes = await api.get(`/compiler/interactive/${activeSid}/output?cursor=${cursor}`);
             const d = outRes.data?.data;
             consecutiveErrors = 0;
             if (!d) {
+              pollingActiveRef.current = false;
               scheduleNextPoll();
               return;
             }
             if (Array.isArray(d.chunks) && d.chunks.length > 0) {
               const added = d.chunks.map((c: any) => c.text).join("");
-              setConsoleText((prev) => prev + added);
+              appendServerOutput(added);
               cursor = d.nextCursor;
             }
             if (d.status !== "RUNNING" && d.status !== "COMPILING") {
+              pollingActiveRef.current = false;
               finalizeRun({ ...d, chunks: [] });
               return;
             }
+            pollingActiveRef.current = false;
             scheduleNextPoll();
           } catch (pollErr: any) {
+            pollingActiveRef.current = false;
             consecutiveErrors += 1;
             if (consecutiveErrors >= 3 || pollErr?.response?.status === 403 || pollErr?.response?.status === 404) {
               stopPolling();
+              stopSocketStreaming();
               interactiveIdRef.current = null;
               setRunning(false);
               setExecState("Infrastructure Error");
@@ -579,7 +654,10 @@ export function CompilerWorkspacePage() {
         }, 500);
       };
 
-      scheduleNextPoll();
+      // Only poll when there is no live Socket.IO stream.
+      if (!socketStarted) {
+        scheduleNextPoll();
+      }
     } catch (err: any) {
       setRunning(false);
       if (err?.response?.status === 503) {
@@ -592,20 +670,37 @@ export function CompilerWorkspacePage() {
     }
   }, [running, submitting, isSuspended, compilerStatus.canExecute, language, code, batchStdin, stopPolling]);
 
-  const handleSendTerminalInput = useCallback(
-    async (eof = false) => {
+  // Send runtime input to the live E2B process. Prefers the Socket.IO stream
+  // (lower latency) and falls back to the REST endpoint. `text` must be a
+  // complete line ending with "\n" (or empty for EOF). This only SENDS; echoing
+  // to the console is handled by the caller to avoid duplicating xterm echo.
+  const sendInputToSession = useCallback(
+    async (text: string, eof = false) => {
       const sid = interactiveIdRef.current;
       if (!sid || !running) return;
-      const line = terminalInput + (eof ? "" : "\n");
-      setConsoleText((prev) => prev + line);
-      setTerminalInput("");
+      const accessToken = useAuthStore.getState().token || undefined;
+      const sock = accessToken ? getSocket(accessToken) : null;
       try {
-        await api.post(`/compiler/interactive/${sid}/stdin`, { input: line, eof });
+        if (sock?.connected) {
+          sock.emit("compiler:stdin", { sessionId: sid, input: text, eof });
+        } else {
+          await api.post(`/compiler/interactive/${sid}/stdin`, { input: text, eof });
+        }
       } catch {
         toast.error("Failed to send input to running program");
       }
     },
-    [running, terminalInput]
+    [running]
+  );
+
+  const handleSendTerminalInput = useCallback(
+    async (eof = false) => {
+      const line = terminalInput + (eof ? "" : "\n");
+      setConsoleText((p) => p + line);
+      setTerminalInput("");
+      await sendInputToSession(line, eof);
+    },
+    [terminalInput, sendInputToSession]
   );
 
   const handleStop = useCallback(async () => {
@@ -869,6 +964,17 @@ export function CompilerWorkspacePage() {
             title="Reset code"
           >
             <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={enterFullscreen}
+            disabled={isBrowserFullscreen || running || submitting || isSuspended}
+            className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF6D24]"
+            style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+            title="Enter Fullscreen"
+          >
+            <Maximize className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Fullscreen</span>
           </button>
           <button
             type="button"
@@ -1155,14 +1261,28 @@ export function CompilerWorkspacePage() {
                           interactiveActive={running && compilerStatus.interactiveSupported}
                           themeMode={themeMode}
                           onSendData={(chunk) => {
-                            const sid = interactiveIdRef.current;
-                            if (!sid || !running) return;
-                            const accessToken = useAuthStore.getState().token || undefined;
-                            const sock = accessToken ? getSocket(accessToken) : null;
-                            if (sock?.connected) {
-                              sock.emit("compiler:stdin", { sessionId: sid, input: chunk, eof: chunk === "\x04" });
-                            } else {
-                              void api.post(`/compiler/interactive/${sid}/stdin`, { input: chunk, eof: chunk === "\x04" });
+                            if (!running) return;
+                            const data = String(chunk);
+                            // EOF (Ctrl+D): flush any buffered line, then signal EOF.
+                            if (data === "\x04") {
+                              if (xtermLineBufferRef.current) {
+                                setConsoleText((p) => p + xtermLineBufferRef.current);
+                                xtermLineBufferRef.current = "";
+                              }
+                              void sendInputToSession("", true);
+                              return;
+                            }
+                            // Echo the keystroke immediately so the student sees
+                            // their typing (PTY runs with echo disabled).
+                            setConsoleText((p) => p + data);
+                            xtermLineBufferRef.current += data;
+                            if (data.includes("\n") || data.includes("\r")) {
+                              const line = xtermLineBufferRef.current
+                                .replace(/\r\n/g, "\n")
+                                .replace(/\r/g, "\n");
+                              xtermLineBufferRef.current = "";
+                              // Line is already echoed above; just deliver it.
+                              void sendInputToSession(line, false);
                             }
                           }}
                           onResize={(cols, rows) => {
@@ -1186,6 +1306,7 @@ export function CompilerWorkspacePage() {
                       >
                         <Terminal className="h-3.5 w-3.5 text-[#FF6D24] shrink-0" />
                         <input
+                          ref={terminalInputElRef}
                           autoFocus
                           value={terminalInput}
                           onChange={(e) => setTerminalInput(e.target.value)}

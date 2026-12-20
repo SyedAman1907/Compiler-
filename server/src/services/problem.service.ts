@@ -145,7 +145,6 @@ export async function getProblemForStudent(problemId: string) {
       marks: true,
       isPublished: true,
       problemTagRelations: { include: { tag: true } },
-      starterCode: { select: { language: true, code: true } },
       testCases: {
         where: { isHidden: false },
         select: { id: true, input: true, expectedOutput: true, isSample: true, scoreWeight: true, orderIndex: true },
@@ -153,7 +152,11 @@ export async function getProblemForStudent(problemId: string) {
     },
   });
   if (!problem) throw new ApiError("Problem not found", 404);
-  return problem;
+  // Defensive: never return starter/reference code to students even if the
+  // select above is changed later. Faculty/HOD reference solutions remain
+  // available via the authorized getProblemFull endpoint only.
+  const { starterCode: _stripped, ...studentSafe } = problem as any;
+  return studentSafe;
 }
 
 export async function getProblemFull(problemId: string, userRole: string) {

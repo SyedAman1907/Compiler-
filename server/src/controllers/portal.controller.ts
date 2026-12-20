@@ -820,7 +820,7 @@ export async function getMlRoteQuestionHandler(req: AuthRequest, res: Response, 
         evaluationTolerance: true,
         maxTimeLimit: true,
         maxMemoryLimit: true,
-        starterCode: true,
+        // starterCode/reference solutions are never returned to students.
         subject: { select: { id: true, code: true, name: true } },
         testCases: {
           where: { isHidden: false },
@@ -859,7 +859,7 @@ export async function getMlRoteQuestionHandler(req: AuthRequest, res: Response, 
         category: problem.subject?.name || "Machine Learning Lab",
         subjectCode: problem.subject?.code || "ML",
         subjectName: problem.subject?.name || "Machine Learning Lab",
-        starterCode: problem.starterCode || {},
+        // starterCode/reference solutions are never returned to students.
         testCases: publicTestCases,
         isPublished: problem.isPublished,
         totalTestCases: problem.testCases.length,

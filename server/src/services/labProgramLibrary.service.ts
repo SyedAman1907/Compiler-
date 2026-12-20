@@ -329,6 +329,7 @@ export async function ensureDraftLabSubjectsAndPrograms(): Promise<void> {
 export async function listLabPrograms(opts: {
   subjectCode?: string;
   includeDrafts?: boolean;
+  studentView?: boolean;
 }) {
   await ensureDraftLabSubjectsAndPrograms();
 
@@ -357,36 +358,52 @@ export async function listLabPrograms(opts: {
     orderBy: [{ createdAt: "asc" }, { title: "asc" }],
   });
 
-  return rows.map((q) => ({
-    id: q.id,
-    title: q.title,
-    slug: q.slug,
-    description: q.description,
-    inputFormat: q.inputFormat,
-    outputFormat: q.outputFormat,
-    constraints: q.constraints,
-    difficulty: q.difficulty,
-    marks: Number(q.maxMarks ?? q.marks),
-    maxMarks: Number(q.maxMarks ?? q.marks),
-    supportedLanguages: q.supportedLanguages,
-    evaluationMethod: q.evaluationMethod,
-    evaluationTolerance: q.evaluationTolerance,
-    testCases: q.testCases.map((tc) => ({
-      id: tc.id,
-      input: tc.input,
-      expectedOutput: tc.expectedOutput,
-      isHidden: tc.isHidden,
-      isSample: tc.isSample,
-      marks: Number(tc.marks) || tc.scoreWeight,
-      orderIndex: tc.orderIndex,
-    })),
-    isPublished: q.isPublished,
-    isApproved: q.isApproved,
-    subjectCode: q.subject?.code || "GENERAL",
-    subjectName: q.subject?.name || "General",
-    language: q.subject?.code === "ML" ? "PYTHON" : "C",
-    createdAt: q.createdAt,
-  }));
+  const studentView = Boolean(opts.studentView);
+  return rows.map((q) => {
+    const testCases = studentView
+      ? q.testCases
+          .filter((tc) => !tc.isHidden)
+          .map((tc) => ({
+            id: tc.id,
+            input: tc.input,
+            // expectedOutput is never returned to students.
+            isHidden: tc.isHidden,
+            isSample: tc.isSample,
+            marks: Number(tc.marks) || tc.scoreWeight,
+            orderIndex: tc.orderIndex,
+          }))
+      : q.testCases.map((tc) => ({
+          id: tc.id,
+          input: tc.input,
+          expectedOutput: tc.expectedOutput,
+          isHidden: tc.isHidden,
+          isSample: tc.isSample,
+          marks: Number(tc.marks) || tc.scoreWeight,
+          orderIndex: tc.orderIndex,
+        }));
+    return {
+      id: q.id,
+      title: q.title,
+      slug: q.slug,
+      description: q.description,
+      inputFormat: q.inputFormat,
+      outputFormat: q.outputFormat,
+      constraints: q.constraints,
+      difficulty: q.difficulty,
+      marks: Number(q.maxMarks ?? q.marks),
+      maxMarks: Number(q.maxMarks ?? q.marks),
+      supportedLanguages: q.supportedLanguages,
+      evaluationMethod: q.evaluationMethod,
+      evaluationTolerance: q.evaluationTolerance,
+      testCases,
+      isPublished: q.isPublished,
+      isApproved: q.isApproved,
+      subjectCode: q.subject?.code || "GENERAL",
+      subjectName: q.subject?.name || "General",
+      language: q.subject?.code === "ML" ? "PYTHON" : "C",
+      createdAt: q.createdAt,
+    };
+  });
 }
 
 export interface LabTestCaseInput {
