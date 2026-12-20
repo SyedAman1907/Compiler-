@@ -20,9 +20,9 @@ export function AdminViolations() {
   const [statusFilter, setStatusFilter] = useState("");
 
   const [policy, setPolicy] = useState({
-    practiceMaxViolations: 3,
-    labMaxViolations: 3,
-    contestMaxViolations: 3,
+    practiceMaxViolations: 1,
+    labMaxViolations: 1,
+    contestMaxViolations: 1,
     suspensionDurationHours: 24,
     gracePeriodSeconds: 3,
     practiceStrictEnabled: false,
@@ -149,8 +149,8 @@ export function AdminViolations() {
           <span className="text-[10px] text-muted-foreground">
             Authoritative values are persisted in PostgreSQL and consumed by the HOD portal, Faculty portal,
             student compiler, practice/lab/contest workspaces, backend middleware, Socket.IO authorization,
-            and violation reporting. Default maximum: 3 violations (1st warning, 2nd final warning, 3rd automatic
-            submission). Fullscreen and workspace maximization are always disabled; internal navigation never
+            and violation reporting. Default maximum: 1 violation per assessment session. Fullscreen and workspace
+            maximization are always disabled; internal navigation never
             counts as a violation.
           </span>
         </CardHeader>
@@ -163,7 +163,7 @@ export function AdminViolations() {
                 min={1}
                 max={5}
                 value={policy.practiceMaxViolations}
-                onChange={(e) => setPolicy((p) => ({ ...p, practiceMaxViolations: Number(e.target.value) || 3 }))}
+                onChange={(e) => setPolicy((p) => ({ ...p, practiceMaxViolations: Number(e.target.value) || 1 }))}
               />
             </div>
             <div>
@@ -173,7 +173,7 @@ export function AdminViolations() {
                 min={1}
                 max={5}
                 value={policy.labMaxViolations}
-                onChange={(e) => setPolicy((p) => ({ ...p, labMaxViolations: Number(e.target.value) || 3 }))}
+                onChange={(e) => setPolicy((p) => ({ ...p, labMaxViolations: Number(e.target.value) || 1 }))}
               />
             </div>
             <div>
@@ -183,7 +183,7 @@ export function AdminViolations() {
                 min={1}
                 max={5}
                 value={policy.contestMaxViolations}
-                onChange={(e) => setPolicy((p) => ({ ...p, contestMaxViolations: Number(e.target.value) || 3 }))}
+                onChange={(e) => setPolicy((p) => ({ ...p, contestMaxViolations: Number(e.target.value) || 1 }))}
               />
             </div>
             <div>
