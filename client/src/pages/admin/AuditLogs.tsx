@@ -9,7 +9,6 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, Filter, Search, Clock, Users, Download } from "lucide-react";
-import { DatePicker } from "@/components/ui/date-input";
 import { Separator } from "@/components/ui/separator";
 
 export function AuditLogs() {

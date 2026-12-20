@@ -1176,23 +1176,33 @@ export function CompilerWorkspacePage() {
                       </Suspense>
                     </div>
                     {running && compilerStatus.interactiveSupported && (
-                      <div className="flex items-center justify-between gap-2 border-t pt-1.5" style={{ borderColor: palette.border }}>
-                        <span className="text-[11px]" style={{ color: palette.muted }}>
-                          Type directly in the terminal above (Enter to submit, Ctrl+D for EOF).
-                        </span>
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleSendTerminalInput(false);
+                        }}
+                        className="flex items-center gap-2 border-t pt-1.5"
+                        style={{ borderColor: palette.border }}
+                      >
+                        <Terminal className="h-3.5 w-3.5 text-[#FF6D24] shrink-0" />
+                        <input
+                          autoFocus
+                          value={terminalInput}
+                          onChange={(e) => setTerminalInput(e.target.value)}
+                          placeholder="Enter runtime input and press Enter..."
+                          className="flex-1 rounded border bg-transparent px-2 py-1 font-mono text-xs outline-none focus:border-[#FF6D24]"
+                          style={{ borderColor: palette.border }}
+                        />
                         <button
                           type="button"
-                          onClick={() => {
-                            const sid = interactiveIdRef.current;
-                            if (!sid) return;
-                            void api.post(`/compiler/interactive/${sid}/stdin`, { input: "", eof: true });
-                          }}
-                          className="rounded border px-2 py-0.5 text-[11px]"
+                          onClick={() => void handleSendTerminalInput(true)}
+                          className="rounded border px-2 py-1 text-[11px]"
                           style={{ borderColor: palette.border }}
+                          title="Send EOF (Ctrl+D)"
                         >
-                          Send EOF
+                          EOF
                         </button>
-                      </div>
+                      </form>
                     )}
                     {!compilerStatus.interactiveSupported && !running && (
                       <div className="flex items-center justify-end gap-2 border-t pt-1.5" style={{ borderColor: palette.border }}>
