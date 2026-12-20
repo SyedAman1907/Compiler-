@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { BookOpen, CheckCircle2, Circle, Clock, Code2, Terminal } from "lucide-react";
+import { BookOpen, CheckCircle2, Circle, Clock, Code2, Star, Terminal } from "lucide-react";
 import { api } from "@/services/api";
 import { SearchField } from "@/components/ui/search-field";
 import { DataTable, type Column } from "@/components/tables/DataTable";
@@ -121,12 +121,24 @@ export function PracticeProblemsPage() {
       header: "Solve",
       className: "text-right",
       render: (p) => (
-        <Button asChild variant="outline" size="sm">
-          <Link to={`/student/compiler?problemId=${p.id}`}>
-            <Code2 className="h-3.5 w-3.5 mr-1.5" />
-            {p.userStatus === "SOLVED" ? "Review" : p.userStatus === "ATTEMPTED" ? "Continue" : "Solve"}
-          </Link>
-        </Button>
+        <>
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/student/compiler?problemId=${p.id}`}>
+              <Code2 className="h-3.5 w-3.5 mr-1.5" />
+              {p.userStatus === "SOLVED" ? "Review" : p.userStatus === "ATTEMPTED" ? "Continue" : "Solve"}
+            </Link>
+          </Button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              void api.post(`/practice/${p.id}/bookmark`);
+            }}
+            className="h-8 w-8 rounded border border-input hover:bg-accent p-0"
+            aria-label={p.bookmarked ? "Remove bookmark" : "Bookmark"}
+          >
+            <Star className={p.bookmarked ? "h-3.5 w-3.5 fill-yellow-400" : "h-3.5 w-3.5 text-muted-foreground"} />
+          </button>
+        </>
       ),
     },
   ];

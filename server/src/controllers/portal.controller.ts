@@ -2,7 +2,9 @@ import { Response, NextFunction } from "express";
 import { AuthRequest } from "../middleware/auth";
 import {
   getStudentDashboard,
+  getStudentActivityHeatmap,
   getStudentAttendanceAndMarks,
+  togglePracticeBookmark,
   getFacultyDashboard,
   getFacultyStudents,
   getHodDashboard,
@@ -69,6 +71,17 @@ import {
 export async function studentDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const data = await getStudentDashboard(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function studentActivityHeatmapHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const userId = req.user!.id;
+    const year = req.query.year ? Number(req.query.year) : new Date().getFullYear();
+    const data = await getStudentActivityHeatmap(userId, year);
     res.json({ success: true, data });
   } catch (err) {
     next(err);
@@ -334,6 +347,18 @@ export async function revokeFacultySessionsHandler(req: AuthRequest, res: Respon
 export async function studentLabRecordsHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const data = await syncStudentLabCompletions(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function togglePracticeBookmarkHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const userId = req.user!.id;
+    const problemId = req.params.problemId;
+    if (!problemId) throw new ApiError("Problem ID is required", 400);
+    const data = await togglePracticeBookmark(userId, problemId);
     res.json({ success: true, data });
   } catch (err) {
     next(err);

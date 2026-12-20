@@ -18,6 +18,7 @@ import { DashboardSkeleton } from "@/components/skeletons/Skeletons";
 import { EmptyState, ErrorState } from "@/components/feedback/States";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
+import { ActivityHeatmap } from "@/components/ActivityHeatmap";
 
 export function StudentDashboardPage() {
   const { data, isLoading, isError, refetch } = useQuery({
@@ -143,6 +144,11 @@ export function StudentDashboardPage() {
           </div>
         );
       })()}
+
+      {/* Activity Heatmap */}
+      <div className="lg:col-span-1 rounded-md border border-border bg-card p-4">
+        <ActivityHeatmap className="w-full" />
+      </div>
 
       {/* Assigned Laboratories & Faculty */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

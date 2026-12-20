@@ -22,6 +22,124 @@ export async function getStudentDashboard(userId: string) {
   return cacheAside(`student:dashboard:${userId}`, 20, () => _getStudentDashboard(userId));
 }
 
+export async function togglePracticeBookmark(userId: string, problemId: string) {
+  const studentProfile = await prisma.studentProfile.findUnique({
+    where: { userId },
+    select: { id: true },
+  });
+  if (!studentProfile) throw new ApiError("Student profile not found", 404);
+
+  const existing = await prisma.practiceProgress.findUnique({
+    where: {
+      studentId_problemId: { studentId: studentProfile.id, problemId },
+    },
+  });
+
+  if (existing) {
+    // Toggle: if bookmarked, remove; otherwise bookmark
+    if (existing.bookmarked) {
+      const updated = await prisma.practiceProgress.update({
+        where: { id: existing.id },
+        data: { bookmarked: false },
+      });
+      return { bookmarked: false };
+    }
+    const updated = await prisma.practiceProgress.update({
+      where: { id: existing.id },
+      data: { bookmarked: true },
+    });
+    return { bookmarked: true };
+  }
+
+  // Create new bookmarked entry
+  const problem = await prisma.question.findUnique({
+    where: { id: problemId },
+    select: { id: true, title: true, difficulty: true },
+  });
+  if (!problem) throw new ApiError("Question not found", 404);
+
+  const created = await prisma.practiceProgress.create({
+    data: {
+      studentId: studentProfile.id,
+      problemId,
+      topic: problem.title || "Practice",
+      difficulty: problem.difficulty || "MEDIUM",
+      status: "NOT_STARTED",
+      bookmarked: true,
+    },
+  });
+  return { bookmarked: true };
+}
+
+/**
+ * Returns daily submission counts for the past year (365/366 days) in Asia/Kolkata timezone.
+ * Used for the activity heatmap (LeetCode-style contribution calendar).
+ * Only counts ACCEPTED submissions to avoid counting Run button clicks or infrastructure failures.
+ */
+export async function getStudentActivityHeatmap(userId: string, year: number) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, studentProfile: { select: { id: true } } },
+  });
+  if (!user) throw new ApiError("User not found", 404);
+
+  // Determine the start and end of the requested year in Asia/Kolkata
+  const yearStart = new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0));
+  const yearEnd = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
+
+  // Fetch all ACCEPTED submissions for this student in the year
+  const submissions = await prisma.submission.findMany({
+    where: {
+      userId,
+      status: "ACCEPTED",
+      submittedAt: { gte: yearStart, lte: yearEnd },
+    },
+    select: { submittedAt: true },
+  });
+
+  // Aggregate by day (Asia/Kolkata date)
+  const dailyCounts: Record<string, number> = {};
+  for (const sub of submissions) {
+    // Convert to Asia/Kolkata date string (YYYY-MM-DD)
+    const d = new Date(sub.submittedAt);
+    const kolkataStr = d.toLocaleString("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    // en-CA format: YYYY-MM-DD
+    dailyCounts[kolkataStr] = (dailyCounts[kolkataStr] || 0) + 1;
+  }
+
+  // Build daily array for every day of the year
+  const days: Array<{ date: string; count: number }> = [];
+  const current = new Date(Date.UTC(year, 0, 1, 0, 0, 0, 0));
+  const end = new Date(Date.UTC(year, 11, 31, 23, 59, 59, 999));
+  while (current <= end) {
+    const kolkataStr = current.toLocaleString("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    days.push({
+      date: kolkataStr,
+      count: dailyCounts[kolkataStr] || 0,
+    });
+    current.setUTCDate(current.getUTCDate() + 1);
+  }
+
+  return {
+    year,
+    totalDays: days.length,
+    totalSubmissions: submissions.length,
+    activeDays: days.filter((d) => d.count > 0).length,
+    maxDailyCount: Math.max(...days.map((d) => d.count), 0),
+    daily: days,
+  };
+}
+
 async function _getStudentDashboard(userId: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },

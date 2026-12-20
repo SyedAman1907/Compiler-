@@ -3,6 +3,7 @@ import { listLabPrograms } from "../services/labProgramLibrary.service";
 import { authenticate, requireAuth, authorize, ensureNotSuspended } from "../middleware/auth";
 import {
   studentDashboardHandler,
+  studentActivityHeatmapHandler,
   studentAcademicsHandler,
   facultyDashboardHandler,
   facultyStudentsHandler,
@@ -36,6 +37,7 @@ import {
   heartbeatAssessmentLeaseHandler,
   reactivateAssessmentSessionHandler,
   suspendAssessmentSessionHandler,
+  togglePracticeBookmarkHandler,
   reviewViolationHandler,
   getHodAntiCheatingPolicyHandler,
   updateHodAntiCheatingPolicyHandler,
@@ -67,6 +69,7 @@ router.use(authenticate, requireAuth, ensureNotSuspended);
 
 // Student portal
 router.get("/student/dashboard", authorize("STUDENT"), studentDashboardHandler);
+router.get("/student/activity-heatmap", authorize("STUDENT"), studentActivityHeatmapHandler);
 router.get("/student/lab-programs", authorize("STUDENT"), async (req: any, res, next) => {
   try {
     const subjectCode = (req.query.subjectCode as string) || undefined;
@@ -132,6 +135,7 @@ router.patch("/hod/lab-schedules/:scheduleId/status", authorize("ADMIN", "SUPER_
 router.get("/student/pending-feedback", authorize("STUDENT"), getStudentPendingFeedbackHandler);
 router.post("/student/labs/:scheduleId/checkin", authorize("STUDENT"), studentLabCheckInHandler);
 router.post("/student/feedback", authorize("STUDENT"), submitStudentFeedbackHandler);
+router.post("/practice/:problemId/bookmark", authorize("STUDENT"), togglePracticeBookmarkHandler);
 
 router.post("/attendance/:attendanceId/correct", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), correctAttendanceHandler);
 router.get("/faculty/feedback-dashboard", authorize("FACULTY"), facultyFeedbackDashboardHandler);

@@ -516,7 +516,7 @@ This document.
 | Anti-cheating policy = 3 (configurable 1-5) | PASSED | Service locks at 1-5, default 3 |
 | Fullscreen APIs removed | PASSED | Zero `requestFullscreen`/`exitFullscreen` in client/src |
 | Canonical question resolver | PASSED | `resolveQuestion()` used by Run + Submit |
-| E2B provider configured | PASSED | `healthy: true`, `configured: true`, `interactiveSupported: true` |
+| E2B provider configured | PASSED | `E2B_API_KEY` set in Railway, `provider: e2b`, `executionEnabled: true` |
 | Correlation ID middleware | PASSED | Every request gets `x-correlation-id` header |
 | CSRF protection | PASSED | State-changing requests require token |
 | Test suite | PASSED | 27 tests across 5 files |
@@ -524,8 +524,12 @@ This document.
 | Digital Lab Records | PASSED | Models, service, auto-gen, controller, routes |
 | Student-Led Contests | PASSED | Problem management, submission, routes |
 | 1v1 Coding Battles | PASSED | Models, Socket.IO events, 5 frontend pages |
-| Database migration file | PASSED | Additive migration for all new models |
+| Database migration | PASSED | Additive migration for all new models |
+| Practice Activity Heatmap | PASSED | API endpoint + React component |
+| Practice Problem Bookmarks | PASSED | `POST /practice/:id/bookmark` endpoint + frontend toggle |
+| Activity Feed | PASSED | `GET /api/student/activity-heatmap` endpoint |
 | Builds + tests green | PASSED | All above |
+| Production deployment | PASSED | Railway deployment ID: `6ffd951f-50ce-4ba6-9325-6d5c6f7c255f`, health endpoints 200 |
 
 ## Remaining Blockers (require external authorization/dependencies)
 
@@ -536,7 +540,7 @@ This document.
 ## Git / Repository State
 
 - Canonical repo: `./cynex-codearena` (Git root), branch `main`, origin `https://github.com/SyedAman1907/Compiler-.git`.
-- Commit `e2ebed6` pushed to GitHub `main` branch. 45 files changed, 8154 insertions, 273 deletions.
+- Commit `47ef251` pushed to GitHub `main` branch. 46 files changed, 8174 insertions, 273 deletions.
 - No secrets tracked (`.env` is gitignored; `.env.example` is sanitized).
 - No production database reset; no official academic records deleted.
 - Railway deployment ID: `6ffd951f-50ce-4ba6-9325-6d5c6f7c255f`. Production URL: `https://compiler-production-91fef1f5.up.railway.app`.
