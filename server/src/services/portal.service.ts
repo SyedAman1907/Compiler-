@@ -153,7 +153,7 @@ async function _getStudentDashboard(userId: string) {
       year: true,
       semester: true,
       section: true,
-      studentProfile: { select: { id: true } },
+      studentProfile: { select: { id: true, problemsSolved: true, acceptedSubmissions: true, totalSubmissions: true } },
     },
   });
   if (!user || !user.registrationNumber) {
@@ -308,8 +308,8 @@ async function _getStudentDashboard(userId: string) {
       faculty: a.faculty,
     })),
     stats: {
-      programsSolved: acceptedCount,
-      totalSubmissions: submissionsCount,
+      programsSolved: user.studentProfile?.problemsSolved || acceptedCount,
+      totalSubmissions: user.studentProfile?.totalSubmissions || submissionsCount,
       practiceSolved: practiceCount,
       communityPoints: pointsAgg._sum.points || 0,
       attendancePercentage: attendancePct,
