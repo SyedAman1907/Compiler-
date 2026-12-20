@@ -59,9 +59,9 @@ const STARTER_CODE: Record<string, string> = {
   PYTHON: `# Write your code here\ndef solve():\n    pass\n\nif __name__ == "__main__":\n    solve()`,
   JAVASCRIPT: `// Write your code here\nfunction solve() {\n    // your code\n}\n\nsolve();`,
   TYPESCRIPT: `// Write your code here\nfunction solve(): void {\n    // your code\n}\n\nsolve();`,
-  GO: `package main\nimport "fmt"\nfunc main() {\n    fmt.Println("Hello, CYNEX!")\n}`,
-  RUST: `fn main() {\n    println!("Hello, CYNEX!");\n}`,
-  CSHARP: `using System;\npublic class Program {\n    public static void Main() {\n        Console.WriteLine("Hello, CYNEX!");\n    }\n}`,
+  GO: `package main\nimport "fmt"\nfunc main() {\n    fmt.Println("Hello, RGMCSE!")\n}`,
+  RUST: `fn main() {\n    println!("Hello, RGMCSE!");\n}`,
+  CSHARP: `using System;\npublic class Program {\n    public static void Main() {\n        Console.WriteLine("Hello, RGMCSE!");\n    }\n}`,
   SQL: `SELECT * FROM table_name;\n-- Write your SQL query here`,
 };
 

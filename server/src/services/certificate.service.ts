@@ -22,16 +22,16 @@ export async function generateCertificate(userId: string, contestId: string | nu
     contestName = contest?.title || "Unknown Contest";
   }
 
-  const certificateId = `CYNEX-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).toUpperCase().slice(0, 5)}`;
-  const qrPayload = `https://cynex.org/verify/${certificateId}`;
+  const certificateId = `RGMCSE-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).toUpperCase().slice(0, 5)}`;
+  const qrPayload = `https://rgmcse.edu/verify/${certificateId}`;
 
   // Generate PDF
   const doc = new PDFDocument();
   const chunks: Buffer[] = [];
   doc.on("data", (chunk: Buffer) => chunks.push(chunk));
 
-  doc.fontSize(26).fillColor("#1f2937").text("CYNEX CodeArena", { align: "center" });
-  doc.fontSize(14).fillColor("#6b7280").text("Computer Science Youth Network for Excellence", { align: "center" });
+  doc.fontSize(26).fillColor("#1f2937").text("RGMCSE Compiler", { align: "center" });
+  doc.fontSize(14).fillColor("#6b7280").text("Rajeev Gandhi Memorial College of Engineering & Technology", { align: "center" });
   doc.moveDown();
   doc.fontSize(20).text("Certificate of " + type.charAt(0).toUpperCase() + type.slice(1).toLowerCase(), { align: "center" });
   doc.moveDown();

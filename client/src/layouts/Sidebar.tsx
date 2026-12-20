@@ -98,7 +98,7 @@ export function Sidebar() {
           {!collapsed && (
             <div className="flex items-center gap-2">
               <div className="h-6 w-6 rounded bg-dark-espresso flex items-center justify-center text-white text-xs font-bold">C</div>
-              <span className="font-bold text-sm tracking-tight text-dark-espresso">CYNEX</span>
+              <span className="font-bold text-sm tracking-tight text-dark-espresso">RGMCSE</span>
             </div>
           )}
           <button

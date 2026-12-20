@@ -28,7 +28,7 @@ export function Landing() {
           Code. Compete. Lead. Excel.
         </h1>
         <p className="mt-6 text-xl text-muted-foreground max-w-2xl mx-auto">
-          CYNEX — Computer Science Youth Network for Excellence. A competitive programming
+          RGMCSE — Rajeev Gandhi Memorial College of Engineering & Technology. A competitive programming
           and student-led coding contest platform for college students.
         </p>
         <div className="mt-10 flex flex-col sm:flex-row gap-4 justify-center">

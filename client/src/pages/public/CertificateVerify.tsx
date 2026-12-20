@@ -25,7 +25,7 @@ export function CertificateVerify() {
       <Card className="w-full max-w-md">
         <CardHeader className="space-y-1 text-center">
           <CardTitle className="text-2xl font-bold">Certificate Verification</CardTitle>
-          <CardDescription>Verify the authenticity of a CYNEX certificate</CardDescription>
+          <CardDescription>Verify the authenticity of an RGMCSE certificate</CardDescription>
         </CardHeader>
         <CardContent className="text-center">
           {isLoading ? (

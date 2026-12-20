@@ -6,7 +6,7 @@ const options = {
   definition: {
     openapi: "3.0.0",
     info: {
-      title: "CYNEX CodeArena API",
+      title: "RGMCSE Compiler API",
       version: "1.0.0",
       description: "Competitive Programming & Student-Led Coding Contest Platform API",
     },

@@ -72,7 +72,7 @@ export function ContestArena() {
                   {STATUS_LABELS[c.status] || c.status}
                 </Badge>
               </div>
-              <p className="text-sm text-muted-foreground mb-4">{c.organizerClub?.name || "CYNEX"} • Lead: {c.contestLead?.fullName || "—"}</p>
+              <p className="text-sm text-muted-foreground mb-4">{c.organizerClub?.name || "RGMCSE"} • Lead: {c.contestLead?.fullName || "—"}</p>
               <div className="grid grid-cols-3 gap-2 text-xs mb-4">
                 <div>
                   <div className="text-muted-foreground">Starts</div>

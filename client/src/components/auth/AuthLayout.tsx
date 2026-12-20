@@ -21,8 +21,8 @@ export function AuthLayout({ children, title, subtitle }: AuthLayoutProps) {
               <BookOpen className="h-5 w-5" />
             </div>
             <div className="text-left">
-              <div className="text-sm font-bold tracking-tight text-foreground">CYNEX</div>
-              <div className="text-[10px] text-muted-foreground tracking-widest uppercase">CodeArena</div>
+              <div className="text-sm font-bold tracking-tight text-foreground">RGMCSE</div>
+              <div className="text-[10px] text-muted-foreground tracking-widest uppercase">Compiler</div>
             </div>
           </div>
           {title && (

@@ -24,17 +24,17 @@ async function ensureAdminSeeded() {
       await prisma.user.create({
         data: {
           email,
-          fullName: process.env.ADMIN_NAME || "CYNEX Administrator",
+          fullName: process.env.ADMIN_NAME || "RGMCSE Administrator",
           role: "ADMIN",
           status: "ACTIVE",
           emailVerified: true,
           passwordHash,
         },
       });
-      logger.info(`[CYNEX] Initialized administrator account (${email})`);
+      logger.info(`[RGMCSE] Initialized administrator account (${email})`);
     }
   } catch (err) {
-    logger.warn("[CYNEX] Admin bootstrap skipped", {
+    logger.warn("[RGMCSE] Admin bootstrap skipped", {
       error: err instanceof Error ? err.message : String(err),
     });
   }
@@ -65,8 +65,8 @@ async function bootstrap() {
 
   const port = parseInt(process.env.PORT || "5000", 10);
   httpServer.listen(port, () => {
-    logger.info(`[CYNEX] Backend running on http://localhost:${port} (${process.env.NODE_ENV || "development"})`);
-    logger.info(`[CYNEX] API docs: http://localhost:${port}/api-docs`);
+    logger.info(`[RGMCSE] Backend running on http://localhost:${port} (${process.env.NODE_ENV || "development"})`);
+    logger.info(`[RGMCSE] API docs: http://localhost:${port}/api-docs`);
   });
 
   process.on("unhandledRejection", (err) => {
@@ -81,7 +81,7 @@ async function bootstrap() {
 
   // Graceful shutdown
   async function shutdown(signal: string) {
-    logger.info(`[CYNEX] ${signal} received, shutting down gracefully...`);
+    logger.info(`[RGMCSE] ${signal} received, shutting down gracefully...`);
     try {
       contestScheduler.stop();
       labScheduler.stop();
@@ -90,10 +90,10 @@ async function bootstrap() {
       io.close();
       await httpServer.close();
       await prisma.$disconnect();
-      logger.info("[CYNEX] Graceful shutdown complete");
+      logger.info("[RGMCSE] Graceful shutdown complete");
       process.exit(0);
     } catch (err) {
-      logger.error("[CYNEX] Error during shutdown", { error: err instanceof Error ? err.message : String(err) });
+      logger.error("[RGMCSE] Error during shutdown", { error: err instanceof Error ? err.message : String(err) });
       process.exit(1);
     }
   }

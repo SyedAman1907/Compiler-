@@ -18,9 +18,9 @@ export function About() {
       </nav>
 
       <section className="px-6 py-20 max-w-4xl mx-auto">
-        <h1 className="text-3xl font-bold mb-6">About CYNEX</h1>
+        <h1 className="text-3xl font-bold mb-6">About RGMCSE Compiler</h1>
         <p className="text-lg text-muted-foreground mb-6 leading-relaxed">
-          CYNEX — Computer Science Youth Network for Excellence — is a student-led competitive
+          RGMCSE — Rajeev Gandhi Memorial College of Engineering & Technology — is a student-led competitive
           programming platform designed to foster coding excellence, healthy competition, and
           leadership among college students.
         </p>

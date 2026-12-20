@@ -189,7 +189,7 @@ function buildBreadcrumbs(pathname: string, role?: string): BreadcrumbItem[] {
       ? "/faculty/dashboard"
       : "/student/dashboard";
 
-  const items: BreadcrumbItem[] = [{ label: "CodeArena", href: rootHref }];
+  const items: BreadcrumbItem[] = [{ label: "RGMCSE", href: rootHref }];
   let acc = "";
   segments.forEach((seg, idx) => {
     acc += `/${seg}`;

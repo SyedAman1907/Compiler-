@@ -230,7 +230,7 @@ function drawWatermarkAndFooter(
   doc.opacity(1);
   doc.fontSize(8).fillColor("#625650");
   doc.text(
-    `CYNEX CodeArena  |  ${regNo}  |  ${labName}  |  Page ${pageNumber}`,
+    `RGMCSE Compiler  |  ${regNo}  |  ${labName}  |  Page ${pageNumber}`,
     45,
     height - 32,
     { width: width - 90, align: "center", lineBreak: false }
@@ -313,7 +313,7 @@ export async function generateLabRecordPdf(recordId: string) {
     // Cover / Header
     doc.fontSize(13).fillColor("#4E413B").text("RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY", { align: "center" });
     doc.fontSize(10).fillColor("#625650").text("Department of Computer Science and Engineering", { align: "center" });
-    doc.fontSize(10).fillColor("#FF6D24").text("CYNEX CodeArena — LABORATORY PROGRAM RECORD", { align: "center" });
+    doc.fontSize(10).fillColor("#FF6D24").text("RGMCSE Compiler — LABORATORY PROGRAM RECORD", { align: "center" });
     doc.moveDown(0.8);
     doc.fontSize(16).fillColor("#4E413B").text(record.subjectName, { align: "center" });
     doc.fontSize(10).fillColor("#625650").text(`Subject Code: ${record.subjectCode}`, { align: "center" });

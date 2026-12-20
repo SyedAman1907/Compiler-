@@ -1,8 +1,8 @@
 /**
- * CYNEX CodeArena - Compiler API Client
+ * RGMCSE Compiler - Compiler API Client
  *
- * Client-side API calls to the CYNEX compiler endpoints backed by Piston.
- * All execution happens in Piston's Isolate sandbox - never in the browser.
+ * Client-side API calls to the RGMCSE compiler endpoints.
+ * All execution happens in remote sandboxes - never in the browser.
  */
 
 import { api } from "./api";

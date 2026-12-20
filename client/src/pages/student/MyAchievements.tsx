@@ -24,7 +24,7 @@ export function MyAchievements() {
     { name: "Contest Champion", type: "CONTEST_CHAMPION", desc: "Win a contest." },
     { name: "Contest Organizer", type: "CONTEST_ORGANIZER", desc: "Organize a contest." },
     { name: "Technical Leader", type: "TECHNICAL_LEADER", desc: "Lead a technical event." },
-    { name: "CYNEX Elite Coder", type: "CYNEX_ELITE_CODER", desc: "Reach elite coder status." },
+    { name: "RGMCSE Elite Coder", type: "RGMCSE_ELITE_CODER", desc: "Reach elite coder status." },
   ];
 
   if (isLoading) return <div className="flex min-h-[400px] items-center justify-center"><Loader2 className="h-6 w-6 animate-spin" /></div>;
