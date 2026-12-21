@@ -279,9 +279,11 @@ export function AppShell() {
         <div className="flex h-13 shrink-0 items-center justify-between border-b border-border px-3 py-2.5">
           {showLabels && (
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="h-7 w-7 shrink-0 rounded-md bg-primary text-primary-foreground flex items-center justify-center text-xs font-bold">
-                CX
-              </div>
+              <img
+                src="/assets/branding/rgmcet-logo.jpg"
+                alt="RGMCET Logo"
+                className="h-8 w-8 shrink-0 rounded-md object-contain bg-white p-0.5 border border-border"
+              />
               <div className="min-w-0">
                 <p className="text-sm font-bold tracking-tight truncate">RGMCSE Compiler</p>
                 <p className="text-[11px] text-muted-foreground truncate">Academic Platform</p>

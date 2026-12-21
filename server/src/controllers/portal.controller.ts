@@ -389,8 +389,11 @@ export async function retryLabRecordPdfHandler(req: AuthRequest, res: Response, 
   try {
     const record = await prisma.laboratoryRecord.findUnique({ where: { id: req.params.recordId } });
     if (!record) throw new ApiError("Record not found", 404);
-    if (record.totalPrograms === 0 || record.completedPrograms < record.totalPrograms) {
-      throw new ApiError("100% laboratory completion is required before generating PDF", 400);
+    if (record.totalPrograms === 0 || (record.completedPrograms / record.totalPrograms) * 100 <= 70) {
+      throw new ApiError(
+        "Strictly greater than 70% laboratory completion is required before generating PDF",
+        400
+      );
     }
     enqueueLabRecordPdfGeneration(record.id);
     res.json({ success: true, data: { queued: true, recordId: record.id } });

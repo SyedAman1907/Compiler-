@@ -1,6 +1,19 @@
+import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Calendar, Download, Eye, FileText, FlaskConical, RefreshCw, Terminal, UserCheck } from "lucide-react";
+import {
+  Calendar,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Eye,
+  FileText,
+  FlaskConical,
+  Lock,
+  RefreshCw,
+  Terminal,
+  UserCheck,
+} from "lucide-react";
 import { api } from "@/services/api";
 import { formatFacultyName } from "@/lib/formatters";
 import { toast } from "@/components/ui/sonner";
@@ -10,8 +23,40 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 
+function renderExperimentBadge(status: string) {
+  switch (status) {
+    case "COMPLETED":
+      return (
+        <span className="inline-flex items-center rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 px-2 py-0.5 text-[11px] font-semibold">
+          Completed
+        </span>
+      );
+    case "UNDER_EVALUATION":
+      return (
+        <span className="inline-flex items-center rounded-md bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold">
+          Under Evaluation
+        </span>
+      );
+    case "PENDING":
+      return (
+        <span className="inline-flex items-center rounded-md bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 text-[11px] font-semibold">
+          Pending
+        </span>
+      );
+    default:
+      return (
+        <span className="inline-flex items-center rounded-md bg-muted text-muted-foreground border border-border px-2 py-0.5 text-[11px] font-medium">
+          Not Attempted
+        </span>
+      );
+  }
+}
+
 export function StudentLabsPage() {
   const queryClient = useQueryClient();
+  const [expandedLabs, setExpandedLabs] = useState<Record<string, boolean>>({});
+  const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["student-dashboard"],
     queryFn: async () => {
@@ -20,7 +65,7 @@ export function StudentLabsPage() {
     },
   });
 
-  const { data: labRecords } = useQuery({
+  const { data: labRecords, refetch: refetchRecords } = useQuery({
     queryKey: ["student-lab-records"],
     queryFn: async () => {
       const res = await api.get("/portal/student/lab-records");
@@ -42,17 +87,19 @@ export function StudentLabsPage() {
       await api.post(`/portal/lab-records/${recordId}/retry`);
     },
     onSuccess: () => {
-      toast.success("PDF generation started");
+      toast.success("Record PDF regeneration queued");
       queryClient.invalidateQueries({ queryKey: ["student-lab-records"] });
     },
-    onError: (err: any) => toast.error(err?.response?.data?.error || "Retry failed"),
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Regeneration failed"),
   });
 
   async function handlePdf(recordId: string, inline: boolean, filename: string) {
+    setPdfBusyId(recordId);
     try {
-      const res = await api.get(`/portal/lab-records/${recordId}/download?inline=${inline ? "1" : "0"}`, {
-        responseType: "blob",
-      });
+      const res = await api.get(
+        `/portal/lab-records/${recordId}/download?inline=${inline ? "1" : "0"}`,
+        { responseType: "blob" }
+      );
       const url = window.URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
       if (inline) {
         window.open(url, "_blank", "noopener,noreferrer");
@@ -64,9 +111,16 @@ export function StudentLabsPage() {
         a.click();
         a.remove();
       }
+      refetchRecords();
     } catch (err: any) {
-      toast.error(err?.response?.data?.error || "PDF is not ready yet");
+      toast.error(err?.response?.data?.error || "Laboratory record PDF is not ready yet");
+    } finally {
+      setPdfBusyId(null);
     }
+  }
+
+  function toggleExpanded(labId: string) {
+    setExpandedLabs((prev) => ({ ...prev, [labId]: !prev[labId] }));
   }
 
   if (isLoading) return <LaboratorySkeleton />;
@@ -85,17 +139,35 @@ export function StudentLabsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">My Laboratories</h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Official III Year II Semester allocations • Section {student.section || "-"} • Group {student.group}
-          </p>
+      {/* Institutional Header */}
+      <div className="rounded-xl border border-border bg-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <img
+            src="/assets/branding/rgmcet-logo.jpg"
+            alt="RGMCET College Logo"
+            className="h-12 w-12 shrink-0 rounded-lg object-contain bg-white p-1 border border-border"
+          />
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="text-lg sm:text-xl font-bold tracking-tight text-foreground">
+                My Laboratories
+              </h1>
+              <img
+                src="/assets/branding/cse-logo.png"
+                alt="Department of CSE Logo"
+                className="h-6 w-auto object-contain hidden sm:inline-block"
+              />
+            </div>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Academic Year {student.academicYear || "2026-2027"} • Year {student.year || 3} Sem{" "}
+              {student.semester || 2} • Section {student.section || "-"} • Group {student.group}
+            </p>
+          </div>
         </div>
-        <Button asChild variant="orange" size="sm">
+        <Button asChild variant="orange" size="sm" className="shrink-0">
           <Link to="/student/compiler">
             <Terminal className="h-3.5 w-3.5 mr-1.5" />
-            Launch Coding Workspace
+            Open IDE
           </Link>
         </Button>
       </div>
@@ -107,132 +179,253 @@ export function StudentLabsPage() {
           description="Your official laboratory allocations have not been configured yet."
         />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           {laboratories.map((lab: any) => {
-            const labProgs = (Array.isArray(publishedPrograms) ? publishedPrograms : []).filter(
-              (p: any) => p.subjectCode === lab.subjectCode
-            );
             const rec = (Array.isArray(labRecords) ? labRecords : []).find(
               (r: any) => r.subjectCode === lab.subjectCode
             );
-            const totalPrograms =
-              rec?.totalPrograms && rec.totalPrograms > 0 ? rec.totalPrograms : labProgs.length;
+            const fallbackProgs = (Array.isArray(publishedPrograms) ? publishedPrograms : []).filter(
+              (p: any) => p.subjectCode === lab.subjectCode
+            );
+            const experiments: any[] =
+              Array.isArray(rec?.experiments) && rec.experiments.length > 0
+                ? rec.experiments
+                : fallbackProgs.map((p: any, idx: number) => ({
+                    id: p.id,
+                    experimentNumber: idx + 1,
+                    title: p.title,
+                    difficulty: p.difficulty,
+                    status: "NOT_ATTEMPTED",
+                    awardedMarks: 0,
+                    maxMarks: p.maxMarks ?? p.marks ?? 10,
+                  }));
+
+            const totalPrograms = rec?.totalPrograms ?? experiments.length;
             const completedPrograms = rec?.completedPrograms ?? 0;
             const pendingPrograms = Math.max(0, totalPrograms - completedPrograms);
-            const pct =
-              totalPrograms > 0 ? Math.min(100, Math.round((completedPrograms / totalPrograms) * 100)) : 0;
+            const rawPct = totalPrograms > 0 ? (completedPrograms / totalPrograms) * 100 : 0;
+            const displayPct = Math.round(rawPct * 10) / 10;
+            const eligibleForPdf = totalPrograms > 0 && rawPct > 70;
+            const marksObtained = rec?.marksObtained ?? 0;
+            const maxMarks =
+              rec?.maxMarks ??
+              experiments.reduce((acc: number, e: any) => acc + (Number(e.maxMarks) || 0), 0);
             const pdfStatus = rec?.pdfStatus ?? "NOT_ELIGIBLE";
-            const fileName = `${student.registrationNumber}_${lab.subjectCode}_Lab_Record.pdf`;
+            const fileName = `RGMCET_${student.registrationNumber}_${lab.subjectCode}_Lab_Record.pdf`;
+            const facultyDisplay =
+              formatFacultyName(lab.faculty?.title, lab.faculty?.fullName) ||
+              rec?.facultyName ||
+              lab.faculty?.employeeId ||
+              "Not Assigned";
+            const isExpanded = Boolean(expandedLabs[lab.id]);
 
             return (
-            <div key={lab.id} className="rounded-2xl border border-border bg-card p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <StatusBadge label={lab.subjectCode} variant="accent" />
-                <StatusBadge label={`Group ${lab.group}`} variant="neutral" />
-              </div>
-              <div>
-                <h2 className="text-base font-semibold">{lab.subjectName}</h2>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Assigned Faculty:{" "}
-                  <span className="font-medium text-foreground">
-                    {formatFacultyName(lab.faculty?.title, lab.faculty?.fullName) || lab.faculty?.employeeId}
-                  </span>
-                </p>
-                {lab.faculty?.email && (
-                  <p className="text-xs text-muted-foreground">{lab.faculty.email}</p>
-                )}
-              </div>
-
-              {/* Published Laboratory Programs */}
-              <div className="rounded-xl border border-border bg-muted/10 p-3 space-y-2 text-xs">
-                <span className="font-semibold text-foreground">Published Programs</span>
-                {(() => {
-                  if (labProgs.length === 0) {
-                    return (
-                      <p className="text-muted-foreground">
-                        No programs published by faculty yet. You can practice in the Coding Workspace.
-                      </p>
-                    );
-                  }
-                  return (
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                      {labProgs.map((p: any) => (
-                        <div key={p.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
-                          <span className="truncate font-medium">{p.title}</span>
-                          <Link
-                            to={`/student/compiler?problemId=${p.id}&labMode=1&subject=${lab.subjectCode}`}
-                            className="shrink-0 text-accent font-semibold hover:underline"
-                          >
-                            Open Lab →
-                          </Link>
-                        </div>
-                      ))}
+              <div
+                key={lab.id}
+                className="rounded-xl border border-border bg-card p-5 space-y-4 shadow-sm"
+              >
+                {/* Header */}
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center rounded-md bg-emerald-900 text-white px-2 py-0.5 text-xs font-semibold">
+                        {lab.subjectCode}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        Year {student.year || 3} Sem {student.semester || 2} • Sec{" "}
+                        {student.section || "-"} • Group {lab.group}
+                      </span>
                     </div>
-                  );
-                })()}
-              </div>
-
-              {/* Laboratory Completion & Record PDF Status */}
-              <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="font-medium flex items-center gap-1.5">
-                    <FileText className="h-3.5 w-3.5 text-accent" />
-                    Record Completion: {completedPrograms}/{totalPrograms} ({pct}%)
-                  </span>
+                    <h2 className="text-base font-bold text-foreground mt-1.5">
+                      {lab.subjectName}
+                    </h2>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Assigned Faculty:{" "}
+                      <span className="font-semibold text-foreground">{facultyDisplay}</span>
+                    </p>
+                    {lab.faculty?.email && (
+                      <p className="text-xs text-muted-foreground">{lab.faculty.email}</p>
+                    )}
+                  </div>
                   <StatusBadge
                     label={
-                      pdfStatus === "READY"
-                        ? "Ready to Download"
-                        : pdfStatus === "GENERATING"
-                        ? "Generating"
-                        : pdfStatus === "FAILED"
-                        ? "Generation Failed"
-                        : pdfStatus === "UPDATE_AVAILABLE"
-                        ? "Update Available"
-                        : "Not Eligible"
+                      eligibleForPdf
+                        ? completedPrograms === totalPrograms
+                          ? "Complete Record"
+                          : "PDF Eligible (>70%)"
+                        : "PDF Locked (≤70%)"
                     }
-                    variant={pdfStatus === "READY" ? "success" : pdfStatus === "FAILED" ? "danger" : "neutral"}
+                    variant={eligibleForPdf ? "success" : "neutral"}
                   />
                 </div>
-                <Progress value={pct} className="h-2" />
-                {totalPrograms > 0 && pendingPrograms > 0 && (
-                  <p className="text-[11px] text-muted-foreground">
-                    Complete {pendingPrograms} more program{pendingPrograms === 1 ? "" : "s"} to unlock automatic Lab Record PDF.
-                  </p>
-                )}
-                {rec?.id && pdfStatus === "READY" && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={() => handlePdf(rec.id, true, fileName)}>
-                      <Eye className="h-3 w-3 mr-1" /> Preview PDF
+
+                {/* Metrics Strip */}
+                <div className="grid grid-cols-4 gap-2 rounded-lg border border-border bg-muted/20 p-3 text-center">
+                  <div>
+                    <p className="text-[11px] text-muted-foreground">Assigned</p>
+                    <p className="text-sm font-bold text-foreground">{totalPrograms}</p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-muted-foreground">Completed</p>
+                    <p className="text-sm font-bold text-emerald-700">{completedPrograms}</p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-muted-foreground">Pending</p>
+                    <p className="text-sm font-bold text-amber-700">{pendingPrograms}</p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-muted-foreground">Lab Marks</p>
+                    <p className="text-sm font-bold text-foreground">
+                      {marksObtained}/{maxMarks}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Progress Bar & Eligibility */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium flex items-center gap-1.5 text-foreground">
+                      <FileText className="h-3.5 w-3.5 text-emerald-700" />
+                      Record Completion: {completedPrograms}/{totalPrograms} ({displayPct}%)
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      {eligibleForPdf ? "Eligible for Download" : "Requires > 70% completion"}
+                    </span>
+                  </div>
+                  <Progress value={rawPct} className="h-2.5" />
+                </div>
+
+                {/* Action Buttons */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => toggleExpanded(lab.id)}
+                  >
+                    {isExpanded ? (
+                      <ChevronUp className="h-3.5 w-3.5 mr-1" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5 mr-1" />
+                    )}
+                    View Experiments ({experiments.length})
+                  </Button>
+                  <Button asChild size="sm" variant="outline">
+                    <Link
+                      to={
+                        experiments[0]?.id
+                          ? `/student/compiler?problemId=${experiments[0].id}&labMode=1&subject=${lab.subjectCode}`
+                          : "/student/compiler"
+                      }
+                    >
+                      <Terminal className="h-3.5 w-3.5 mr-1" />
+                      Open IDE
+                    </Link>
+                  </Button>
+                  {rec?.id && eligibleForPdf ? (
+                    <>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={pdfBusyId === rec.id}
+                        onClick={() => handlePdf(rec.id, true, fileName)}
+                      >
+                        <Eye className="h-3.5 w-3.5 mr-1" />
+                        Preview Record
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="orange"
+                        disabled={pdfBusyId === rec.id}
+                        onClick={() => handlePdf(rec.id, false, fileName)}
+                      >
+                        <Download className="h-3.5 w-3.5 mr-1" />
+                        Download Lab Record PDF
+                      </Button>
+                      {(pdfStatus === "UPDATE_AVAILABLE" || pdfStatus === "FAILED") && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={retryMutation.isPending}
+                          onClick={() => retryMutation.mutate(rec.id)}
+                        >
+                          <RefreshCw className="h-3.5 w-3.5 mr-1" />
+                          Regenerate
+                        </Button>
+                      )}
+                    </>
+                  ) : (
+                    <Button type="button" size="sm" variant="outline" disabled>
+                      <Lock className="h-3.5 w-3.5 mr-1" />
+                      Download Lab Record PDF
                     </Button>
-                    <Button type="button" size="sm" variant="orange" className="h-8 text-xs" onClick={() => handlePdf(rec.id, false, fileName)}>
-                      <Download className="h-3 w-3 mr-1" /> Download PDF
-                    </Button>
+                  )}
+                </div>
+
+                {/* Collapsible Experiments Table */}
+                {isExpanded && (
+                  <div className="rounded-lg border border-border bg-muted/10 p-3 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-semibold text-foreground">
+                      <span>Assigned Laboratory Experiments</span>
+                      <span className="text-muted-foreground font-normal">Marks / Status</span>
+                    </div>
+                    {experiments.length === 0 ? (
+                      <p className="text-xs text-muted-foreground py-2">
+                        No experiments published by assigned faculty yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                        {experiments.map((exp: any) => (
+                          <div
+                            key={exp.id}
+                            className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-2 text-xs"
+                          >
+                            <div className="min-w-0 flex items-center gap-2">
+                              <span className="font-mono text-[11px] font-semibold text-muted-foreground shrink-0">
+                                #{exp.experimentNumber}
+                              </span>
+                              <Link
+                                to={`/student/compiler?problemId=${exp.id}&labMode=1&subject=${lab.subjectCode}`}
+                                className="truncate font-medium hover:underline text-foreground"
+                              >
+                                {exp.title}
+                              </Link>
+                            </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="font-mono text-[11px] text-muted-foreground">
+                                {exp.awardedMarks ?? 0}/{exp.maxMarks ?? 10}
+                              </span>
+                              {renderExperimentBadge(exp.status)}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
-                {rec?.id && (pdfStatus === "FAILED" || pdfStatus === "UPDATE_AVAILABLE") && (
-                  <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={() => retryMutation.mutate(rec.id)}>
-                    <RefreshCw className="h-3 w-3 mr-1" /> Retry Generation
-                  </Button>
-                )}
-              </div>
 
-              <div className="pt-2 border-t border-border flex items-center justify-between">
-                <span className="text-xs text-muted-foreground flex items-center gap-1">
-                  <UserCheck className="h-3.5 w-3.5" />
-                  Verified Official Allocation
-                </span>
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/student/compiler">Open IDE</Link>
-                </Button>
+                <div className="pt-2 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1">
+                    <UserCheck className="h-3.5 w-3.5" />
+                    Official {student.academicYear || "2026-2027"} Allocation
+                  </span>
+                  <span>
+                    {eligibleForPdf
+                      ? "Ready for preview & PDF download"
+                      : `Complete >70% to unlock PDF`}
+                  </span>
+                </div>
               </div>
-            </div>
             );
           })}
         </div>
       )}
 
-      <div className="rounded-md border border-border bg-card p-5 space-y-4">
+      {/* Scheduled Sessions */}
+      <div className="rounded-xl border border-border bg-card p-5 space-y-4">
         <h2 className="text-sm font-semibold flex items-center gap-2">
           <Calendar className="h-4 w-4 text-muted-foreground" />
           Scheduled Laboratory Sessions
@@ -250,26 +443,12 @@ export function StudentLabsPage() {
                 className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 rounded-md border border-border p-3.5 text-sm"
               >
                 <div>
-                  <p className="font-semibold">{s.title}</p>
+                  <p className="font-medium">{s.title}</p>
                   <p className="text-xs text-muted-foreground">
-                    {s.subject?.name} •{" "}
-                    {new Date(s.scheduledStartAt).toLocaleString("en-IN", {
-                      timeZone: "Asia/Kolkata",
-                    })}{" "}
-                    IST ({s.durationMinutes} mins)
+                    {s.subject?.name} • {new Date(s.scheduledStartAt).toLocaleString()}
                   </p>
                 </div>
-                <StatusBadge
-                  label={s.status}
-                  variant={
-                    s.status === "ACTIVE"
-                      ? "success"
-                      : s.status === "SCHEDULED"
-                      ? "info"
-                      : "neutral"
-                  }
-                  dot
-                />
+                <StatusBadge label={s.status} variant={s.status === "LIVE" ? "success" : "neutral"} />
               </div>
             ))}
           </div>

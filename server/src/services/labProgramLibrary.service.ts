@@ -326,6 +326,16 @@ export async function ensureDraftLabSubjectsAndPrograms(): Promise<void> {
   }
 }
 
+export function isLegitimateLabExperiment(q: { title: string; slug?: string | null }): boolean {
+  const title = (q.title || "").trim().toLowerCase();
+  const slug = (q.slug || "").trim().toLowerCase();
+  if (!title) return false;
+  if (title === "two sum" || slug === "two-sum" || slug.startsWith("practice-")) {
+    return false;
+  }
+  return true;
+}
+
 export async function listLabPrograms(opts: {
   subjectCode?: string;
   includeDrafts?: boolean;
@@ -349,7 +359,7 @@ export async function listLabPrograms(opts: {
     }
   }
 
-  const rows = await prisma.question.findMany({
+  const allRows = await prisma.question.findMany({
     where,
     include: {
       subject: { select: { id: true, code: true, name: true } },
@@ -357,6 +367,7 @@ export async function listLabPrograms(opts: {
     },
     orderBy: [{ createdAt: "asc" }, { title: "asc" }],
   });
+  const rows = allRows.filter((q) => isLegitimateLabExperiment(q));
 
   const studentView = Boolean(opts.studentView);
   return rows.map((q) => {

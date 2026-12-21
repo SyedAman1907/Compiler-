@@ -345,7 +345,12 @@ async function _getStudentDashboard(userId: string) {
       subjectName: a.subjectName,
       group: a.group,
       section: a.section,
-      faculty: a.faculty,
+      faculty: a.faculty
+        ? {
+            ...a.faculty,
+            email: a.faculty.email?.toLowerCase().endsWith("@college.edu") ? null : a.faculty.email,
+          }
+        : null,
     })),
     stats: {
       // Use centralized stats - problemsSolved counts unique problems, not all submissions

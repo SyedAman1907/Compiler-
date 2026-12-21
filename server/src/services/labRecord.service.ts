@@ -5,6 +5,7 @@ import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { logger } from "../lib/logger";
 import { formatFacultyName } from "../utils/formatters";
+import { isLegitimateLabExperiment } from "./labProgramLibrary.service";
 
 function loadPDFDocument(): any {
   return require("pdfkit");
@@ -22,10 +23,38 @@ const STORAGE_DIR =
   process.env.LAB_RECORD_STORAGE_DIR ||
   path.resolve(__dirname, "../../storage/lab-records");
 
+const BRANDING_DIR = path.resolve(__dirname, "../../assets/branding");
+const RGMCET_LOGO_PATH = path.join(BRANDING_DIR, "rgmcet-logo.jpg");
+const CSE_LOGO_PATH = path.join(BRANDING_DIR, "cse-logo.png");
+
 const inflightPdfJobs = new Set<string>();
+
+// Forest-green, charcoal, white & subtle gold palette
+const THEME = {
+  forest: "#14452F",
+  forestLight: "#EBF3EE",
+  charcoal: "#1F2937",
+  muted: "#4B5563",
+  gold: "#B48A3E",
+  border: "#D1D5DB",
+  codeBg: "#F8FAFC",
+  amber: "#B45309",
+  amberBg: "#FEF3C7",
+  greenText: "#166534",
+  white: "#FFFFFF",
+};
 
 async function ensureStorageDir() {
   await fs.mkdir(STORAGE_DIR, { recursive: true });
+}
+
+async function fileExists(p: string): Promise<boolean> {
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function formatIst(d: Date | null | undefined): string {
@@ -33,26 +62,148 @@ function formatIst(d: Date | null | undefined): string {
   return d.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) + " IST";
 }
 
-async function getAssignedProblemsForSubject(subjectCode: string, subjectName: string) {
-  const problems = await prisma.problem.findMany({
-    where: {
-      isPublished: true,
-      deletedAt: null,
-      OR: [
-        { title: { contains: subjectCode, mode: "insensitive" } },
-        { title: { contains: subjectName.replace(/ Lab$/i, ""), mode: "insensitive" } },
-      ],
-    },
-    orderBy: { createdAt: "asc" },
-    include: {
-      testCases: {
-        where: { isSample: true },
-        orderBy: { orderIndex: "asc" },
-        take: 1,
-      },
-    },
+function sanitizeFacultyEmail(email?: string | null): string | null {
+  if (!email) return null;
+  if (email.toLowerCase().endsWith("@college.edu")) return null;
+  return email;
+}
+
+/**
+ * Pure eligibility evaluator: strictly greater than 70% using unrounded percentage.
+ */
+export function evaluateLabRecordEligibility(completedPrograms: number, totalPrograms: number) {
+  const safeTotal = Math.max(0, Number(totalPrograms) || 0);
+  const safeCompleted = Math.min(safeTotal, Math.max(0, Number(completedPrograms) || 0));
+  const rawPct = safeTotal > 0 ? (safeCompleted / safeTotal) * 100 : 0;
+  const eligible = safeTotal > 0 && rawPct > 70;
+  const isComplete = safeTotal > 0 && safeCompleted === safeTotal;
+  const displayPct = Math.round(rawPct * 10) / 10;
+  return { rawPct, displayPct, eligible, isComplete };
+}
+
+export interface AssignedExperiment {
+  canonicalId: string;
+  sourceType: "QUESTION" | "PROBLEM";
+  id: string;
+  experimentNumber: number;
+  title: string;
+  description: string;
+  inputFormat: string | null;
+  outputFormat: string | null;
+  constraints: string | null;
+  difficulty: string;
+  maxMarks: number;
+  sampleInput: string | null;
+}
+
+export async function getAssignedExperimentsForSubject(
+  subjectCode: string,
+  subjectName: string
+): Promise<AssignedExperiment[]> {
+  const codeUpper = subjectCode.toUpperCase();
+  const cleanName = subjectName.replace(/ Lab$/i, "").trim();
+
+  const subject = await prisma.subject.findFirst({
+    where: { code: codeUpper },
+    select: { id: true },
   });
-  return problems;
+
+  const [questions, problems] = await Promise.all([
+    subject
+      ? prisma.question.findMany({
+          where: { isPublished: true, subjectId: subject.id },
+          orderBy: [{ createdAt: "asc" }, { title: "asc" }],
+          include: {
+            testCases: {
+              where: { isHidden: false },
+              orderBy: { orderIndex: "asc" },
+              take: 1,
+            },
+          },
+        })
+      : Promise.resolve([]),
+    prisma.problem.findMany({
+      where: {
+        isPublished: true,
+        deletedAt: null,
+        OR: [
+          { title: { contains: subjectCode, mode: "insensitive" } },
+          ...(cleanName ? [{ title: { contains: cleanName, mode: "insensitive" as const } }] : []),
+        ],
+      },
+      orderBy: { createdAt: "asc" },
+      include: {
+        testCases: {
+          where: { isSample: true },
+          orderBy: { orderIndex: "asc" },
+          take: 1,
+        },
+      },
+    }),
+  ]);
+
+  const seen = new Set<string>();
+  const combined: AssignedExperiment[] = [];
+
+  for (const q of questions) {
+    if (!isLegitimateLabExperiment(q)) continue;
+    const canonicalId = `q:${q.id}`;
+    if (seen.has(canonicalId)) continue;
+    seen.add(canonicalId);
+    combined.push({
+      canonicalId,
+      sourceType: "QUESTION",
+      id: q.id,
+      experimentNumber: combined.length + 1,
+      title: q.title,
+      description: q.description,
+      inputFormat: q.inputFormat,
+      outputFormat: q.outputFormat,
+      constraints: q.constraints,
+      difficulty: q.difficulty,
+      maxMarks: Number(q.maxMarks ?? q.marks ?? 10),
+      sampleInput: q.testCases?.[0]?.input ?? null,
+    });
+  }
+
+  for (const p of problems) {
+    if (!isLegitimateLabExperiment(p)) continue;
+    const canonicalId = `p:${p.id}`;
+    if (seen.has(canonicalId)) continue;
+    seen.add(canonicalId);
+    combined.push({
+      canonicalId,
+      sourceType: "PROBLEM",
+      id: p.id,
+      experimentNumber: combined.length + 1,
+      title: p.title,
+      description: p.description,
+      inputFormat: p.inputFormat ?? null,
+      outputFormat: p.outputFormat ?? null,
+      constraints: p.constraints ?? null,
+      difficulty: p.difficulty,
+      maxMarks: Number(p.marks ?? 10),
+      sampleInput: p.testCases?.[0]?.input ?? null,
+    });
+  }
+
+  return combined;
+}
+
+export type ExperimentStatus = "COMPLETED" | "UNDER_EVALUATION" | "PENDING" | "NOT_ATTEMPTED";
+
+export interface SyncedExperimentDetail {
+  id: string;
+  canonicalId: string;
+  sourceType: "QUESTION" | "PROBLEM";
+  experimentNumber: number;
+  title: string;
+  difficulty: string;
+  status: ExperimentStatus;
+  awardedMarks: number;
+  maxMarks: number;
+  submittedAt: Date | null;
+  language: string | null;
 }
 
 export async function syncStudentLabCompletions(studentUserId: string) {
@@ -68,18 +219,17 @@ export async function syncStudentLabCompletions(studentUserId: string) {
       allocations: {
         where: { isActive: true },
         include: {
-          faculty: { select: { id: true, fullName: true, employeeId: true, title: true } },
+          faculty: { select: { id: true, fullName: true, employeeId: true, title: true, email: true } },
         },
       },
     },
   });
   if (!studentMaster) return [];
 
-  // Batch-fetch assigned problems, student submissions, and existing records to eliminate N+1 queries
-  const [problemsByAlloc, existingRecs] = await Promise.all([
+  const [experimentsByAlloc, existingRecs] = await Promise.all([
     Promise.all(
       studentMaster.allocations.map((alloc) =>
-        getAssignedProblemsForSubject(alloc.subjectCode, alloc.subjectName)
+        getAssignedExperimentsForSubject(alloc.subjectCode, alloc.subjectName)
       )
     ),
     prisma.laboratoryRecord.findMany({
@@ -87,51 +237,123 @@ export async function syncStudentLabCompletions(studentUserId: string) {
     }),
   ]);
 
-  const allProblemIds = Array.from(
-    new Set(problemsByAlloc.flatMap((list) => list.map((p) => p.id)))
+  const allQuestionIds = Array.from(
+    new Set(
+      experimentsByAlloc
+        .flatMap((list) => list.filter((e) => e.sourceType === "QUESTION").map((e) => e.id))
+    )
   );
+  const allProblemIds = Array.from(
+    new Set(
+      experimentsByAlloc
+        .flatMap((list) => list.filter((e) => e.sourceType === "PROBLEM").map((e) => e.id))
+    )
+  );
+
+  const subFilters: any[] = [];
+  if (allQuestionIds.length > 0) subFilters.push({ questionId: { in: allQuestionIds } });
+  if (allProblemIds.length > 0) subFilters.push({ problemId: { in: allProblemIds } });
+
   const allSubs =
-    allProblemIds.length > 0
+    subFilters.length > 0
       ? await prisma.submission.findMany({
-          where: { userId: user.id, problemId: { in: allProblemIds } },
-          select: { problemId: true, status: true },
+          where: { userId: user.id, OR: subFilters },
+          orderBy: { submittedAt: "desc" },
+          select: {
+            id: true,
+            problemId: true,
+            questionId: true,
+            status: true,
+            score: true,
+            language: true,
+            submittedAt: true,
+          },
         })
       : [];
 
-  const acceptedSet = new Set(
-    allSubs.filter((s) => s.status === "ACCEPTED" && s.problemId).map((s) => s.problemId!)
-  );
-  const attemptedSet = new Set(
-    allSubs.filter((s) => s.status !== "ACCEPTED" && s.problemId).map((s) => s.problemId!)
-  );
+  const subsByCanonical = new Map<string, typeof allSubs>();
+  for (const s of allSubs) {
+    const cid = s.questionId ? `q:${s.questionId}` : s.problemId ? `p:${s.problemId}` : null;
+    if (!cid) continue;
+    const arr = subsByCanonical.get(cid) || [];
+    arr.push(s);
+    subsByCanonical.set(cid, arr);
+  }
+
   const existingMap = new Map(existingRecs.map((r) => [r.labAllocationId, r]));
 
   const records = [];
   for (let i = 0; i < studentMaster.allocations.length; i++) {
     const alloc = studentMaster.allocations[i];
-    const problems = problemsByAlloc[i];
-    const totalPrograms = problems.length;
-    const completedPrograms = problems.filter((p) => acceptedSet.has(p.id)).length;
-    const failedPrograms = problems.filter(
-      (p) => !acceptedSet.has(p.id) && attemptedSet.has(p.id)
-    ).length;
+    const experiments = experimentsByAlloc[i];
 
+    let completedPrograms = 0;
+    let failedPrograms = 0;
+    let marksObtained = 0;
+    let maxMarks = 0;
+
+    const experimentDetails: SyncedExperimentDetail[] = experiments.map((exp) => {
+      maxMarks += exp.maxMarks;
+      const subs = subsByCanonical.get(exp.canonicalId) || [];
+      const accepted = subs.find((s) => s.status === "ACCEPTED");
+      const inFlight = subs.find(
+        (s) => s.status === "QUEUED" || s.status === "PROCESSING"
+      );
+
+      let status: ExperimentStatus = "NOT_ATTEMPTED";
+      let awardedMarks = 0;
+      let submittedAt: Date | null = null;
+      let language: string | null = null;
+
+      if (accepted) {
+        status = "COMPLETED";
+        completedPrograms += 1;
+        awardedMarks = accepted.score > 0 ? Math.min(exp.maxMarks, accepted.score) : exp.maxMarks;
+        marksObtained += awardedMarks;
+        submittedAt = accepted.submittedAt;
+        language = accepted.language;
+      } else if (inFlight) {
+        status = "UNDER_EVALUATION";
+        submittedAt = inFlight.submittedAt;
+        language = inFlight.language;
+      } else if (subs.length > 0) {
+        status = "PENDING";
+        failedPrograms += 1;
+        submittedAt = subs[0].submittedAt;
+        language = subs[0].language;
+      }
+
+      return {
+        id: exp.id,
+        canonicalId: exp.canonicalId,
+        sourceType: exp.sourceType,
+        experimentNumber: exp.experimentNumber,
+        title: exp.title,
+        difficulty: exp.difficulty,
+        status,
+        awardedMarks,
+        maxMarks: exp.maxMarks,
+        submittedAt,
+        language,
+      };
+    });
+
+    const totalPrograms = experiments.length;
     const pendingPrograms = Math.max(0, totalPrograms - completedPrograms);
-    const completionPct =
-      totalPrograms > 0 ? Math.round((completedPrograms / totalPrograms) * 100) : 0;
-    const isCompleted = totalPrograms > 0 && completedPrograms === totalPrograms;
+    const { rawPct, displayPct, eligible, isComplete } = evaluateLabRecordEligibility(
+      completedPrograms,
+      totalPrograms
+    );
+    const completionPct = Math.round(rawPct);
 
     const existing = existingMap.get(alloc.id);
 
     let pdfStatus = existing?.pdfStatus || "NOT_ELIGIBLE";
-    if (!isCompleted) {
+    if (!eligible) {
       pdfStatus = "NOT_ELIGIBLE";
     } else if (!existing || existing.pdfStatus === "NOT_ELIGIBLE") {
       pdfStatus = "GENERATING";
-    } else if (
-      existing.pdfStatus === "READY" &&
-      existing.completedPrograms !== completedPrograms
-    ) {
+    } else if (existing.pdfStatus === "READY" && existing.completedPrograms !== completedPrograms) {
       pdfStatus = "UPDATE_AVAILABLE";
     }
 
@@ -155,7 +377,7 @@ export async function syncStudentLabCompletions(studentUserId: string) {
         pendingPrograms,
         failedPrograms,
         completionPct,
-        completionStatus: isCompleted ? "COMPLETED" : "IN_PROGRESS",
+        completionStatus: isComplete ? "COMPLETED" : "IN_PROGRESS",
         pdfStatus: pdfStatus as any,
       },
       update: {
@@ -164,20 +386,28 @@ export async function syncStudentLabCompletions(studentUserId: string) {
         pendingPrograms,
         failedPrograms,
         completionPct,
-        completionStatus: isCompleted ? "COMPLETED" : "IN_PROGRESS",
+        completionStatus: isComplete ? "COMPLETED" : "IN_PROGRESS",
         pdfStatus: pdfStatus as any,
       },
     });
 
-    if (isCompleted && (record.pdfStatus === "GENERATING" || !record.storageKey)) {
+    if (eligible && (record.pdfStatus === "GENERATING" || !record.storageKey)) {
       enqueueLabRecordPdfGeneration(record.id);
     }
 
     records.push({
       ...record,
+      rawCompletionPct: rawPct,
+      displayCompletionPct: displayPct,
+      eligibleForPdf: eligible,
+      isCompleteRecord: isComplete,
+      marksObtained,
+      maxMarks,
+      experiments: experimentDetails,
       facultyName: alloc.faculty
         ? formatFacultyName(alloc.faculty.title, alloc.faculty.fullName)
         : "Not Available",
+      facultyEmail: sanitizeFacultyEmail(alloc.faculty?.email),
       registrationNumber: studentMaster.registrationNumber,
     });
   }
@@ -202,40 +432,61 @@ export function enqueueLabRecordPdfGeneration(recordId: string) {
   });
 }
 
-function drawWatermarkAndFooter(
+function drawPageChrome(
   doc: any,
   regNo: string,
+  subjectCode: string,
   labName: string,
-  pageNumber: number
+  pageNumber: number,
+  recordRef: string
 ) {
   const { width, height } = doc.page;
+
+  // Subtle diagonal watermark
   doc.save();
-  doc.opacity(0.08);
-  doc.fillColor("#857671");
-  doc.fontSize(26);
-  // Repeated diagonal watermark at 40 degrees behind document content
-  for (let y = 140; y < height - 60; y += 220) {
-    for (let x = 60; x < width - 60; x += 240) {
+  doc.opacity(0.05);
+  doc.fillColor(THEME.forest);
+  doc.fontSize(22);
+  for (let y = 160; y < height - 80; y += 230) {
+    for (let x = 70; x < width - 70; x += 250) {
       doc.save();
       doc.translate(x, y);
-      doc.rotate(-40);
+      doc.rotate(-38);
       doc.text(regNo, 0, 0, { lineBreak: false });
       doc.restore();
     }
   }
   doc.restore();
 
+  // Top thin accent bar on content pages (page > 1)
+  if (pageNumber > 1) {
+    doc.save();
+    doc.fillColor(THEME.forest).rect(45, 24, width - 90, 1.5).fill();
+    doc.fontSize(7.5).fillColor(THEME.muted).text(
+      `RGMCET — Dept. of CSE  |  ${subjectCode}: ${labName}`,
+      45,
+      14,
+      { width: width - 90, align: "left", lineBreak: false }
+    );
+    doc.text(regNo, 45, 14, { width: width - 90, align: "right", lineBreak: false });
+    doc.restore();
+  }
+
   // Footer
   doc.save();
-  doc.opacity(1);
-  doc.fontSize(8).fillColor("#625650");
-  doc.text(
-    `RGMCSE Compiler  |  ${regNo}  |  ${labName}  |  Page ${pageNumber}`,
+  doc.fillColor(THEME.gold).rect(45, height - 42, width - 90, 0.8).fill();
+  doc.fontSize(7.5).fillColor(THEME.muted).text(
+    `RGMCSE Compiler  |  Ref: ${recordRef}  |  ${regNo}  |  Page ${pageNumber}`,
     45,
-    height - 32,
+    height - 34,
     { width: width - 90, align: "center", lineBreak: false }
   );
   doc.restore();
+}
+
+function extractAlgorithmText(description: string): string {
+  const match = description.match(/(?:Algorithm|Procedure|Steps)\s*[:\-]\s*([\s\S]+?)(?:\n\n|$)/i);
+  return match ? match[1].trim() : "Standard laboratory implementation as specified in the problem statement.";
 }
 
 export async function generateLabRecordPdf(recordId: string) {
@@ -244,7 +495,18 @@ export async function generateLabRecordPdf(recordId: string) {
   const record = await prisma.laboratoryRecord.findUnique({ where: { id: recordId } });
   if (!record) throw new ApiError("Laboratory record not found", 404);
   if (record.totalPrograms === 0) {
-    throw new ApiError("Cannot generate record for a laboratory with zero assigned programs", 400);
+    throw new ApiError("Cannot generate record for a laboratory with zero assigned experiments", 400);
+  }
+
+  const { eligible, isComplete, displayPct } = evaluateLabRecordEligibility(
+    record.completedPrograms,
+    record.totalPrograms
+  );
+  if (!eligible) {
+    throw new ApiError(
+      "Strictly greater than 70% laboratory completion is required to generate the Laboratory Record PDF",
+      400
+    );
   }
 
   await prisma.laboratoryRecord.update({
@@ -267,36 +529,63 @@ export async function generateLabRecordPdf(recordId: string) {
       select: { id: true },
     });
 
-    const problems = await getAssignedProblemsForSubject(record.subjectCode, record.subjectName);
-    const acceptedSubs = user
-      ? await prisma.submission.findMany({
-          where: {
-            userId: user.id,
-            problemId: { in: problems.map((p) => p.id) },
-            status: "ACCEPTED",
-          },
-          orderBy: { submittedAt: "desc" },
-        })
-      : [];
+    const experiments = await getAssignedExperimentsForSubject(record.subjectCode, record.subjectName);
+    const qIds = experiments.filter((e) => e.sourceType === "QUESTION").map((e) => e.id);
+    const pIds = experiments.filter((e) => e.sourceType === "PROBLEM").map((e) => e.id);
+    const subOr: any[] = [];
+    if (qIds.length > 0) subOr.push({ questionId: { in: qIds } });
+    if (pIds.length > 0) subOr.push({ problemId: { in: pIds } });
 
-    const bestSubByProblem = new Map<string, any>();
-    for (const s of acceptedSubs) {
-      if (s.problemId && !bestSubByProblem.has(s.problemId)) {
-        bestSubByProblem.set(s.problemId, s);
+    const allSubs =
+      user && subOr.length > 0
+        ? await prisma.submission.findMany({
+            where: { userId: user.id, OR: subOr },
+            orderBy: { submittedAt: "desc" },
+            include: {
+              testResults: { orderBy: { id: "asc" }, take: 3 },
+            },
+          })
+        : [];
+
+    const acceptedByCanonical = new Map<string, any>();
+    const latestByCanonical = new Map<string, any>();
+    for (const s of allSubs) {
+      const cid = s.questionId ? `q:${s.questionId}` : s.problemId ? `p:${s.problemId}` : null;
+      if (!cid) continue;
+      if (!latestByCanonical.has(cid)) latestByCanonical.set(cid, s);
+      if (s.status === "ACCEPTED" && !acceptedByCanonical.has(cid)) {
+        acceptedByCanonical.set(cid, s);
       }
+    }
+
+    const entries = await prisma.labRecordEntry.findMany({
+      where: { laboratoryRecordId: record.id },
+    });
+    const entryByExpNo = new Map<number, any>();
+    for (const e of entries) {
+      if (e.experimentNo) entryByExpNo.set(e.experimentNo, e);
     }
 
     const generatedAt = new Date();
     const nextVersion = record.storageKey ? record.recordVersion + 1 : record.recordVersion;
+    const recordRef = `RGMCET-${record.subjectCode}-${student.registrationNumber}-V${nextVersion}`;
     const qrPayload = JSON.stringify({
+      ref: recordRef,
       recordId: record.id,
       regNo: student.registrationNumber,
       subject: record.subjectCode,
+      completionPct: displayPct,
       version: nextVersion,
     });
+
     const QRCode = loadQRCode();
-    const qrDataUrl = await QRCode.toDataURL(qrPayload, { width: 90, margin: 1 });
+    const qrDataUrl = await QRCode.toDataURL(qrPayload, { width: 96, margin: 1 });
     const qrBuffer = Buffer.from(qrDataUrl.split(",")[1], "base64");
+
+    const [hasRgmcetLogo, hasCseLogo] = await Promise.all([
+      fileExists(RGMCET_LOGO_PATH),
+      fileExists(CSE_LOGO_PATH),
+    ]);
 
     const PDFDocument = loadPDFDocument();
     const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true });
@@ -304,103 +593,367 @@ export async function generateLabRecordPdf(recordId: string) {
     doc.on("data", (c: Buffer) => chunks.push(c));
 
     let pageNum = 1;
-    drawWatermarkAndFooter(doc, student.registrationNumber, record.subjectName, pageNum);
+    drawPageChrome(doc, student.registrationNumber, record.subjectCode, record.subjectName, pageNum, recordRef);
     doc.on("pageAdded", () => {
       pageNum++;
-      drawWatermarkAndFooter(doc, student.registrationNumber, record.subjectName, pageNum);
+      drawPageChrome(doc, student.registrationNumber, record.subjectCode, record.subjectName, pageNum, recordRef);
     });
-
-    // Cover / Header
-    doc.fontSize(13).fillColor("#4E413B").text("RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY", { align: "center" });
-    doc.fontSize(10).fillColor("#625650").text("Department of Computer Science and Engineering", { align: "center" });
-    doc.fontSize(10).fillColor("#FF6D24").text("RGMCSE Compiler — LABORATORY PROGRAM RECORD", { align: "center" });
-    doc.moveDown(0.8);
-    doc.fontSize(16).fillColor("#4E413B").text(record.subjectName, { align: "center" });
-    doc.fontSize(10).fillColor("#625650").text(`Subject Code: ${record.subjectCode}`, { align: "center" });
-    doc.moveDown(1);
 
     const facultyName = alloc.faculty
       ? formatFacultyName(alloc.faculty.title, alloc.faculty.fullName)
       : "Not Available";
 
-    const metaRows: Array<[string, string]> = [
-      ["Student Name", student.fullName || "Not Available"],
-      ["Registration Number", student.registrationNumber],
-      ["Department", student.department || "CSE"],
-      ["Batch / Academic Year", `${student.batch || "Not Available"} / ${record.academicYear}`],
-      ["Year / Semester", `Year ${student.year} / Semester ${record.semester}`],
-      ["Section / Group", `${student.section || "Not Available"} / Group ${student.group}`],
-      ["Assigned Faculty", facultyName],
-      ["Programs Completed", `${record.completedPrograms} / ${record.totalPrograms} (${record.completionPct}%)`],
-      ["Approval Status", record.approvalStatus],
-      ["Record ID / Version", `${record.id} (v${nextVersion})`],
-      ["Generated At", formatIst(generatedAt)],
-    ];
+    // =========================================================================
+    // PAGE 1 — COVER PAGE
+    // =========================================================================
+    doc.save();
+    doc.strokeColor(THEME.forest).lineWidth(2).rect(28, 28, doc.page.width - 56, doc.page.height - 76).stroke();
+    doc.strokeColor(THEME.gold).lineWidth(0.8).rect(33, 33, doc.page.width - 66, doc.page.height - 86).stroke();
+    doc.restore();
 
-    const startY = doc.y;
-    for (const [k, v] of metaRows) {
-      doc.fontSize(9).fillColor("#625650").text(`${k}:`, 45, doc.y, { continued: true, width: 150 });
-      doc.fillColor("#241810").text(` ${v}`);
+    const headerY = 52;
+    if (hasRgmcetLogo) {
+      doc.image(RGMCET_LOGO_PATH, 52, headerY, { fit: [68, 68] });
+    }
+    if (hasCseLogo) {
+      doc.image(CSE_LOGO_PATH, doc.page.width - 122, headerY, { fit: [70, 68] });
     }
 
-    doc.image(qrBuffer, doc.page.width - 135, startY, { width: 85 });
-    doc.moveDown(1.2);
+    doc.font("Helvetica-Bold").fontSize(12).fillColor(THEME.forest).text(
+      "RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY",
+      125,
+      54,
+      { width: doc.page.width - 250, align: "center" }
+    );
+    doc.font("Helvetica").fontSize(8.5).fillColor(THEME.muted).text(
+      "(AUTONOMOUS) • NANDYAL - 518501, ANDHRA PRADESH, INDIA",
+      125,
+      doc.y + 2,
+      { width: doc.page.width - 250, align: "center" }
+    );
+    doc.font("Helvetica-Bold").fontSize(10).fillColor(THEME.charcoal).text(
+      "DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING",
+      125,
+      doc.y + 4,
+      { width: doc.page.width - 250, align: "center" }
+    );
 
-    // Structured Index
-    doc.fontSize(12).fillColor("#4E413B").text("Index of Laboratory Experiments", { underline: true });
-    doc.moveDown(0.4);
-    const indexEntries: Array<{ idx: number; title: string; date: string; status: string; page: number }> = [];
+    doc.moveDown(2.2);
+    doc.save();
+    doc.fillColor(THEME.forest).rect(75, doc.y, doc.page.width - 150, 34).fill();
+    doc.font("Helvetica-Bold").fontSize(14).fillColor(THEME.white).text(
+      "LABORATORY RECORD",
+      75,
+      doc.y + 9,
+      { width: doc.page.width - 150, align: "center" }
+    );
+    doc.restore();
 
-    // Estimate page numbers cleanly by recording actual page numbers when rendering experiments
-    const indexStartY = doc.y;
-    doc.fontSize(8.5).fillColor("#625650").text("S.No  |  Experiment Title  |  Completion Date  |  Status");
-    doc.moveDown(0.3);
+    doc.y += 52;
+    doc.font("Helvetica-Bold").fontSize(16).fillColor(THEME.charcoal).text(record.subjectName, 45, doc.y, {
+      width: doc.page.width - 90,
+      align: "center",
+    });
+    doc.font("Helvetica-Bold").fontSize(11).fillColor(THEME.gold).text(
+      `Subject Code: ${record.subjectCode}  |  Academic Year: ${record.academicYear}`,
+      45,
+      doc.y + 4,
+      { width: doc.page.width - 90, align: "center" }
+    );
 
-    problems.forEach((prob, idx) => {
-      const sub = bestSubByProblem.get(prob.id);
-      const dateStr = sub ? formatIst(sub.submittedAt) : "Not Available";
-      const statusStr = sub ? sub.status : "PENDING";
-      indexEntries.push({ idx: idx + 1, title: prob.title, date: dateStr, status: statusStr, page: 0 });
-      doc.fontSize(8.5).fillColor("#241810").text(`${idx + 1}.  ${prob.title}  —  ${dateStr}  [${statusStr}]`);
+    doc.moveDown(1.5);
+    const cardTop = doc.y;
+    doc.save();
+    doc.fillColor(THEME.forestLight).roundedRect(55, cardTop, doc.page.width - 110, 225, 6).fill();
+    doc.strokeColor(THEME.forest).lineWidth(0.8).roundedRect(55, cardTop, doc.page.width - 110, 225, 6).stroke();
+    doc.restore();
+
+    const coverRows: Array<[string, string]> = [
+      ["Student Name", student.fullName || "Not Available"],
+      ["Registration Number", student.registrationNumber],
+      ["Department", student.department || "Computer Science & Engineering"],
+      ["Year & Semester", `Year ${student.year} / Semester ${record.semester}`],
+      ["Section & Group", `Section ${student.section || "-"} / Group ${student.group}`],
+      ["Assigned Faculty", facultyName],
+      ["Experiments Completed", `${record.completedPrograms} / ${record.totalPrograms} (${displayPct}%)`],
+      ["Record Completeness", isComplete ? "Complete Laboratory Record (100%)" : `Partially Completed Record (${displayPct}%)`],
+      ["Record Reference", recordRef],
+      ["Generated On", formatIst(generatedAt)],
+    ];
+
+    let rowY = cardTop + 14;
+    for (const [label, val] of coverRows) {
+      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text(`${label}:`, 72, rowY, {
+        width: 145,
+      });
+      doc.font("Helvetica").fontSize(9.5).fillColor(THEME.charcoal).text(val, 220, rowY, {
+        width: doc.page.width - 375,
+      });
+      rowY += 20;
+    }
+
+    doc.image(qrBuffer, doc.page.width - 155, cardTop + 18, { width: 82 });
+
+    // Signature spaces on Cover Page
+    const sigY = doc.page.height - 115;
+    doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.charcoal);
+    doc.text("__________________________", 70, sigY);
+    doc.text("Faculty In-Charge", 85, sigY + 15);
+    doc.text("__________________________", doc.page.width - 230, sigY);
+    doc.text("Head of Department (CSE)", doc.page.width - 222, sigY + 15);
+
+    // =========================================================================
+    // PAGE 2 — BONAFIDE CERTIFICATE
+    // =========================================================================
+    doc.addPage();
+    if (hasRgmcetLogo) doc.image(RGMCET_LOGO_PATH, 52, 46, { fit: [52, 52] });
+    if (hasCseLogo) doc.image(CSE_LOGO_PATH, doc.page.width - 106, 46, { fit: [54, 52] });
+
+    doc.font("Helvetica-Bold").fontSize(12).fillColor(THEME.forest).text(
+      "RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY",
+      115,
+      48,
+      { width: doc.page.width - 230, align: "center" }
+    );
+    doc.font("Helvetica").fontSize(9).fillColor(THEME.muted).text(
+      "Department of Computer Science and Engineering",
+      115,
+      doc.y + 3,
+      { width: doc.page.width - 230, align: "center" }
+    );
+
+    doc.moveDown(2.5);
+    doc.font("Helvetica-Bold").fontSize(15).fillColor(THEME.forest).text("BONAFIDE CERTIFICATE", 45, doc.y, {
+      width: doc.page.width - 90,
+      align: "center",
+      underline: true,
     });
 
-    // Experiments Content
-    for (let i = 0; i < problems.length; i++) {
-      const prob = problems[i];
-      const sub = bestSubByProblem.get(prob.id);
-      doc.addPage();
+    doc.moveDown(1.8);
+    doc.font("Helvetica").fontSize(11).fillColor(THEME.charcoal).text(
+      `This is to certify that this is the bonafide laboratory record of work carried out by ` +
+        `${student.fullName || student.registrationNumber} (Reg. No: ${student.registrationNumber}), ` +
+        `studying in Year ${student.year}, Semester ${record.semester}, Section ${student.section || "-"}, Group ${student.group}, ` +
+        `Department of Computer Science and Engineering, in the subject "${record.subjectName}" (${record.subjectCode}) ` +
+        `during the Academic Year ${record.academicYear}.`,
+      60,
+      doc.y,
+      { width: doc.page.width - 120, align: "justify", lineGap: 5 }
+    );
 
-      doc.fontSize(12).fillColor("#4E413B").text(`Experiment ${i + 1}: ${prob.title}`);
-      doc.fontSize(8.5).fillColor("#625650").text(
-        `Difficulty: ${prob.difficulty}  |  Language: ${sub?.language || "Not Available"}  |  Status: ${sub?.status || "PENDING"}  |  Completed: ${sub ? formatIst(sub.submittedAt) : "Not Available"}`
+    doc.moveDown(1.5);
+    const certBoxY = doc.y;
+    doc.save();
+    doc.fillColor(THEME.codeBg).roundedRect(60, certBoxY, doc.page.width - 120, 105, 5).fill();
+    doc.strokeColor(THEME.border).roundedRect(60, certBoxY, doc.page.width - 120, 105, 5).stroke();
+    doc.restore();
+
+    const approvalLabel =
+      record.approvalStatus === "APPROVED"
+        ? `Approved (${formatIst(record.approvedAt)})`
+        : record.approvalStatus === "CORRECTIONS_REQUESTED"
+        ? "Corrections Requested by Faculty"
+        : "Pending Faculty Verification";
+
+    doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Academic Record Summary", 75, certBoxY + 12);
+    doc.font("Helvetica").fontSize(9.5).fillColor(THEME.charcoal);
+    doc.text(`Completed Experiments: ${record.completedPrograms} of ${record.totalPrograms} (${displayPct}%)`, 75, certBoxY + 32);
+    doc.text(`Assigned Faculty: ${facultyName}`, 75, certBoxY + 50);
+    doc.text(`Verification / Approval Status: ${approvalLabel}`, 75, certBoxY + 68);
+    doc.text(`Record Reference: ${recordRef}`, 75, certBoxY + 86);
+
+    const certSigY = doc.page.height - 150;
+    doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.charcoal);
+    doc.text("_____________________", 60, certSigY);
+    doc.text("Faculty In-Charge", 68, certSigY + 16);
+    doc.text("_____________________", 230, certSigY);
+    doc.text("Head of Department", 236, certSigY + 16);
+    doc.text("_____________________", 400, certSigY);
+    doc.text("External Examiner", 412, certSigY + 16);
+
+    // =========================================================================
+    // PAGE 3 — EXPERIMENT INDEX (page numbers populated after rendering experiments)
+    // =========================================================================
+    doc.addPage();
+    const indexPageIndex = doc.bufferedPageRange().count - 1;
+    doc.font("Helvetica-Bold").fontSize(13).fillColor(THEME.forest).text("INDEX OF LABORATORY EXPERIMENTS", 45, 48, {
+      width: doc.page.width - 90,
+      align: "center",
+    });
+    doc.moveDown(0.8);
+
+    // Draw index table header
+    const idxTableTop = doc.y;
+    doc.save();
+    doc.fillColor(THEME.forest).rect(45, idxTableTop, doc.page.width - 90, 20).fill();
+    doc.font("Helvetica-Bold").fontSize(8).fillColor(THEME.white);
+    doc.text("S.No", 49, idxTableTop + 6, { width: 26 });
+    doc.text("Exp", 77, idxTableTop + 6, { width: 26 });
+    doc.text("Experiment Title", 105, idxTableTop + 6, { width: 175 });
+    doc.text("Date", 282, idxTableTop + 6, { width: 80 });
+    doc.text("Status", 364, idxTableTop + 6, { width: 65 });
+    doc.text("Marks", 431, idxTableTop + 6, { width: 42 });
+    doc.text("Pg", 475, idxTableTop + 6, { width: 25 });
+    doc.text("Sign", 502, idxTableTop + 6, { width: 45 });
+    doc.restore();
+
+    const indexRowPositions: Array<{ expId: string; y: number }> = [];
+    let idxY = idxTableTop + 22;
+    experiments.forEach((exp, i) => {
+      if (idxY > doc.page.height - 70) {
+        doc.addPage();
+        idxY = 50;
+      }
+      const accepted = acceptedByCanonical.get(exp.canonicalId);
+      const entry = entryByExpNo.get(exp.experimentNumber);
+      const statusStr = accepted ? "COMPLETED" : latestByCanonical.has(exp.canonicalId) ? "PENDING" : "NOT ATTEMPTED";
+      const awarded = accepted ? (accepted.score > 0 ? Math.min(exp.maxMarks, accepted.score) : exp.maxMarks) : 0;
+      const dateStr = accepted ? accepted.submittedAt.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "—";
+
+      doc.save();
+      if (i % 2 === 1) {
+        doc.fillColor(THEME.codeBg).rect(45, idxY - 2, doc.page.width - 90, 20).fill();
+      }
+      doc.font("Helvetica").fontSize(7.5).fillColor(THEME.charcoal);
+      doc.text(String(i + 1), 49, idxY + 2, { width: 26 });
+      doc.text(`#${exp.experimentNumber}`, 77, idxY + 2, { width: 26 });
+      doc.text(exp.title.slice(0, 44), 105, idxY + 2, { width: 175 });
+      doc.text(dateStr, 282, idxY + 2, { width: 80 });
+      doc.fillColor(accepted ? THEME.greenText : THEME.amber).text(statusStr, 364, idxY + 2, { width: 65 });
+      doc.fillColor(THEME.charcoal).text(`${accepted ? awarded : "—"}/${exp.maxMarks}`, 431, idxY + 2, { width: 42 });
+      doc.text("—", 475, idxY + 2, { width: 25 });
+      doc.text(entry?.facultyRemarks ? "Reviewed" : "______", 502, idxY + 2, { width: 45 });
+      doc.restore();
+
+      if (doc.bufferedPageRange().count - 1 === indexPageIndex) {
+        indexRowPositions.push({ expId: exp.canonicalId, y: idxY + 2 });
+      }
+      idxY += 20;
+    });
+
+    // =========================================================================
+    // COMPLETED EXPERIMENT PAGES
+    // =========================================================================
+    const completedExperiments = experiments.filter((e) => acceptedByCanonical.has(e.canonicalId));
+    const pendingExperiments = experiments.filter((e) => !acceptedByCanonical.has(e.canonicalId));
+    const experimentStartPages = new Map<string, number>();
+
+    for (const exp of completedExperiments) {
+      const sub = acceptedByCanonical.get(exp.canonicalId);
+      const entry = entryByExpNo.get(exp.experimentNumber);
+      doc.addPage();
+      const startPageNo = doc.bufferedPageRange().count;
+      experimentStartPages.set(exp.canonicalId, startPageNo);
+
+      doc.font("Helvetica-Bold").fontSize(12).fillColor(THEME.forest).text(
+        `Experiment ${exp.experimentNumber}: ${exp.title}`,
+        45,
+        46,
+        { width: doc.page.width - 90 }
+      );
+      const awarded = sub.score > 0 ? Math.min(exp.maxMarks, sub.score) : exp.maxMarks;
+      doc.font("Helvetica").fontSize(8.5).fillColor(THEME.muted).text(
+        `Language: ${sub.language}  |  Result: ACCEPTED  |  Awarded Marks: ${awarded}/${exp.maxMarks}  |  Submitted: ${formatIst(sub.submittedAt)}`,
+        45,
+        doc.y + 3,
+        { width: doc.page.width - 90 }
+      );
+      doc.moveDown(0.6);
+
+      // Aim & Problem Statement
+      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Aim & Problem Statement:");
+      doc.font("Helvetica").fontSize(8.8).fillColor(THEME.charcoal).text(
+        entry?.aim || exp.description || "Not Available",
+        { width: doc.page.width - 90 }
+      );
+      doc.moveDown(0.4);
+
+      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Algorithm / Procedure:");
+      doc.font("Helvetica").fontSize(8.5).fillColor(THEME.charcoal).text(
+        entry?.algorithm || extractAlgorithmText(exp.description || ""),
+        { width: doc.page.width - 90 }
       );
       doc.moveDown(0.5);
 
-      doc.fontSize(9.5).fillColor("#4E413B").text("Aim / Problem Statement:", { underline: true });
-      doc.fontSize(9).fillColor("#241810").text(prob.description || "Not Available");
-      doc.moveDown(0.5);
+      // Student's Actual Submitted Source Code
+      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Student Submitted Source Code:");
+      doc.moveDown(0.2);
+      doc.font("Courier").fontSize(7.8).fillColor(THEME.charcoal).text(sub.code || "// No source code recorded", {
+        width: doc.page.width - 90,
+      });
+      doc.font("Helvetica").moveDown(0.5);
 
-      if (sub) {
-        doc.fontSize(9.5).fillColor("#4E413B").text("Accepted Student Source Code:", { underline: true });
-        doc.moveDown(0.2);
-        doc.font("Courier").fontSize(8).fillColor("#241810").text(sub.code || "", {
-          width: doc.page.width - 90,
-        });
-        doc.font("Helvetica");
-        doc.moveDown(0.5);
+      // Recorded Input & Output (public sample only, never hidden test cases)
+      const recordedInput = entry?.sampleInput || exp.sampleInput || "(No standard input required)";
+      const recordedOutput =
+        entry?.actualOutput ||
+        sub.testResults?.find((tr: any) => tr.output)?.output ||
+        "All assigned test cases passed.";
+      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Recorded Input & Output:");
+      doc.font("Courier").fontSize(8).fillColor(THEME.charcoal).text(`Input:\n${recordedInput}\n\nOutput:\n${recordedOutput}`, {
+        width: doc.page.width - 90,
+      });
+      doc.font("Helvetica").moveDown(0.5);
 
-        const sampleInput = prob.testCases?.[0]?.input;
-        if (sampleInput) {
-          doc.fontSize(9.5).fillColor("#4E413B").text("Sample Input:", { underline: true });
-          doc.font("Courier").fontSize(8).fillColor("#241810").text(sampleInput);
-          doc.font("Helvetica");
-          doc.moveDown(0.4);
-        }
+      // Test-case Evaluation Summary & Faculty Remarks
+      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Evaluation Summary & Faculty Remarks:");
+      doc.font("Helvetica").fontSize(8.5).fillColor(THEME.charcoal).text(
+        `Result: ACCEPTED (${sub.passedTestCases}/${sub.totalTestCases} test cases passed)  |  Execution Time: ${sub.executionTime ?? "N/A"} ms  |  Awarded Marks: ${awarded}/${exp.maxMarks}`
+      );
+      doc.text(`Faculty Remarks: ${entry?.facultyRemarks || "Not yet reviewed by faculty"}`);
+    }
 
-        doc.fontSize(9.5).fillColor("#4E413B").text("Recorded Evaluation Summary:", { underline: true });
-        doc.fontSize(8.5).fillColor("#241810").text(
-          `Verdict: ${sub.status}  |  Score: ${sub.score}  |  Test Cases Passed: ${sub.passedTestCases}/${sub.totalTestCases}  |  Execution Time: ${sub.executionTime ?? "N/A"} ms`
+    // =========================================================================
+    // FINAL PAGES — PENDING EXPERIMENTS (only when < 100%)
+    // =========================================================================
+    if (pendingExperiments.length > 0) {
+      doc.addPage();
+      const pendingPageNo = doc.bufferedPageRange().count;
+
+      doc.save();
+      doc.fillColor(THEME.amberBg).roundedRect(45, 46, doc.page.width - 90, 34, 4).fill();
+      doc.font("Helvetica-Bold").fontSize(10.5).fillColor(THEME.amber).text(
+        `PARTIALLY COMPLETED RECORD (${displayPct}%) — PENDING EXPERIMENTS`,
+        55,
+        57,
+        { width: doc.page.width - 110, align: "center" }
+      );
+      doc.restore();
+
+      doc.y = 92;
+      pendingExperiments.forEach((exp, idx) => {
+        experimentStartPages.set(exp.canonicalId, pendingPageNo);
+        const latest = latestByCanonical.get(exp.canonicalId);
+        const statusStr = latest ? `PENDING (${latest.status})` : "NOT ATTEMPTED";
+        const reason = latest
+          ? `Last attempt ended with ${latest.status}; accepted submission required.`
+          : "No accepted submission recorded yet.";
+
+        doc.font("Helvetica-Bold").fontSize(9).fillColor(THEME.charcoal).text(
+          `${idx + 1}. [Exp #${exp.experimentNumber}] ${exp.title}`,
+          45,
+          doc.y
         );
+        doc.font("Helvetica").fontSize(8.2).fillColor(THEME.muted).text(
+          `   Status: ${statusStr}  |  Max Marks: ${exp.maxMarks}  |  Reason: ${reason}`
+        );
+        doc.moveDown(0.35);
+      });
+    }
+
+    // Populate actual page numbers into the Index page
+    if (indexRowPositions.length > 0) {
+      doc.switchToPage(indexPageIndex);
+      for (const row of indexRowPositions) {
+        const pg = experimentStartPages.get(row.expId);
+        if (pg) {
+          doc.save();
+          doc.fillColor(THEME.white).rect(474, row.y - 1, 26, 12).fill();
+          doc.font("Helvetica-Bold").fontSize(7.5).fillColor(THEME.forest).text(String(pg), 475, row.y, {
+            width: 25,
+          });
+          doc.restore();
+        }
       }
     }
 
@@ -411,7 +964,7 @@ export async function generateLabRecordPdf(recordId: string) {
     });
 
     const checksumSha256 = crypto.createHash("sha256").update(pdfBuffer).digest("hex");
-    const filename = `${student.registrationNumber}_${record.subjectCode}_v${nextVersion}.pdf`;
+    const filename = `RGMCET_${student.registrationNumber}_${record.subjectCode}_v${nextVersion}.pdf`;
     const filePath = path.join(STORAGE_DIR, filename);
     await fs.writeFile(filePath, pdfBuffer);
 
@@ -436,7 +989,7 @@ export async function generateLabRecordPdf(recordId: string) {
 }
 
 export async function getAuthorizedLabRecordPdf(recordId: string, userId: string, role: string) {
-  const record = await prisma.laboratoryRecord.findUnique({ where: { id: recordId } });
+  let record = await prisma.laboratoryRecord.findUnique({ where: { id: recordId } });
   if (!record) throw new ApiError("Laboratory record not found", 404);
 
   const student = await prisma.studentMaster.findUnique({
@@ -463,15 +1016,27 @@ export async function getAuthorizedLabRecordPdf(recordId: string, userId: string
     if (alloc?.faculty?.email?.toLowerCase() !== user.email.toLowerCase()) {
       throw new ApiError("You are only authorized to access records for your assigned students", 403);
     }
+  } else if (upperRole !== "ADMIN" && upperRole !== "SUPER_ADMIN") {
+    throw new ApiError("Forbidden", 403);
   }
 
-  if (!record.storageKey || record.pdfStatus !== "READY") {
-    throw new ApiError("PDF is not ready yet", 404);
+  const { eligible } = evaluateLabRecordEligibility(record.completedPrograms, record.totalPrograms);
+  if (!eligible) {
+    throw new ApiError(
+      "Strictly greater than 70% laboratory completion is required before downloading the Laboratory Record PDF",
+      403
+    );
   }
 
-  const filePath = path.join(STORAGE_DIR, record.storageKey);
+  let filePath = record.storageKey ? path.join(STORAGE_DIR, record.storageKey) : null;
+  if (!filePath || record.pdfStatus !== "READY" || !(await fileExists(filePath))) {
+    record = await generateLabRecordPdf(record.id);
+    filePath = record.storageKey ? path.join(STORAGE_DIR, record.storageKey) : null;
+  }
+  if (!filePath) throw new ApiError("PDF is not ready yet", 404);
+
   const buffer = await fs.readFile(filePath);
-  const downloadName = `${student?.registrationNumber || "STUDENT"}_${record.subjectCode}_Lab_Record.pdf`;
+  const downloadName = `RGMCET_${student?.registrationNumber || "STUDENT"}_${record.subjectCode}_Lab_Record.pdf`;
   return { buffer, downloadName, record };
 }
 
@@ -570,11 +1135,11 @@ export async function listHodLabRecords(params: {
       orderBy: [{ student: { registrationNumber: "asc" } }, { subjectCode: "asc" }],
       include: {
         student: { select: { id: true, registrationNumber: true, fullName: true, section: true, group: true } },
-        faculty: { select: { fullName: true, employeeId: true } },
+        faculty: { select: { fullName: true, employeeId: true, title: true } },
       },
     }),
-    getAssignedProblemsForSubject("ML", "Machine Learning Lab").then((p) => p.length),
-    getAssignedProblemsForSubject("CNS", "Cryptography and Network Security Lab").then((p) => p.length),
+    getAssignedExperimentsForSubject("ML", "Machine Learning Lab").then((p) => p.length),
+    getAssignedExperimentsForSubject("CNS", "Cryptography and Network Security Lab").then((p) => p.length),
   ]);
 
   const existingRecs = await prisma.laboratoryRecord.findMany({
@@ -601,7 +1166,7 @@ export async function listHodLabRecords(params: {
       group: a.student.group || "-",
       subjectCode: a.subjectCode,
       subjectName: a.subjectName,
-      facultyName: a.faculty.fullName || a.faculty.employeeId,
+      facultyName: a.faculty ? formatFacultyName(a.faculty.title, a.faculty.fullName) : "Not Available",
       completedPrograms,
       totalPrograms,
       completionPct,

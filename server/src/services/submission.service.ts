@@ -905,9 +905,23 @@ export async function processAcceptedSubmission(params: {
     return { isFirstAccept, studentProfileId };
   });
 
-  // 9. Invalidate dashboard & leaderboard caches immediately
+  // 9. Synchronize laboratory completion records & invalidate caches immediately
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { syncStudentLabCompletions } = require("./labRecord.service");
+    await syncStudentLabCompletions(userId);
+  } catch (err) {
+    logger.warn("[Submission] Lab completion sync failed", {
+      submissionId,
+      userId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+
   await Promise.all([
     invalidateCachePrefix(`student:dashboard:${userId}`),
+    invalidateCachePrefix(`student:${userId}`),
+    invalidateCachePrefix("lab-records:"),
     invalidateCachePrefix("leaderboard:"),
     invalidateCachePrefix("portal:"),
   ]).catch(() => {});
