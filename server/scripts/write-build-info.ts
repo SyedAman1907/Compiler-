@@ -9,9 +9,17 @@ import { writeFileSync, existsSync, mkdirSync } from "fs";
 import { join } from "path";
 
 try {
+  // Railway exposes the deployed source commit via RAILWAY_GIT_COMMIT during
+  // builds. Fall back to `git rev-parse HEAD` for local/CI builds outside
+  // Railway. This captures the ACTUAL deployment commit rather than a
+  // manually configured (and potentially stale) COMMIT_SHA env var.
   let commitSha = "unknown";
   try {
-    commitSha = execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
+    if (process.env.RAILWAY_GIT_COMMIT) {
+      commitSha = process.env.RAILWAY_GIT_COMMIT.trim();
+    } else {
+      commitSha = execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
+    }
   } catch {
     // git may not be available in all environments
   }

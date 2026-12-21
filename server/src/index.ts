@@ -5,6 +5,7 @@ import { prisma } from "./lib/prisma";
 import { logger } from "./lib/logger";
 import { createApp } from "./app";
 import { contestScheduler } from "./schedulers/contestScheduler";
+import { battleScheduler } from "./schedulers/battleScheduler";
 import { labScheduler, setLabSchedulerIo } from "./services/labFeedbackAttendance.service";
 import { startLeetCodeSyncScheduler, stopLeetCodeSyncScheduler } from "./services/leetcodeSync.service";
 import { startSubmissionWorker } from "./workers/submission.worker";
@@ -77,6 +78,7 @@ async function bootstrap() {
 
   // Start persistent contest scheduler with startup recovery
   contestScheduler.start();
+  battleScheduler.start();
   setLabSchedulerIo(io);
   labScheduler.start();
   startLeetCodeSyncScheduler();
@@ -108,6 +110,7 @@ async function bootstrap() {
     logger.info(`[RGMCSE] ${signal} received, shutting down gracefully...`);
     try {
       contestScheduler.stop();
+      battleScheduler.stop();
       labScheduler.stop();
       await stopLeetCodeSyncScheduler();
       await shutdownQueues();

@@ -10,7 +10,7 @@ export function LeetCodeLeaderboard() {
   const { data, isLoading } = useQuery({
     queryKey: ["leetcode-leaderboard"],
     queryFn: async () => {
-      const res = await api.get("/api/leaderboard/leetcode");
+      const res = await api.get("/portal/leaderboard/leetcode");
       return res.data.data;
     },
   });

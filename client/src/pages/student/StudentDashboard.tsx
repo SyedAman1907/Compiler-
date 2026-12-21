@@ -22,7 +22,7 @@ export function StudentDashboard() {
   async function loadData() {
     try {
       const [statsRes, labsRes] = await Promise.all([
-        api.get("/student/dashboard"),
+        api.get("/portal/student/dashboard"),
         api.get("/student/labs"),
       ]);
       setStats(statsRes.data.data || {});

@@ -158,7 +158,12 @@ export function createApp(): AppWithIO {
     });
   });
 
-  // Version endpoint for deployment verification
+  // Version endpoint for deployment verification.
+  // The commit/buildTime come from build-info.json, which is generated at
+  // build time from the actual deployment source commit (git rev-parse HEAD,
+  // or the RAILWAY_GIT_COMMIT env var on Railway). The manually configured
+  // COMMIT_SHA env var MUST NOT override the compiled release SHA — that is
+  // what caused the stale /api/version on production.
   app.get(["/version", "/api/version"], (_req, res) => {
     let commit = "unknown";
     let buildTime = "unknown";
@@ -172,8 +177,8 @@ export function createApp(): AppWithIO {
     } catch {}
     res.json({
       service: "cynex-codearena-backend",
-      commit: process.env.COMMIT_SHA || commit,
-      buildTime: process.env.BUILD_TIMESTAMP || buildTime,
+      commit,
+      buildTime,
       version: "2.0.0",
       time: new Date().toISOString(),
     });

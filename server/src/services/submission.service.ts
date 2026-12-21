@@ -1,4 +1,4 @@
-import { Prisma, SubmissionStatus, Language } from "@prisma/client";
+import { Prisma, SubmissionStatus, Language, BattleStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { logger } from "../lib/logger";
 import { ApiError } from "../middleware/error";
@@ -416,16 +416,54 @@ export async function processSubmissionAsync(
 
     // Update leaderboard if contest submission and accepted
     if (contestId && finalStatus === SubmissionStatus.ACCEPTED) {
-      await updateLeaderboardEntry(contestId, userId, problemId, score);
-      // Broadcast leaderboard update to all contest participants
-      if (io) {
-        io.to(`contest:${contestId}`).emit("leaderboard:update", {
-          contestId,
-          userId,
-          problemId,
-          score,
-          timestamp: new Date().toISOString(),
+      // Check whether contestId refers to a battle or a real contest
+      const battle = await prisma.codingBattle.findUnique({
+        where: { id: contestId },
+        select: { id: true, status: true },
+      });
+
+      if (battle) {
+        // Battle submission: update participant score + problems solved
+        const participant = await prisma.battleParticipant.findUnique({
+          where: { battleId_userId: { battleId: contestId, userId } },
+          select: { id: true, score: true, problemsSolved: true },
         });
+        if (participant && battle.status === BattleStatus.STARTED) {
+          const priorAccepted = await prisma.submission.count({
+            where: { contestId, userId, problemId, status: SubmissionStatus.ACCEPTED },
+          });
+          const isFirstSolve = priorAccepted === 0;
+          await prisma.battleParticipant.update({
+            where: { id: participant.id },
+            data: {
+              score: { increment: score },
+              problemsSolved: isFirstSolve ? { increment: 1 } : { set: participant.problemsSolved },
+              totalPenalty: { increment: Math.round(maxTime) },
+            },
+          });
+        }
+        if (io) {
+          io.to(`battle:${contestId}`).emit("battle:progress", {
+            battleId: contestId,
+            userId,
+            score: score,
+            problemsSolved: 1,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      } else {
+        // Real contest submission: update contest leaderboard
+        await updateLeaderboardEntry(contestId, userId, problemId, score);
+        // Broadcast leaderboard update to all contest participants
+        if (io) {
+          io.to(`contest:${contestId}`).emit("leaderboard:update", {
+            contestId,
+            userId,
+            problemId,
+            score,
+            timestamp: new Date().toISOString(),
+          });
+        }
       }
     }
 
