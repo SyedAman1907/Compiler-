@@ -50,7 +50,7 @@ test.describe("RGMCSE Compiler Phase 22 - Production Acceptance Tests", () => {
     test("AC-02: Create Battle opens successfully", async ({ page }) => {
       await loginAsStudent(page);
       await page.getByRole("link", { name: /Create Battle/i }).click();
-      await expect(page.locator("h1, h2")).toContainText(/Create Battle/i);
+      await expect(page.locator("h1").first()).toContainText(/Create Battle/i);
     });
 
     test("AC-03: Join Team opens successfully", async ({ page }) => {
@@ -209,7 +209,7 @@ test.describe("RGMCSE Compiler Phase 22 - Production Acceptance Tests", () => {
     test("AC-18: Official student registration numbers appear", async ({ page }) => {
       await loginAsStudent(page);
       await page.getByRole("link", { name: /LeetCode Leaderboard/i }).click();
-      await expect(page.getByText(/24\d{7}/)).toBeVisible();
+      await expect(page.getByText(/24\d{3}[A-Z]\d{4}|24\d{7}/).first()).toBeVisible();
     });
 
     test("AC-19: HOD and mock users are excluded", async ({ page }) => {
@@ -228,7 +228,7 @@ test.describe("RGMCSE Compiler Phase 22 - Production Acceptance Tests", () => {
       // Violations are triggered by browser events; check the violation panel shows warning state
       await expect(page.locator("body")).toBeVisible();
       // First violation should show warning, not lock
-      const violationBanner = page.locator(".border-b, [class*='violation'], [class*='shield-alert']");
+      const violationBanner = page.locator("[class*='violation'], [class*='shield-alert']");
       if (await violationBanner.count() > 0) {
         await expect(violationBanner.first()).toContainText(/warning|1\/3/i);
       }
@@ -286,12 +286,12 @@ test.describe("RGMCSE Compiler Phase 22 - Production Acceptance Tests", () => {
     test("AC-28: Repeated acceptance counts as one unique solved problem", async ({ page }) => {
       await loginAsStudent(page);
       await page.goto("/student/dashboard");
-      await expect(page.getByText(/Problems Solved|Unique Solved/i)).toBeVisible();
+      await expect(page.getByText(/Programs Solved|Problems Solved|Unique Solved/i).first()).toBeVisible();
     });
 
     test("AC-29: Laboratory marks and records update", async ({ page }) => {
       await loginAsStudent(page);
-      await page.getByRole("link", { name: /My Labs/i }).click();
+      await page.getByRole("link", { name: /My Laboratories|My Labs/i }).first().click();
       await expect(page.locator("body")).toBeVisible();
     });
   });

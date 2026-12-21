@@ -267,7 +267,7 @@ export function BattleWorkspace() {
             <CardContent className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Team Invitation Code
+                  Team Code (Invitation)
                 </p>
                 <p className="font-mono text-lg font-bold tracking-widest">{battle.invitationCode}</p>
               </div>

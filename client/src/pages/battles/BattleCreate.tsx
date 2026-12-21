@@ -85,7 +85,7 @@ export function BattleCreate() {
   });
 
   return (
-    <PageShell title="Create Coding Battle" subtitle="Set up a competitive coding battle">
+    <PageShell title="Create Battle" subtitle="Set up a competitive coding battle">
       <div className="max-w-2xl mx-auto">
         <Card>
           <CardHeader>

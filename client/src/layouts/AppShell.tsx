@@ -178,6 +178,7 @@ const ADMIN_NAV: NavGroup[] = [
       { label: "Laboratory Records", href: "/admin/lab-records", icon: FileText },
       { label: "Question Bank", href: "/admin/questions", icon: Code2 },
       { label: "Contests", href: "/admin/contests", icon: Trophy },
+      { label: "Coding Battles", href: "/admin/battles", icon: Zap },
       { label: "Attendance", href: "/admin/attendance", icon: CalendarCheck },
       { label: "Violations", href: "/admin/violations", icon: ShieldAlert },
       { label: "Feedback", href: "/admin/feedback", icon: FileText },
