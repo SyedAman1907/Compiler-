@@ -305,6 +305,9 @@ export async function ensureAdditiveSchema(): Promise<void> {
     `CREATE INDEX IF NOT EXISTS "CodingProfile_hardSolved_idx" ON "CodingProfile"("hardSolved")`,
     `CREATE INDEX IF NOT EXISTS "Submission_status_submittedAt_idx" ON "Submission"("status", "submittedAt")`,
     `CREATE INDEX IF NOT EXISTS "LabScore_bestScore_idx" ON "LabScore"("bestScore")`,
+    // --- Coding Battle difficulty & participant readiness ---
+    `ALTER TABLE "CodingBattle" ADD COLUMN IF NOT EXISTS "difficulty" TEXT`,
+    `ALTER TABLE "BattleParticipant" ADD COLUMN IF NOT EXISTS "isReady" BOOLEAN NOT NULL DEFAULT false`,
   ];
 
   for (const sql of statements) {
