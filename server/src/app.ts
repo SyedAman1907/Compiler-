@@ -55,6 +55,11 @@ import { ensureDraftLabSubjectsAndPrograms } from "./services/labProgramLibrary.
 import { importRoutes } from "./controllers/import.controller";
 import { profileRoutes } from "./controllers/profile.controller";
 import { forumRoutes } from "./controllers/forum.controller";
+import {
+  studentDashboardHandler,
+  getMlRoteQuestionHandler,
+  leetCodeLeaderboardHandler,
+} from "./controllers/portal.controller";
 import { swaggerDocs } from "./utils/swagger";
 import { socketHandler } from "./sockets/socketHandler";
 import { setIo } from "./services/submission.service";
@@ -290,6 +295,32 @@ app.use("/api/academic", academicRoutes);
 app.use("/api/import", academicImportRoutes);
 app.use("/api/compiler", compilerRoutes);
 app.use("/api/portal", portalRoutes);
+
+// Direct-path aliases for portal routes called at the documented short paths
+// (/api/student/dashboard, /api/student/ml-rote-question, /api/leaderboard/leetcode).
+// Keeps the /api/portal/* registrations intact while ensuring these routes
+// respond at their listed paths too (401 when unauthenticated, not 404).
+app.get(
+  "/api/student/dashboard",
+  authenticate,
+  requireAuth,
+  authorize("STUDENT"),
+  studentDashboardHandler,
+);
+app.get(
+  "/api/student/ml-rote-question",
+  authenticate,
+  requireAuth,
+  authorize("STUDENT"),
+  getMlRoteQuestionHandler,
+);
+app.get(
+  "/api/leaderboard/leetcode",
+  authenticate,
+  requireAuth,
+  leetCodeLeaderboardHandler,
+);
+
   app.use("/api/faculty", facultyRoutes);
 app.use("/api/viva", vivaRoutes);
 app.use("/api/lab-records", labRecordEntryRoutes);
