@@ -309,6 +309,24 @@ export async function ensureAdditiveSchema(): Promise<void> {
     `ALTER TABLE "CodingBattle" ADD COLUMN IF NOT EXISTS "difficulty" TEXT`,
     `ALTER TABLE "BattleParticipant" ADD COLUMN IF NOT EXISTS "isReady" BOOLEAN NOT NULL DEFAULT false`,
     `ALTER TABLE "BattleParticipant" ADD COLUMN IF NOT EXISTS "team" TEXT NOT NULL DEFAULT 'A'`,
+    // --- Central Community Question Bank ---
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "topic" TEXT`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "category" TEXT`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "sampleInput" TEXT`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "sampleOutput" TEXT`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "referenceSolution" JSONB`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "suggestedTimeMinutes" INTEGER NOT NULL DEFAULT 30`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "usageEligibility" TEXT[] NOT NULL DEFAULT ARRAY['PRACTICE','BATTLE','CONTEST']::TEXT[]`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "workflowStatus" TEXT NOT NULL DEFAULT 'PUBLISHED'`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "authorRole" TEXT NOT NULL DEFAULT 'FACULTY'`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "originalityDeclared" BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "reviewFeedback" TEXT`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "reviewedBy" UUID`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "reviewedAt" TIMESTAMP(3)`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "version" INTEGER NOT NULL DEFAULT 1`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "battleUsageCount" INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE "Question" ADD COLUMN IF NOT EXISTS "contestUsageCount" INTEGER NOT NULL DEFAULT 0`,
+    `CREATE INDEX IF NOT EXISTS "Question_workflowStatus_idx" ON "Question"("workflowStatus")`,
   ];
 
   for (const sql of statements) {

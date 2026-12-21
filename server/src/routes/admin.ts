@@ -46,6 +46,107 @@ router.post("/contests/:contestId/cancel", cancelAdminContest);
 router.get("/contests/:contestId/details", getAdminContestDetails);
 router.post("/contests/:contestId/questions", addQuestionToAdminContest);
 router.post("/contests/:contestId/assign-students", assignEligibleStudentsToContest);
+
+// HOD Battle Management & Monitoring
+router.get("/battles", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const statusFilter = req.query.status ? String(req.query.status).toUpperCase() : undefined;
+    const typeFilter = req.query.type ? String(req.query.type).toUpperCase() : undefined;
+    const where: any = {};
+    if (statusFilter && statusFilter !== "ALL") where.status = statusFilter;
+    if (typeFilter && typeFilter !== "ALL") where.type = typeFilter;
+
+    const [battles, totalCount, activeCount, waitingCount, completedCount, cancelledCount] = await Promise.all([
+      prisma.codingBattle.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        take: 100,
+        include: {
+          creator: { select: { id: true, fullName: true, registrationNumber: true } },
+          winner: { select: { id: true, fullName: true, registrationNumber: true } },
+          participants: {
+            include: { user: { select: { id: true, fullName: true, registrationNumber: true, section: true } } },
+            orderBy: [{ score: "desc" }, { joinedAt: "asc" }],
+          },
+          battleQuestions: {
+            include: { question: { select: { id: true, title: true, difficulty: true, maxMarks: true } } },
+            orderBy: { orderIndex: "asc" },
+          },
+          _count: { select: { participants: true } },
+        },
+      }),
+      prisma.codingBattle.count(),
+      prisma.codingBattle.count({ where: { status: "STARTED" } }),
+      prisma.codingBattle.count({ where: { status: "WAITING" } }),
+      prisma.codingBattle.count({ where: { status: "COMPLETED" } }),
+      prisma.codingBattle.count({ where: { status: "CANCELLED" } }),
+    ]);
+
+    const battleIds = battles.map((b) => b.id);
+    const violations = battleIds.length
+      ? await prisma.violation.findMany({
+          where: { contestId: { in: battleIds } },
+          orderBy: { timestamp: "desc" },
+          take: 100,
+          include: {
+            student: {
+              include: { user: { select: { fullName: true, registrationNumber: true } } },
+            },
+          },
+        })
+      : [];
+
+    res.json({
+      success: true,
+      data: {
+        battles,
+        summary: {
+          total: totalCount,
+          active: activeCount,
+          waiting: waitingCount,
+          completed: completedCount,
+          cancelled: cancelledCount,
+          violations: violations.length,
+        },
+        violations,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/battles/export", async (_req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const battles = await prisma.codingBattle.findMany({
+      orderBy: { createdAt: "desc" },
+      take: 250,
+      include: {
+        creator: { select: { fullName: true, registrationNumber: true } },
+        winner: { select: { fullName: true, registrationNumber: true } },
+        _count: { select: { participants: true } },
+      },
+    });
+    const header = "Battle ID,Title,Mode,Status,Participants,Creator,Winner,Created At\n";
+    const lines = battles.map((b) =>
+      [
+        b.id,
+        `"${String(b.title || "").replace(/"/g, '""')}"`,
+        b.type,
+        b.status,
+        b._count.participants,
+        `"${b.creator?.registrationNumber || b.creator?.fullName || ""}"`,
+        `"${b.winner?.registrationNumber || b.winner?.fullName || "-"}"`,
+        b.createdAt.toISOString(),
+      ].join(",")
+    );
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", 'attachment; filename="rgmcse-battles-report.csv"');
+    res.send(header + lines.join("\n"));
+  } catch (err) {
+    next(err);
+  }
+});
 router.get("/proposals", listProposals);
 router.post("/proposals/:proposalId/process", processProposal);
 router.get("/audit-logs", getAuditLogs);

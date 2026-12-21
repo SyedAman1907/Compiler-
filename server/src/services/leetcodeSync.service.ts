@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { logger } from "../lib/logger";
 import { createQueue, getRedisUrl } from "../queues/connection";
+import { invalidateCachePrefix } from "../lib/cache";
 
 export interface LeetCodeScoringConfig {
   easy: number;
@@ -890,5 +891,295 @@ export async function getCommunityContributionsTab(page = 1, limit = 25) {
       totalPages: Math.max(1, Math.ceil(total / safeLimit)),
     },
     entries,
+  };
+}
+
+export interface OverallWeightConfig {
+  leetcodeWeight: number;
+  contestWeight: number;
+  communityWeight: number;
+}
+
+const DEFAULT_OVERALL_WEIGHTS: OverallWeightConfig = {
+  leetcodeWeight: 40,
+  contestWeight: 40,
+  communityWeight: 20,
+};
+
+export async function getOverallWeightConfig(): Promise<OverallWeightConfig> {
+  const row = await prisma.platformSettings
+    .findUnique({ where: { key: "overall_leaderboard_weights" } })
+    .catch(() => null);
+  const val = (row?.value as Record<string, any> | null) || {};
+  const lc = Number(val.leetcodeWeight ?? DEFAULT_OVERALL_WEIGHTS.leetcodeWeight);
+  const co = Number(val.contestWeight ?? DEFAULT_OVERALL_WEIGHTS.contestWeight);
+  const cm = Number(val.communityWeight ?? DEFAULT_OVERALL_WEIGHTS.communityWeight);
+  if (Number.isFinite(lc) && Number.isFinite(co) && Number.isFinite(cm) && Math.round(lc + co + cm) === 100) {
+    return { leetcodeWeight: lc, contestWeight: co, communityWeight: cm };
+  }
+  return DEFAULT_OVERALL_WEIGHTS;
+}
+
+export async function updateOverallWeightConfig(
+  actorId: string,
+  input: OverallWeightConfig
+): Promise<OverallWeightConfig> {
+  const lc = Number(input.leetcodeWeight);
+  const co = Number(input.contestWeight);
+  const cm = Number(input.communityWeight);
+  if (!Number.isFinite(lc) || !Number.isFinite(co) || !Number.isFinite(cm) || lc < 0 || co < 0 || cm < 0) {
+    throw new ApiError("Weights must be non-negative numbers", 400);
+  }
+  if (Math.round((lc + co + cm) * 100) / 100 !== 100) {
+    throw new ApiError("Total weightage across LeetCode, Contest, and Community must equal 100%", 400);
+  }
+  const next = { leetcodeWeight: lc, contestWeight: co, communityWeight: cm };
+  await prisma.$transaction([
+    prisma.platformSettings.upsert({
+      where: { key: "overall_leaderboard_weights" },
+      create: { key: "overall_leaderboard_weights", value: next as any, updatedBy: actorId },
+      update: { value: next as any, updatedBy: actorId },
+    }),
+    prisma.auditLog.create({
+      data: {
+        actorId,
+        action: "OVERALL_LEADERBOARD_WEIGHTS_UPDATED",
+        resource: "PlatformSettings",
+        resourceId: "overall_leaderboard_weights",
+        details: next as any,
+      },
+    }),
+  ]);
+  await invalidateCachePrefix("leaderboard:").catch(() => {});
+  return next;
+}
+
+export interface UnifiedStudentRaw {
+  registrationNumber: string;
+  studentName: string;
+  section: string;
+  group: string;
+  leetcodeUsername: string | null;
+  leetcodeStatus: "LINKED" | "UNLINKED" | "FAILED";
+  lastSyncedAt: string | null;
+  leetcodeEasy: number;
+  leetcodeMedium: number;
+  leetcodeHard: number;
+  leetcodeTotal: number;
+  leetcodeWeightedRaw: number;
+  contestPoints: number;
+  contestsParticipated: number;
+  approvedContributions: number;
+  communityPoints: number;
+}
+
+export function computeUnifiedLeaderboardRows(
+  rawRows: UnifiedStudentRaw[],
+  weights: OverallWeightConfig
+) {
+  const maxLc = rawRows.reduce((m, r) => Math.max(m, r.leetcodeWeightedRaw), 0);
+  const maxContest = rawRows.reduce((m, r) => Math.max(m, r.contestPoints), 0);
+  const maxComm = rawRows.reduce((m, r) => Math.max(m, r.communityPoints), 0);
+
+  const scored = rawRows.map((r) => {
+    const lcNorm = maxLc > 0 ? (r.leetcodeWeightedRaw / maxLc) * 100 : 0;
+    const contestNorm = maxContest > 0 ? (r.contestPoints / maxContest) * 100 : 0;
+    const communityNorm = maxComm > 0 ? (r.communityPoints / maxComm) * 100 : 0;
+    const overallScore =
+      Math.round(
+        (lcNorm * (weights.leetcodeWeight / 100) +
+          contestNorm * (weights.contestWeight / 100) +
+          communityNorm * (weights.communityWeight / 100)) *
+          100
+      ) / 100;
+
+    return {
+      ...r,
+      leetcodeNormalized: Math.round(lcNorm * 100) / 100,
+      contestNormalized: Math.round(contestNorm * 100) / 100,
+      communityNormalized: Math.round(communityNorm * 100) / 100,
+      overallScore,
+    };
+  });
+
+  scored.sort(
+    (a, b) =>
+      b.overallScore - a.overallScore ||
+      b.leetcodeTotal - a.leetcodeTotal ||
+      b.contestPoints - a.contestPoints ||
+      b.communityPoints - a.communityPoints ||
+      a.registrationNumber.localeCompare(b.registrationNumber)
+  );
+
+  return scored.map((r, idx) => ({
+    rank: idx + 1,
+    ...r,
+  }));
+}
+
+export async function getUnifiedLeaderboard(params: {
+  page?: number;
+  limit?: number;
+  search?: string;
+  section?: string;
+  group?: string;
+  sortBy?: string;
+  viewerRegistrationNumber?: string | null;
+}) {
+  const safePage = Math.max(1, params.page || 1);
+  const safeLimit = Math.max(1, Math.min(100, params.limit || 25));
+
+  const [weights, scoringCfg, masterStudents, users, profiles, contestParts, approvedQs, ledgerSums] =
+    await Promise.all([
+      getOverallWeightConfig(),
+      getLeetCodeScoringConfig(),
+      prisma.studentMaster.findMany({
+        where: { isActive: true },
+        select: { registrationNumber: true, fullName: true, section: true, group: true },
+        orderBy: { registrationNumber: "asc" },
+      }),
+      prisma.user.findMany({
+        where: { role: "STUDENT", registrationNumber: { not: null } },
+        select: { id: true, registrationNumber: true, fullName: true, email: true, role: true, isSuspended: true, deletedAt: true },
+      }),
+      prisma.codingProfile.findMany({
+        include: { student: { select: { userId: true, registrationNumber: true } } },
+      }),
+      prisma.contestParticipant.findMany({
+        where: { contest: { status: { in: ["COMPLETED", "RESULTS_PUBLISHED"] } } },
+        select: { studentId: true, score: true, student: { select: { registrationNumber: true } } },
+      }),
+      prisma.question.groupBy({
+        by: ["createdBy"],
+        where: { authorRole: "STUDENT", workflowStatus: "PUBLISHED", isPublished: true, createdBy: { not: null } },
+        _count: { _all: true },
+      }),
+      prisma.communityPointsLedger.groupBy({
+        by: ["userId"],
+        _sum: { points: true },
+      }),
+    ]);
+
+  const userByReg = new Map<string, (typeof users)[0]>();
+  for (const u of users) {
+    if (isExcludedLeaderboardAccount(u)) continue;
+    const norm = normalizeRegistrationNumber(u.registrationNumber);
+    if (norm) userByReg.set(norm, u);
+  }
+
+  const profileByReg = new Map<string, (typeof profiles)[0]>();
+  for (const p of profiles) {
+    const norm = normalizeRegistrationNumber(p.student?.registrationNumber);
+    if (norm) profileByReg.set(norm, p);
+  }
+
+  const contestByReg = new Map<string, { points: number; count: number }>();
+  for (const cp of contestParts) {
+    const norm = normalizeRegistrationNumber(cp.student?.registrationNumber);
+    if (!norm) continue;
+    const prev = contestByReg.get(norm) || { points: 0, count: 0 };
+    prev.points += cp.score || 0;
+    prev.count += 1;
+    contestByReg.set(norm, prev);
+  }
+
+  const approvedByUser = new Map(approvedQs.map((q) => [q.createdBy!, q._count._all]));
+  const ledgerByUser = new Map(ledgerSums.map((l) => [l.userId, l._sum.points || 0]));
+
+  const rawRows: UnifiedStudentRaw[] = [];
+  let lastSyncedAt: string | null = null;
+
+  for (const ms of masterStudents) {
+    const norm = normalizeRegistrationNumber(ms.registrationNumber);
+    if (!norm) continue;
+    const u = userByReg.get(norm);
+    const prof = profileByReg.get(norm);
+    const contest = contestByReg.get(norm) || { points: 0, count: 0 };
+    const approvedCount = u ? approvedByUser.get(u.id) || 0 : 0;
+    const commPts = u ? ledgerByUser.get(u.id) || 0 : 0;
+
+    const easy = prof?.easySolved || 0;
+    const med = prof?.mediumSolved || 0;
+    const hard = prof?.hardSolved || 0;
+    const total = prof?.totalSolved || easy + med + hard;
+    const lcRaw = easy * scoringCfg.easy + med * scoringCfg.medium + hard * scoringCfg.hard;
+
+    const syncIso = prof?.lastSyncedAt ? new Date(prof.lastSyncedAt).toISOString() : null;
+    if (syncIso && (!lastSyncedAt || syncIso > lastSyncedAt)) lastSyncedAt = syncIso;
+
+    const leetcodeStatus: "LINKED" | "UNLINKED" | "FAILED" = !prof?.leetcodeUsername
+      ? "UNLINKED"
+      : prof.verificationStatus === "FAILED"
+      ? "FAILED"
+      : "LINKED";
+
+    rawRows.push({
+      registrationNumber: ms.registrationNumber,
+      studentName: ms.fullName || u?.fullName || ms.registrationNumber,
+      section: ms.section || "-",
+      group: ms.group || "A",
+      leetcodeUsername: prof?.leetcodeUsername || null,
+      leetcodeStatus,
+      lastSyncedAt: syncIso,
+      leetcodeEasy: easy,
+      leetcodeMedium: med,
+      leetcodeHard: hard,
+      leetcodeTotal: total,
+      leetcodeWeightedRaw: lcRaw,
+      contestPoints: contest.points,
+      contestsParticipated: contest.count,
+      approvedContributions: approvedCount,
+      communityPoints: commPts,
+    });
+  }
+
+  const ranked = computeUnifiedLeaderboardRows(rawRows, weights);
+  const topFive = ranked.slice(0, 5);
+  const viewerNorm = normalizeRegistrationNumber(params.viewerRegistrationNumber);
+  const currentStudent = viewerNorm
+    ? ranked.find((r) => normalizeRegistrationNumber(r.registrationNumber) === viewerNorm) || null
+    : null;
+
+  let filtered = ranked;
+  if (params.section && params.section !== "ALL") {
+    filtered = filtered.filter((r) => r.section.toUpperCase() === params.section!.toUpperCase());
+  }
+  if (params.group && params.group !== "ALL") {
+    filtered = filtered.filter((r) => r.group.toUpperCase() === params.group!.toUpperCase());
+  }
+  if (params.search?.trim()) {
+    const q = params.search.trim().toLowerCase();
+    filtered = filtered.filter(
+      (r) =>
+        r.registrationNumber.toLowerCase().includes(q) ||
+        r.studentName.toLowerCase().includes(q) ||
+        (r.leetcodeUsername || "").toLowerCase().includes(q)
+    );
+  }
+
+  if (params.sortBy === "leetcode") {
+    filtered = [...filtered].sort((a, b) => b.leetcodeTotal - a.leetcodeTotal || a.rank - b.rank);
+  } else if (params.sortBy === "contest") {
+    filtered = [...filtered].sort((a, b) => b.contestPoints - a.contestPoints || a.rank - b.rank);
+  } else if (params.sortBy === "community") {
+    filtered = [...filtered].sort((a, b) => b.communityPoints - a.communityPoints || a.rank - b.rank);
+  }
+
+  const total = filtered.length;
+  const start = (safePage - 1) * safeLimit;
+  const rows = filtered.slice(start, start + safeLimit);
+
+  return {
+    weights,
+    lastSyncedAt,
+    topFive,
+    currentStudent,
+    rows,
+    pagination: {
+      page: safePage,
+      limit: safeLimit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+    },
   };
 }

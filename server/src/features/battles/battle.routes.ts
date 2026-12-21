@@ -1,10 +1,47 @@
 import { Router } from "express";
 import { battleController } from "./battle.controller";
-import { authenticate, requireAuth } from "@/middleware/auth";
+import { authenticate, requireAuth, authorize } from "@/middleware/auth";
+import { prisma } from "@/lib/prisma";
 
 const router = Router();
 
 router.use(authenticate, requireAuth);
+
+// Admin / Faculty Battle Question Bank management (must come before /:battleId)
+router.get("/questions", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), async (_req, res, next) => {
+  try {
+    const questions = await prisma.question.findMany({
+      orderBy: [{ isApproved: "desc" }, { createdAt: "desc" }],
+      select: {
+        id: true,
+        title: true,
+        difficulty: true,
+        marks: true,
+        maxMarks: true,
+        isPublished: true,
+        isApproved: true,
+        _count: { select: { testCases: true } },
+      },
+      take: 200,
+    });
+    res.json({ success: true, data: { questions } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch("/questions/:questionId", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), async (req, res, next) => {
+  try {
+    const updated = await prisma.question.update({
+      where: { id: req.params.questionId },
+      data: { isApproved: Boolean(req.body?.isApproved) },
+      select: { id: true, isApproved: true, isPublished: true },
+    });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.post("/", battleController.createBattle);
 router.get("/", battleController.listBattles);

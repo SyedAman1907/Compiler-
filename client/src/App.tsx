@@ -9,6 +9,19 @@ import { VerifyEmail } from "@/pages/auth/VerifyEmail";
 import { ProfileComplete } from "@/pages/student/ProfileComplete";
 import { PageSkeleton } from "@/components/skeletons/Skeletons";
 
+const ContributeQuestionPage = lazyWithRetry(() =>
+  import("@/pages/student/ContributeQuestionPage").then((m) => ({ default: m.ContributeQuestionPage }))
+);
+const MyContributionsPage = lazyWithRetry(() =>
+  import("@/pages/student/MyContributionsPage").then((m) => ({ default: m.MyContributionsPage }))
+);
+const HodQuestionBankPage = lazyWithRetry(() =>
+  import("@/pages/admin/HodQuestionBankPage").then((m) => ({ default: m.HodQuestionBankPage }))
+);
+const UnifiedLeaderboardPage = lazyWithRetry(() =>
+  import("@/pages/student/UnifiedLeaderboardPage").then((m) => ({ default: m.UnifiedLeaderboardPage }))
+);
+
 const CHUNK_RELOAD_KEY = "rgmcse_chunk_reload_v1";
 
 function lazyWithRetry<T extends ComponentType<any>>(
@@ -274,8 +287,10 @@ const router = createBrowserRouter([
               { path: "/student/rating-leaderboard", element: <RatingLeaderboardPage /> },
               { path: "/student/contests", element: <StudentContestsPage /> },
               { path: "/contests/:contestId/compiler", element: <CompilerWorkspacePage /> },
-              { path: "/student/leaderboard", element: <AcademicLeaderboardPage /> },
-              { path: "/student/leetcode-leaderboard", element: <LeetCodeLeaderboardPage /> },
+              { path: "/student/contribute-question", element: <ContributeQuestionPage /> },
+              { path: "/student/contributions", element: <MyContributionsPage /> },
+              { path: "/student/leaderboard", element: <UnifiedLeaderboardPage defaultTab="overall" /> },
+              { path: "/student/leetcode-leaderboard", element: <UnifiedLeaderboardPage defaultTab="leetcode" /> },
               { path: "/student/attendance", element: <StudentAttendancePage /> },
               { path: "/student/performance", element: <StudentPerformancePage /> },
               { path: "/student/profile", element: <MyProfile /> },
@@ -291,13 +306,14 @@ const router = createBrowserRouter([
               { path: "/faculty/students", element: <FacultyStudentsPage /> },
               { path: "/faculty/labs", element: <FacultyLabSessions /> },
               { path: "/faculty/questions", element: <FacultyQuestionBank /> },
+              { path: "/faculty/contribute-question", element: <ContributeQuestionPage /> },
               { path: "/faculty/submissions", element: <FacultySubmissions /> },
               { path: "/faculty/lab-records", element: <FacultyLabRecordsPage /> },
               { path: "/faculty/attendance", element: <FacultyAttendance /> },
               { path: "/faculty/marks", element: <FacultyMarks /> },
               { path: "/faculty/violations", element: <FacultyViolations /> },
               { path: "/faculty/feedback", element: <FacultyFeedback /> },
-              { path: "/faculty/leaderboard", element: <AcademicLeaderboardPage /> },
+              { path: "/faculty/leaderboard", element: <UnifiedLeaderboardPage defaultTab="overall" /> },
               { path: "/faculty/reports", element: <FacultyReportsPage /> },
             ],
           },
@@ -315,7 +331,9 @@ const router = createBrowserRouter([
               { path: "/admin/live-labs", element: <AdminLiveLabs /> },
               { path: "/admin/compiler-monitoring", element: <HodCompilerMonitoringPage /> },
               { path: "/admin/lab-records", element: <HodLabRecordsPage /> },
-              { path: "/admin/questions", element: <AdminQuestionBank /> },
+              { path: "/admin/questions", element: <HodQuestionBankPage /> },
+              { path: "/admin/question-bank", element: <HodQuestionBankPage /> },
+              { path: "/admin/contribute-question", element: <ContributeQuestionPage /> },
               { path: "/admin/contests", element: <AdminContests /> },
               { path: "/admin/attendance", element: <AdminAttendance /> },
               { path: "/admin/violations", element: <AdminViolations /> },
@@ -334,7 +352,7 @@ const router = createBrowserRouter([
           { path: "/discussions/create", element: <CreateDiscussion /> },
           { path: "/discussions/mine", element: <MyDiscussionsPage /> },
           { path: "/discussions/bookmarks", element: <MyBookmarksPage /> },
-          { path: "/discussions/leaderboard", element: <CommunityLeaderboardPage /> },
+          { path: "/discussions/leaderboard", element: <UnifiedLeaderboardPage defaultTab="community" /> },
           { path: "/discussions/:topicId", element: <DiscussionDetails /> },
           { path: "/notifications", element: <NotificationsPage /> },
         ],

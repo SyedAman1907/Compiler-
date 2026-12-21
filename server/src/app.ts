@@ -46,6 +46,7 @@ import academicRoutes from "./routes/academic";
 import academicImportRoutes from "./routes/academicImport";
 import compilerRoutes from "./routes/compiler";
 import portalRoutes from "./routes/portal";
+import communityQuestionRoutes from "./routes/communityQuestions";
 import facultyRoutes from "./routes/faculty";
 import vivaRoutes from "./routes/viva";
 import labRecordEntryRoutes from "./routes/labRecordEntry";
@@ -295,6 +296,7 @@ app.use("/api/academic", academicRoutes);
 app.use("/api/import", academicImportRoutes);
 app.use("/api/compiler", compilerRoutes);
 app.use("/api/portal", portalRoutes);
+app.use("/api/community-questions", communityQuestionRoutes);
 
 // Direct-path aliases for portal routes called at the documented short paths
 // (/api/student/dashboard, /api/student/ml-rote-question, /api/leaderboard/leetcode).

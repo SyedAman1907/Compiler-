@@ -154,6 +154,44 @@ router.delete("/student/coding-profile", authorize("STUDENT"), unlinkStudentLeet
 router.get("/leaderboard/leetcode", leetCodeLeaderboardHandler);
 router.get("/leaderboard/contests", contestLeaderboardTabHandler);
 router.get("/leaderboard/community", communityContributionsTabHandler);
+router.get("/leaderboard/unified", async (req: any, res, next) => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { getUnifiedLeaderboard } = require("../services/leetcodeSync.service");
+    const data = await getUnifiedLeaderboard({
+      page: Number(req.query.page) || 1,
+      limit: Number(req.query.limit) || 25,
+      search: req.query.search ? String(req.query.search) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      sortBy: req.query.sortBy ? String(req.query.sortBy) : undefined,
+      viewerRegistrationNumber: req.user?.registrationNumber || null,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+router.get("/hod/overall-weights", authorize("ADMIN", "SUPER_ADMIN"), async (_req, res, next) => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { getOverallWeightConfig } = require("../services/leetcodeSync.service");
+    const data = await getOverallWeightConfig();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+router.put("/hod/overall-weights", authorize("ADMIN", "SUPER_ADMIN"), async (req: any, res, next) => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { updateOverallWeightConfig } = require("../services/leetcodeSync.service");
+    const data = await updateOverallWeightConfig(req.user!.id, req.body || {});
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
 router.get("/hod/leetcode-scoring", authorize("ADMIN", "SUPER_ADMIN"), getHodLeetCodeScoringHandler);
 router.put("/hod/leetcode-scoring", authorize("ADMIN", "SUPER_ADMIN"), updateHodLeetCodeScoringHandler);
 

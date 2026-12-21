@@ -11,6 +11,7 @@ import {
 import { enqueueSubmissionProcessing, getIo } from "@/services/submission.service";
 import { addBattleJob } from "@/queues/connection";
 import { logger } from "@/lib/logger";
+import { selectQuestionsForCompetition } from "@/services/communityQuestion.service";
 
 function generateSharedInvitationCode(prefix = "BTL"): string {
   const cleanPrefix = prefix.replace(/[^A-Z0-9]/gi, "").slice(0, 3).toUpperCase() || "BTL";
@@ -357,27 +358,16 @@ export async function startBattle(battleId: string, actorUserId: string) {
       throw new ApiError("All participants must be ready before starting", 400);
     }
 
-    // Prefer standalone battle/approved questions (not academic lab-only questions)
-    const diffFilter = battle.difficulty && battle.difficulty !== "MIXED" ? { difficulty: battle.difficulty as any } : {};
-    let questions = await tx.question.findMany({
-      where: { isApproved: true, isPublished: true, subjectId: null, ...diffFilter },
-      select: { id: true, maxMarks: true, difficulty: true },
-      take: 3,
-    });
-    if (questions.length === 0) {
-      questions = await tx.question.findMany({
-        where: { isApproved: true, isPublished: true, subjectId: null },
-        select: { id: true, maxMarks: true, difficulty: true },
-        take: 3,
-      });
-    }
-    if (questions.length === 0) {
-      questions = await tx.question.findMany({
-        where: { isApproved: true, isPublished: true, ...diffFilter },
-        select: { id: true, maxMarks: true, difficulty: true },
-        take: 3,
-      });
-    }
+    const participantUserIds = battle.participants.map((p) => p.userId);
+    const questions =
+      battle.battleQuestions.length === 0
+        ? await selectQuestionsForCompetition({
+            mode: "BATTLE",
+            count: 3,
+            difficulty: battle.difficulty,
+            participantUserIds,
+          })
+        : [];
 
     const now = new Date();
     const totalMs = (battle.timeLimitMinutes || 30) * 60_000;

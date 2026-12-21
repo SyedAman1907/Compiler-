@@ -6,7 +6,7 @@ import { PageShell } from "@/components/PageShell";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Search, ChevronDown, ChevronRight, Swords } from "lucide-react";
+import { Loader2, Search, ChevronDown, ChevronRight, Swords, Download } from "lucide-react";
 import { api } from "@/services/api";
 import { toast } from "@/components/ui/sonner";
 
@@ -24,6 +24,10 @@ export function AdminBattleManagementPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [battles, setBattles] = useState<any[]>([]);
+  const [summary, setSummary] = useState<any>(null);
+  const [violations, setViolations] = useState<any[]>([]);
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [modeFilter, setModeFilter] = useState("ALL");
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -34,8 +38,11 @@ export function AdminBattleManagementPage() {
       .get("/admin/battles")
       .then((res) => {
         if (cancelled) return;
-        const list = res.data?.data?.battles || res.data?.data || [];
+        const payload = res.data?.data || {};
+        const list = payload.battles || payload || [];
         setBattles(Array.isArray(list) ? list : []);
+        setSummary(payload.summary || null);
+        setViolations(Array.isArray(payload.violations) ? payload.violations : []);
         setError(null);
       })
       .catch((err) => {
@@ -48,12 +55,33 @@ export function AdminBattleManagementPage() {
     };
   }, []);
 
-  const filtered = battles.filter(
-    (b) =>
-      !search ||
-      b.title?.toLowerCase().includes(search.toLowerCase()) ||
-      String(b.id || b.battleId || "").toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = battles.filter((b) => {
+    if (statusFilter !== "ALL" && b.status !== statusFilter) return false;
+    if (modeFilter !== "ALL" && b.type !== modeFilter) return false;
+    if (
+      search &&
+      !b.title?.toLowerCase().includes(search.toLowerCase()) &&
+      !String(b.id || b.battleId || "").toLowerCase().includes(search.toLowerCase())
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  async function handleExportCsv() {
+    try {
+      const res = await api.get("/admin/battles/export", { responseType: "blob" });
+      const url = window.URL.createObjectURL(new Blob([res.data], { type: "text/csv" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "rgmcse-battles-report.csv";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    } catch {
+      toast.error("Failed to export battle report");
+    }
+  }
 
   return (
     <PageShell title="Battle Management" subtitle="Monitor coding battles, participants and results">
@@ -77,21 +105,69 @@ export function AdminBattleManagementPage() {
                 {battles.length} battle{battles.length === 1 ? "" : "s"} recorded
               </p>
             </div>
-            <Button variant="orange" size="sm" onClick={() => navigate("/admin/battles/questions")}>
-              <Swords className="h-3.5 w-3.5 mr-1.5" />
-              Battle Question Bank
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={handleExportCsv}>
+                <Download className="h-3.5 w-3.5 mr-1.5" />
+                Export CSV
+              </Button>
+              <Button variant="orange" size="sm" onClick={() => navigate("/admin/battles/questions")}>
+                <Swords className="h-3.5 w-3.5 mr-1.5" />
+                Battle Question Bank
+              </Button>
+            </div>
           </div>
 
-          <div className="relative w-72">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <input
-              type="text"
-              placeholder="Search battles..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9 w-full rounded border border-input bg-background px-3 py-2 text-sm"
-            />
+          {summary && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {[
+                { label: "Total Battles", val: summary.total ?? battles.length },
+                { label: "Active", val: summary.active ?? 0 },
+                { label: "Waiting", val: summary.waiting ?? 0 },
+                { label: "Completed", val: summary.completed ?? 0 },
+                { label: "Cancelled", val: summary.cancelled ?? 0 },
+                { label: "Violations", val: summary.violations ?? violations.length },
+              ].map((s) => (
+                <div key={s.label} className="rounded-lg border border-border bg-card p-3">
+                  <p className="text-[11px] text-muted-foreground">{s.label}</p>
+                  <p className="text-lg font-bold">{s.val}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-64">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <input
+                type="text"
+                placeholder="Search battles..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="pl-9 w-full rounded border border-input bg-background px-3 py-2 text-sm"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="rounded border border-input bg-background px-2.5 py-2 text-xs"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="WAITING">Waiting</option>
+              <option value="STARTED">Active</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+            <select
+              value={modeFilter}
+              onChange={(e) => setModeFilter(e.target.value)}
+              className="rounded border border-input bg-background px-2.5 py-2 text-xs"
+            >
+              <option value="ALL">All Modes</option>
+              <option value="DUEL_1V1">1v1</option>
+              <option value="DUO_2V2">2v2</option>
+              <option value="TRIO_3V3">3v3</option>
+              <option value="SQUAD_4V4">4v4</option>
+            </select>
           </div>
 
           <div className="rounded-xl border border-border">

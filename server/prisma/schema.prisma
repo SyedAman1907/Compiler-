@@ -2365,6 +2365,22 @@ model Question {
   submissions      Submission[]
   vivaConfigurations VivaConfiguration[]
   starterCode      Json?              // Language-keyed starter code, e.g. { "PYTHON": "# ...", "PYTHON_ML": "# ..." }
+  topic                String?
+  category             String?
+  sampleInput          String?        @db.Text
+  sampleOutput         String?        @db.Text
+  referenceSolution    Json?
+  suggestedTimeMinutes Int            @default(30)
+  usageEligibility     String[]       @default(["PRACTICE", "BATTLE", "CONTEST"])
+  workflowStatus       String         @default("PUBLISHED")
+  authorRole           String         @default("FACULTY")
+  originalityDeclared  Boolean        @default(false)
+  reviewFeedback       String?        @db.Text
+  reviewedBy           String?        @db.Uuid
+  reviewedAt           DateTime?
+  version              Int            @default(1)
+  battleUsageCount     Int            @default(0)
+  contestUsageCount    Int            @default(0)
 
   @@index([slug])
   @@index([difficulty])
@@ -2372,6 +2388,7 @@ model Question {
   @@index([isPublished])
   @@index([isApproved])
   @@index([createdBy])
+  @@index([workflowStatus])
 }
 
 // Extend existing LabSchedule - add new fields via a separate model since LabSchedule already exists

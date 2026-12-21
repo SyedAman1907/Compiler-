@@ -1,0 +1,314 @@
+import { useEffect, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/services/api";
+import { useAuthStore } from "@/stores/authStore";
+import { getSocket } from "@/services/socket";
+import { toast } from "@/components/ui/sonner";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { RefreshCw, Search, Trophy, SlidersHorizontal } from "lucide-react";
+
+type TabKey = "overall" | "leetcode" | "contest" | "community";
+
+export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?: TabKey }) {
+  const { user, token } = useAuthStore();
+  const queryClient = useQueryClient();
+  const [tab, setTab] = useState<TabKey>(defaultTab);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [section, setSection] = useState("ALL");
+  const [group, setGroup] = useState("ALL");
+  const [showWeights, setShowWeights] = useState(false);
+
+  const isHod = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
+
+  const sortBy =
+    tab === "leetcode" ? "leetcode" : tab === "contest" ? "contest" : tab === "community" ? "community" : "overall";
+
+  const { data, isLoading, refetch, isFetching } = useQuery({
+    queryKey: ["unified-leaderboard", page, search, section, group, sortBy],
+    queryFn: async () => {
+      const res = await api.get("/portal/leaderboard/unified", {
+        params: { page, limit: 25, search, section, group, sortBy },
+      });
+      return res.data?.data;
+    },
+  });
+
+  const weights = data?.weights || { leetcodeWeight: 40, contestWeight: 40, communityWeight: 20 };
+  const [wLc, setWLc] = useState(weights.leetcodeWeight);
+  const [wCo, setWCo] = useState(weights.contestWeight);
+  const [wCm, setWCm] = useState(weights.communityWeight);
+
+  useEffect(() => {
+    setWLc(weights.leetcodeWeight);
+    setWCo(weights.contestWeight);
+    setWCm(weights.communityWeight);
+  }, [weights.leetcodeWeight, weights.contestWeight, weights.communityWeight]);
+
+  useEffect(() => {
+    if (!token) return;
+    const sock = getSocket(token);
+    const onUpdated = () => {
+      void queryClient.invalidateQueries({ queryKey: ["unified-leaderboard"] });
+    };
+    sock.on("leaderboard:updated", onUpdated);
+    return () => {
+      sock.off("leaderboard:updated", onUpdated);
+    };
+  }, [token, queryClient]);
+
+  const weightMutation = useMutation({
+    mutationFn: async () => {
+      await api.put("/portal/hod/overall-weights", {
+        leetcodeWeight: Number(wLc),
+        contestWeight: Number(wCo),
+        communityWeight: Number(wCm),
+      });
+    },
+    onSuccess: () => {
+      toast.success("Overall scoring weights updated");
+      setShowWeights(false);
+      void queryClient.invalidateQueries({ queryKey: ["unified-leaderboard"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Weights must sum to 100%"),
+  });
+
+  const topFive: any[] = data?.topFive || [];
+  const currentStudent = data?.currentStudent;
+  const rows: any[] = data?.rows || [];
+  const pagination = data?.pagination || { page: 1, totalPages: 1, total: 0 };
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-xl border border-border bg-card p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <img
+            src="/assets/branding/rgmcet-logo.jpg"
+            alt="RGMCET Logo"
+            className="h-10 w-10 rounded-md object-contain bg-white p-0.5 border border-border"
+          />
+          <div>
+            <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
+              <Trophy className="h-5 w-5 text-amber-600" />
+              RGMCSE Overall Leaderboard
+            </h1>
+            <p className="text-xs text-muted-foreground">
+              Weights: LeetCode {weights.leetcodeWeight}% • Contests {weights.contestWeight}% • Community{" "}
+              {weights.communityWeight}%
+              {data?.lastSyncedAt
+                ? ` • Last Sync: ${new Date(data.lastSyncedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`
+                : ""}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {isHod && (
+            <Button size="sm" variant="outline" onClick={() => setShowWeights((s) => !s)}>
+              <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5" /> Configure Weights
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={() => void refetch()} disabled={isFetching}>
+            <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${isFetching ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        </div>
+      </div>
+
+      {isHod && showWeights && (
+        <div className="rounded-xl border border-border bg-card p-4 flex flex-wrap items-end gap-3 text-xs">
+          <div>
+            <label className="font-semibold block">LeetCode %</label>
+            <input type="number" value={wLc} onChange={(e) => setWLc(Number(e.target.value))} className="mt-1 w-20 rounded border px-2 py-1" />
+          </div>
+          <div>
+            <label className="font-semibold block">Contest %</label>
+            <input type="number" value={wCo} onChange={(e) => setWCo(Number(e.target.value))} className="mt-1 w-20 rounded border px-2 py-1" />
+          </div>
+          <div>
+            <label className="font-semibold block">Community %</label>
+            <input type="number" value={wCm} onChange={(e) => setWCm(Number(e.target.value))} className="mt-1 w-20 rounded border px-2 py-1" />
+          </div>
+          <Button size="sm" variant="orange" onClick={() => weightMutation.mutate()} disabled={weightMutation.isPending}>
+            Save Weights (Total: {Number(wLc) + Number(wCo) + Number(wCm)}%)
+          </Button>
+        </div>
+      )}
+
+      {/* Top 5 + Current Student Position */}
+      {(topFive.length > 0 || currentStudent) && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+          <div className="lg:col-span-8 rounded-xl border border-border bg-card p-3">
+            <p className="text-xs font-semibold mb-2 text-muted-foreground">Top 5 Overall Rankings</p>
+            <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
+              {topFive.map((s) => (
+                <div key={s.registrationNumber} className="rounded-lg border border-border p-2.5 text-xs bg-muted/20">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono font-bold text-emerald-800">#{s.rank}</span>
+                    <span className="font-mono font-bold">{s.overallScore}</span>
+                  </div>
+                  <p className="font-semibold truncate mt-1">{s.studentName}</p>
+                  <p className="text-[10px] font-mono text-muted-foreground">{s.registrationNumber}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {currentStudent && (
+            <div className="lg:col-span-4 rounded-xl border border-emerald-700/40 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 flex flex-col justify-between">
+              <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Your Actual Standing</p>
+              <div className="flex items-baseline justify-between mt-1">
+                <span className="text-2xl font-bold font-mono">Rank #{currentStudent.rank}</span>
+                <span className="text-sm font-bold font-mono">{currentStudent.overallScore} pts</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                LC: {currentStudent.leetcodeTotal} • Contests: {currentStudent.contestPoints} • Community: {currentStudent.communityPoints}
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 4 Tabs + Filters */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {([
+            { key: "overall", label: "Overall" },
+            { key: "leetcode", label: "LeetCode" },
+            { key: "contest", label: "Contest" },
+            { key: "community", label: "Community" },
+          ] as const).map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => {
+                setTab(t.key);
+                setPage(1);
+              }}
+              className={`rounded-md border px-3 py-1.5 text-xs font-semibold ${
+                tab === t.key ? "border-emerald-800 bg-emerald-900 text-white" : "border-border bg-card text-foreground"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <Search className="h-3.5 w-3.5 absolute left-2.5 top-2.5 text-muted-foreground" />
+            <input
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search name, reg no, LC..."
+              className="pl-8 pr-3 py-1.5 rounded-md border border-input bg-background text-xs"
+            />
+          </div>
+          <select
+            value={section}
+            onChange={(e) => {
+              setSection(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-md border border-input bg-background px-2 py-1.5 text-xs"
+          >
+            <option value="ALL">All Sections</option>
+            <option value="A1">A1</option>
+            <option value="A2">A2</option>
+            <option value="B1">B1</option>
+            <option value="B2">B2</option>
+            <option value="C1">C1</option>
+            <option value="C2">C2</option>
+          </select>
+          <select
+            value={group}
+            onChange={(e) => {
+              setGroup(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-md border border-input bg-background px-2 py-1.5 text-xs"
+          >
+            <option value="ALL">All Groups</option>
+            <option value="A">Group A</option>
+            <option value="B">Group B</option>
+          </select>
+        </div>
+      </div>
+
+      {/* Table */}
+      <div className="rounded-xl border border-border bg-card overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-border bg-muted/30 text-left text-muted-foreground">
+              <th className="px-2.5 py-2 font-semibold">S.No</th>
+              <th className="px-2.5 py-2 font-semibold">Rank</th>
+              <th className="px-2.5 py-2 font-semibold">Student Name</th>
+              <th className="px-2.5 py-2 font-semibold">Reg. No</th>
+              <th className="px-2.5 py-2 font-semibold">Sec</th>
+              <th className="px-2.5 py-2 font-semibold">Grp</th>
+              <th className="px-2.5 py-2 font-semibold text-right">LC Easy</th>
+              <th className="px-2.5 py-2 font-semibold text-right">LC Med</th>
+              <th className="px-2.5 py-2 font-semibold text-right">LC Hard</th>
+              <th className="px-2.5 py-2 font-semibold text-right">LC Total</th>
+              <th className="px-2.5 py-2 font-semibold text-right">Contest Pts</th>
+              <th className="px-2.5 py-2 font-semibold text-right">Contests</th>
+              <th className="px-2.5 py-2 font-semibold text-right">Q Contrib</th>
+              <th className="px-2.5 py-2 font-semibold text-right">Comm Pts</th>
+              <th className="px-2.5 py-2 font-semibold text-right">Overall</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {isLoading ? (
+              <tr><td colSpan={15} className="p-6 text-center text-muted-foreground">Loading leaderboard...</td></tr>
+            ) : rows.length === 0 ? (
+              <tr><td colSpan={15} className="p-6 text-center text-muted-foreground">No matching students.</td></tr>
+            ) : (
+              rows.map((r, idx) => (
+                <tr key={r.registrationNumber} className="hover:bg-muted/20">
+                  <td className="px-2.5 py-2 font-mono">{(pagination.page - 1) * 25 + idx + 1}</td>
+                  <td className="px-2.5 py-2 font-mono font-bold">#{r.rank}</td>
+                  <td className="px-2.5 py-2 font-medium">
+                    {r.studentName}
+                    {r.leetcodeStatus === "UNLINKED" && (
+                      <Badge variant="outline" className="ml-1.5 text-[9px]">LC Unlinked</Badge>
+                    )}
+                  </td>
+                  <td className="px-2.5 py-2 font-mono">{r.registrationNumber}</td>
+                  <td className="px-2.5 py-2">{r.section}</td>
+                  <td className="px-2.5 py-2">{r.group}</td>
+                  <td className="px-2.5 py-2 text-right font-mono">{r.leetcodeEasy}</td>
+                  <td className="px-2.5 py-2 text-right font-mono">{r.leetcodeMedium}</td>
+                  <td className="px-2.5 py-2 text-right font-mono">{r.leetcodeHard}</td>
+                  <td className="px-2.5 py-2 text-right font-mono font-semibold">{r.leetcodeTotal}</td>
+                  <td className="px-2.5 py-2 text-right font-mono">{r.contestPoints}</td>
+                  <td className="px-2.5 py-2 text-right font-mono">{r.contestsParticipated}</td>
+                  <td className="px-2.5 py-2 text-right font-mono">{r.approvedContributions}</td>
+                  <td className="px-2.5 py-2 text-right font-mono">{r.communityPoints}</td>
+                  <td className="px-2.5 py-2 text-right font-mono font-bold text-emerald-800 dark:text-emerald-300">
+                    {r.overallScore}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Pagination */}
+      <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <span>Showing page {pagination.page} of {pagination.totalPages} ({pagination.total} students)</span>
+        <div className="flex gap-2">
+          <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+            Previous
+          </Button>
+          <Button size="sm" variant="outline" disabled={page >= pagination.totalPages} onClick={() => setPage((p) => p + 1)}>
+            Next
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
