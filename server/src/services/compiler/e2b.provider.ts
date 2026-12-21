@@ -410,7 +410,13 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
     if (session.status !== "RUNNING" || !session.ptyHandle) {
       throw new ApiError("Interactive process is no longer running", 409);
     }
-    const payload = eof ? `${input}\x04` : input;
+    const payload = eof
+      ? input
+        ? input.endsWith("\n")
+          ? `${input}\x04`
+          : `${input}\n\x04`
+        : "\x04"
+      : input;
     await session.sandbox.pty.sendInput(
       session.ptyHandle.pid,
       Buffer.from(payload, "utf8")

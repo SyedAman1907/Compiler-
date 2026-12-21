@@ -4,7 +4,7 @@ import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { logger } from "../lib/logger";
 import { createQueue, getRedisUrl } from "../queues/connection";
-import { invalidateCachePrefix } from "../lib/cache";
+import { cacheAside, invalidateCachePrefix } from "../lib/cache";
 
 export interface LeetCodeScoringConfig {
   easy: number;
@@ -1011,10 +1011,19 @@ export function computeUnifiedLeaderboardRows(
       a.registrationNumber.localeCompare(b.registrationNumber)
   );
 
-  return scored.map((r, idx) => ({
-    rank: idx + 1,
-    ...r,
-  }));
+  let nextRank = 1;
+  return scored.map((r) => {
+    const hasActivity =
+      r.overallScore > 0 ||
+      r.leetcodeTotal > 0 ||
+      r.contestPoints > 0 ||
+      r.communityPoints > 0 ||
+      r.approvedContributions > 0;
+    return {
+      rank: hasActivity ? nextRank++ : null,
+      ...r,
+    };
+  });
 }
 
 export async function getUnifiedLeaderboard(params: {
@@ -1025,122 +1034,144 @@ export async function getUnifiedLeaderboard(params: {
   group?: string;
   sortBy?: string;
   viewerRegistrationNumber?: string | null;
+  viewerRole?: string | null;
 }) {
   const safePage = Math.max(1, params.page || 1);
   const safeLimit = Math.max(1, Math.min(100, params.limit || 25));
 
-  const [weights, scoringCfg, masterStudents, users, profiles, contestParts, approvedQs, ledgerSums] =
-    await Promise.all([
-      getOverallWeightConfig(),
-      getLeetCodeScoringConfig(),
-      prisma.studentMaster.findMany({
-        where: { isActive: true },
-        select: { registrationNumber: true, fullName: true, section: true, group: true },
-        orderBy: { registrationNumber: "asc" },
-      }),
-      prisma.user.findMany({
-        where: { role: "STUDENT", registrationNumber: { not: null } },
-        select: { id: true, registrationNumber: true, fullName: true, email: true, role: true, isSuspended: true, deletedAt: true },
-      }),
-      prisma.codingProfile.findMany({
-        include: { student: { select: { userId: true, registrationNumber: true } } },
-      }),
-      prisma.contestParticipant.findMany({
-        where: { contest: { status: { in: ["COMPLETED", "RESULTS_PUBLISHED"] } } },
-        select: { studentId: true, score: true, student: { select: { registrationNumber: true } } },
-      }),
-      prisma.question.groupBy({
-        by: ["createdBy"],
-        where: { authorRole: "STUDENT", workflowStatus: "PUBLISHED", isPublished: true, createdBy: { not: null } },
-        _count: { _all: true },
-      }),
-      prisma.communityPointsLedger.groupBy({
-        by: ["userId"],
-        _sum: { points: true },
-      }),
-    ]);
+  const snapshot = await cacheAside("leaderboard:unified:snapshot", 60, async () => {
+    const [weights, scoringCfg, masterStudents, users, profiles, contestParts, approvedQs, ledgerSums] =
+      await Promise.all([
+        getOverallWeightConfig(),
+        getLeetCodeScoringConfig(),
+        prisma.studentMaster.findMany({
+          where: { isActive: true },
+          select: { registrationNumber: true, fullName: true, section: true, group: true },
+          orderBy: { registrationNumber: "asc" },
+        }),
+        prisma.user.findMany({
+          where: { role: "STUDENT", registrationNumber: { not: null } },
+          select: {
+            id: true,
+            registrationNumber: true,
+            fullName: true,
+            email: true,
+            role: true,
+            isSuspended: true,
+            deletedAt: true,
+          },
+        }),
+        prisma.codingProfile.findMany({
+          include: { student: { select: { userId: true, registrationNumber: true } } },
+        }),
+        prisma.contestParticipant.findMany({
+          where: { contest: { status: { in: ["COMPLETED", "RESULTS_PUBLISHED"] } } },
+          select: { studentId: true, score: true, student: { select: { registrationNumber: true } } },
+        }),
+        prisma.question.groupBy({
+          by: ["createdBy"],
+          where: { authorRole: "STUDENT", workflowStatus: "PUBLISHED", isPublished: true, createdBy: { not: null } },
+          _count: { _all: true },
+        }),
+        prisma.communityPointsLedger.groupBy({
+          by: ["userId"],
+          _sum: { points: true },
+        }),
+      ]);
 
-  const userByReg = new Map<string, (typeof users)[0]>();
-  for (const u of users) {
-    if (isExcludedLeaderboardAccount(u)) continue;
-    const norm = normalizeRegistrationNumber(u.registrationNumber);
-    if (norm) userByReg.set(norm, u);
-  }
+    const userByReg = new Map<string, (typeof users)[0]>();
+    for (const u of users) {
+      if (isExcludedLeaderboardAccount(u)) continue;
+      const norm = normalizeRegistrationNumber(u.registrationNumber);
+      if (norm) userByReg.set(norm, u);
+    }
 
-  const profileByReg = new Map<string, (typeof profiles)[0]>();
-  for (const p of profiles) {
-    const norm = normalizeRegistrationNumber(p.student?.registrationNumber);
-    if (norm) profileByReg.set(norm, p);
-  }
+    const profileByReg = new Map<string, (typeof profiles)[0]>();
+    for (const p of profiles) {
+      const norm = normalizeRegistrationNumber(p.student?.registrationNumber);
+      if (norm) profileByReg.set(norm, p);
+    }
 
-  const contestByReg = new Map<string, { points: number; count: number }>();
-  for (const cp of contestParts) {
-    const norm = normalizeRegistrationNumber(cp.student?.registrationNumber);
-    if (!norm) continue;
-    const prev = contestByReg.get(norm) || { points: 0, count: 0 };
-    prev.points += cp.score || 0;
-    prev.count += 1;
-    contestByReg.set(norm, prev);
-  }
+    const contestByReg = new Map<string, { points: number; count: number }>();
+    for (const cp of contestParts) {
+      const norm = normalizeRegistrationNumber(cp.student?.registrationNumber);
+      if (!norm) continue;
+      const prev = contestByReg.get(norm) || { points: 0, count: 0 };
+      prev.points += cp.score || 0;
+      prev.count += 1;
+      contestByReg.set(norm, prev);
+    }
 
-  const approvedByUser = new Map(approvedQs.map((q) => [q.createdBy!, q._count._all]));
-  const ledgerByUser = new Map(ledgerSums.map((l) => [l.userId, l._sum.points || 0]));
+    const approvedByUser = new Map(approvedQs.map((q) => [q.createdBy!, q._count._all]));
+    const ledgerByUser = new Map(ledgerSums.map((l) => [l.userId, l._sum.points || 0]));
 
-  const rawRows: UnifiedStudentRaw[] = [];
-  let lastSyncedAt: string | null = null;
+    const rawRows: UnifiedStudentRaw[] = [];
+    let lastSyncedAt: string | null = null;
 
-  for (const ms of masterStudents) {
-    const norm = normalizeRegistrationNumber(ms.registrationNumber);
-    if (!norm) continue;
-    const u = userByReg.get(norm);
-    const prof = profileByReg.get(norm);
-    const contest = contestByReg.get(norm) || { points: 0, count: 0 };
-    const approvedCount = u ? approvedByUser.get(u.id) || 0 : 0;
-    const commPts = u ? ledgerByUser.get(u.id) || 0 : 0;
+    for (const ms of masterStudents) {
+      const norm = normalizeRegistrationNumber(ms.registrationNumber);
+      if (!norm) continue;
+      const u = userByReg.get(norm);
+      const prof = profileByReg.get(norm);
+      const contest = contestByReg.get(norm) || { points: 0, count: 0 };
+      const approvedCount = u ? approvedByUser.get(u.id) || 0 : 0;
+      const commPts = u ? ledgerByUser.get(u.id) || 0 : 0;
 
-    const easy = prof?.easySolved || 0;
-    const med = prof?.mediumSolved || 0;
-    const hard = prof?.hardSolved || 0;
-    const total = prof?.totalSolved || easy + med + hard;
-    const lcRaw = easy * scoringCfg.easy + med * scoringCfg.medium + hard * scoringCfg.hard;
+      const easy = prof?.easySolved || 0;
+      const med = prof?.mediumSolved || 0;
+      const hard = prof?.hardSolved || 0;
+      const total = prof?.totalSolved || easy + med + hard;
+      const lcRaw = easy * scoringCfg.easy + med * scoringCfg.medium + hard * scoringCfg.hard;
 
-    const syncIso = prof?.lastSyncedAt ? new Date(prof.lastSyncedAt).toISOString() : null;
-    if (syncIso && (!lastSyncedAt || syncIso > lastSyncedAt)) lastSyncedAt = syncIso;
+      const syncIso = prof?.lastSyncedAt ? new Date(prof.lastSyncedAt).toISOString() : null;
+      if (syncIso && (!lastSyncedAt || syncIso > lastSyncedAt)) lastSyncedAt = syncIso;
 
-    const leetcodeStatus: "LINKED" | "UNLINKED" | "FAILED" = !prof?.leetcodeUsername
-      ? "UNLINKED"
-      : prof.verificationStatus === "FAILED"
-      ? "FAILED"
-      : "LINKED";
+      const leetcodeStatus: "LINKED" | "UNLINKED" | "FAILED" = !prof?.leetcodeUsername
+        ? "UNLINKED"
+        : prof.verificationStatus === "FAILED"
+        ? "FAILED"
+        : "LINKED";
 
-    rawRows.push({
-      registrationNumber: ms.registrationNumber,
-      studentName: ms.fullName || u?.fullName || ms.registrationNumber,
-      section: ms.section || "-",
-      group: ms.group || "A",
-      leetcodeUsername: prof?.leetcodeUsername || null,
-      leetcodeStatus,
-      lastSyncedAt: syncIso,
-      leetcodeEasy: easy,
-      leetcodeMedium: med,
-      leetcodeHard: hard,
-      leetcodeTotal: total,
-      leetcodeWeightedRaw: lcRaw,
-      contestPoints: contest.points,
-      contestsParticipated: contest.count,
-      approvedContributions: approvedCount,
-      communityPoints: commPts,
-    });
-  }
+      rawRows.push({
+        registrationNumber: ms.registrationNumber,
+        studentName: ms.fullName || u?.fullName || ms.registrationNumber,
+        section: ms.section || "-",
+        group: ms.group || "A",
+        leetcodeUsername: prof?.leetcodeUsername || null,
+        leetcodeStatus,
+        lastSyncedAt: syncIso,
+        leetcodeEasy: easy,
+        leetcodeMedium: med,
+        leetcodeHard: hard,
+        leetcodeTotal: total,
+        leetcodeWeightedRaw: lcRaw,
+        contestPoints: contest.points,
+        contestsParticipated: contest.count,
+        approvedContributions: approvedCount,
+        communityPoints: commPts,
+      });
+    }
 
-  const ranked = computeUnifiedLeaderboardRows(rawRows, weights);
-  const topFive = ranked.slice(0, 5);
+    const ranked = computeUnifiedLeaderboardRows(rawRows, weights);
+    return { weights, lastSyncedAt, ranked };
+  });
+
+  const { weights, lastSyncedAt, ranked } = snapshot;
+  const topFive = ranked.filter((r) => r.rank !== null).slice(0, 5);
   const viewerNorm = normalizeRegistrationNumber(params.viewerRegistrationNumber);
   const currentStudent = viewerNorm
     ? ranked.find((r) => normalizeRegistrationNumber(r.registrationNumber) === viewerNorm) || null
     : null;
 
-  let filtered = ranked;
+  const isStudentViewer = String(params.viewerRole || "").toUpperCase() === "STUDENT";
+  let filtered = isStudentViewer
+    ? ranked.filter(
+        (r) =>
+          topFive.some((t) => t.registrationNumber === r.registrationNumber) ||
+          (currentStudent && r.registrationNumber === currentStudent.registrationNumber)
+      )
+    : ranked;
+
   if (params.section && params.section !== "ALL") {
     filtered = filtered.filter((r) => r.section.toUpperCase() === params.section!.toUpperCase());
   }
@@ -1158,11 +1189,11 @@ export async function getUnifiedLeaderboard(params: {
   }
 
   if (params.sortBy === "leetcode") {
-    filtered = [...filtered].sort((a, b) => b.leetcodeTotal - a.leetcodeTotal || a.rank - b.rank);
+    filtered = [...filtered].sort((a, b) => b.leetcodeTotal - a.leetcodeTotal || (a.rank ?? 999999) - (b.rank ?? 999999));
   } else if (params.sortBy === "contest") {
-    filtered = [...filtered].sort((a, b) => b.contestPoints - a.contestPoints || a.rank - b.rank);
+    filtered = [...filtered].sort((a, b) => b.contestPoints - a.contestPoints || (a.rank ?? 999999) - (b.rank ?? 999999));
   } else if (params.sortBy === "community") {
-    filtered = [...filtered].sort((a, b) => b.communityPoints - a.communityPoints || a.rank - b.rank);
+    filtered = [...filtered].sort((a, b) => b.communityPoints - a.communityPoints || (a.rank ?? 999999) - (b.rank ?? 999999));
   }
 
   const total = filtered.length;
@@ -1182,4 +1213,44 @@ export async function getUnifiedLeaderboard(params: {
       totalPages: Math.max(1, Math.ceil(total / safeLimit)),
     },
   };
+}
+
+export async function getLeetCodeExternalEvents() {
+  return cacheAside("leaderboard:leetcode-events", 900, async () => {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const resp = await fetch("https://leetcode.com/graphql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          query: `{ upcomingContests { title titleSlug startTime duration } }`,
+        }),
+      });
+      clearTimeout(timer);
+      if (!resp.ok) {
+        return { available: false, contests: [] as any[] };
+      }
+      const json: any = await resp.json();
+      const raw: any[] = json?.data?.upcomingContests || [];
+      const contests = raw.map((c) => {
+        const startMs = Number(c.startTime) * 1000;
+        const startDate = new Date(startMs);
+        return {
+          title: c.title,
+          slug: c.titleSlug,
+          type: /biweekly/i.test(c.title) ? "BIWEEKLY" : "WEEKLY",
+          startTimeIso: startDate.toISOString(),
+          startTimeIst:
+            startDate.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" }) + " IST",
+          durationMinutes: Math.round(Number(c.duration || 5400) / 60),
+          registrationUrl: `https://leetcode.com/contest/${c.titleSlug}/`,
+        };
+      });
+      return { available: true, contests };
+    } catch {
+      return { available: false, contests: [] as any[] };
+    }
+  });
 }

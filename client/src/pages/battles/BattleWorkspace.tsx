@@ -307,15 +307,24 @@ export function BattleWorkspace() {
           setOutput((prev) => prev + `\n[Process finished with exit code ${codeStr}]\n`);
           setRunning(false);
           if (interactiveIdRef.current === sid) interactiveIdRef.current = null;
-          sock.off("interactive:output", onOut);
-          sock.off("interactive:exit", onExit);
+          sock.off("compiler:output", onOut);
+          sock.off("compiler:exit", onExit);
+          sock.off("compiler:error", onErr);
         };
-        sock.emit("interactive:join", { sessionId: sid });
-        sock.on("interactive:output", onOut);
-        sock.on("interactive:exit", onExit);
+        const onErr = (ev: any) => {
+          if (ev?.sessionId !== sid) return;
+          if (ev.message) setOutput((prev) => prev + `\n[Error: ${ev.message}]\n`);
+          setRunning(false);
+        };
+        sock.emit("compiler:join", { sessionId: sid, cursor: 0 });
+        sock.on("compiler:output", onOut);
+        sock.on("compiler:exit", onExit);
+        sock.on("compiler:error", onErr);
         socketCleanupRef.current = () => {
-          sock.off("interactive:output", onOut);
-          sock.off("interactive:exit", onExit);
+          sock.off("compiler:output", onOut);
+          sock.off("compiler:exit", onExit);
+          sock.off("compiler:error", onErr);
+          sock.emit("compiler:leave", sid);
         };
       }
     } catch (err: any) {
@@ -332,9 +341,11 @@ export function BattleWorkspace() {
       if (!sid || !running) return;
       const sock = accessToken ? getSocket(accessToken) : null;
       if (sock?.connected) {
-        sock.emit("interactive:stdin", { sessionId: sid, data: text });
+        sock.emit("compiler:stdin", { sessionId: sid, input: text, eof: false });
       } else {
-        await api.post(`/compiler/interactive/${sid}/stdin`, { input: text }).catch(() => {});
+        await api.post(`/compiler/interactive/${sid}/stdin`, { input: text }).catch(() => {
+          toast.error("Failed to send input to running program");
+        });
       }
     },
     [running, accessToken]

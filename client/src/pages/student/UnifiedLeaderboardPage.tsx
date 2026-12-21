@@ -35,6 +35,15 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
     },
   });
 
+  const eventsQuery = useQuery({
+    queryKey: ["leetcode-external-events"],
+    queryFn: async () => {
+      const res = await api.get("/portal/leaderboard/leetcode-events");
+      return res.data?.data;
+    },
+    staleTime: 10 * 60_000,
+  });
+
   const weights = data?.weights || { leetcodeWeight: 40, contestWeight: 40, communityWeight: 20 };
   const [wLc, setWLc] = useState(weights.leetcodeWeight);
   const [wCo, setWCo] = useState(weights.contestWeight);
@@ -136,10 +145,14 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
       )}
 
       {/* Top 5 + Current Student Position */}
-      {(topFive.length > 0 || currentStudent) && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-          <div className="lg:col-span-8 rounded-xl border border-border bg-card p-3">
-            <p className="text-xs font-semibold mb-2 text-muted-foreground">Top 5 Overall Rankings</p>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+        <div className="lg:col-span-8 rounded-xl border border-border bg-card p-3">
+          <p className="text-xs font-semibold mb-2 text-muted-foreground">Top 5 Overall Rankings</p>
+          {topFive.length === 0 ? (
+            <p className="text-xs text-muted-foreground py-3">
+              No students have qualifying activity yet. Complete contests, LeetCode sync, or approved contributions to appear here.
+            </p>
+          ) : (
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
               {topFive.map((s) => (
                 <div key={s.registrationNumber} className="rounded-lg border border-border p-2.5 text-xs bg-muted/20">
@@ -152,20 +165,47 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
                 </div>
               ))}
             </div>
-          </div>
-
-          {currentStudent && (
-            <div className="lg:col-span-4 rounded-xl border border-emerald-700/40 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 flex flex-col justify-between">
-              <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Your Actual Standing</p>
-              <div className="flex items-baseline justify-between mt-1">
-                <span className="text-2xl font-bold font-mono">Rank #{currentStudent.rank}</span>
-                <span className="text-sm font-bold font-mono">{currentStudent.overallScore} pts</span>
-              </div>
-              <p className="text-[11px] text-muted-foreground mt-1">
-                LC: {currentStudent.leetcodeTotal} • Contests: {currentStudent.contestPoints} • Community: {currentStudent.communityPoints}
-              </p>
-            </div>
           )}
+        </div>
+
+        {currentStudent && (
+          <div className="lg:col-span-4 rounded-xl border border-emerald-700/40 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 flex flex-col justify-between">
+            <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Your Actual Standing</p>
+            <div className="flex items-baseline justify-between mt-1">
+              <span className="text-2xl font-bold font-mono">
+                {currentStudent.rank ? `Rank #${currentStudent.rank}` : "Unranked"}
+              </span>
+              <span className="text-sm font-bold font-mono">{currentStudent.overallScore} pts</span>
+            </div>
+            <p className="text-[11px] text-muted-foreground mt-1">
+              LC: {currentStudent.leetcodeTotal} • Contests: {currentStudent.contestPoints} • Community: {currentStudent.communityPoints}
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* External LeetCode Contests (when available) */}
+      {eventsQuery.data?.available && Array.isArray(eventsQuery.data?.contests) && eventsQuery.data.contests.length > 0 && (
+        <div className="rounded-xl border border-border bg-card p-3 space-y-2">
+          <p className="text-xs font-semibold text-muted-foreground">Upcoming LeetCode Contests (IST)</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {eventsQuery.data.contests.slice(0, 4).map((c: any) => (
+              <a
+                key={c.slug}
+                href={c.registrationUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-lg border border-border p-2.5 text-xs hover:bg-secondary/50 transition-colors"
+              >
+                <div className="flex items-center justify-between">
+                  <Badge variant="outline" className="text-[10px]">{c.type}</Badge>
+                  <span className="text-[10px] text-muted-foreground">{c.durationMinutes} min</span>
+                </div>
+                <p className="font-semibold mt-1 truncate">{c.title}</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">{c.startTimeIst}</p>
+              </a>
+            ))}
+          </div>
         </div>
       )}
 
@@ -269,7 +309,9 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
               rows.map((r, idx) => (
                 <tr key={r.registrationNumber} className="hover:bg-muted/20">
                   <td className="px-2.5 py-2 font-mono">{(pagination.page - 1) * 25 + idx + 1}</td>
-                  <td className="px-2.5 py-2 font-mono font-bold">#{r.rank}</td>
+                  <td className="px-2.5 py-2 font-mono font-bold">
+                    {r.rank ? `#${r.rank}` : <span className="text-muted-foreground font-normal">Unranked</span>}
+                  </td>
                   <td className="px-2.5 py-2 font-medium">
                     {r.studentName}
                     {r.leetcodeStatus === "UNLINKED" && (

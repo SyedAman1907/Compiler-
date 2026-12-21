@@ -16,7 +16,7 @@ const { mockPrisma } = vi.hoisted(() => ({
 vi.mock("../src/lib/prisma", () => ({ prisma: mockPrisma }));
 vi.mock("../src/lib/cache", () => ({
   invalidateCachePrefix: vi.fn().mockResolvedValue(undefined),
-  getOrSetCache: vi.fn((_k: string, _ttl: number, fn: any) => fn()),
+  cacheAside: vi.fn((_k: string, _ttl: number, fn: any) => fn()),
 }));
 vi.mock("../src/services/submission.service", () => ({
   getIo: vi.fn(() => null),
@@ -76,7 +76,7 @@ describe("Unified Overall Leaderboard Scoring", () => {
     expect(rows[0].rank).toBe(1);
     expect(rows[0].overallScore).toBe(100);
     expect(rows[1].registrationNumber).toBe("24091A0502");
-    expect(rows[1].rank).toBe(2);
+    expect(rows[1].rank).toBeNull();
     expect(rows[1].overallScore).toBe(0);
   });
 });

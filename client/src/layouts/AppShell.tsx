@@ -285,6 +285,9 @@ export function AppShell() {
               <img
                 src="/assets/branding/rgmcet-logo.jpg"
                 alt="RGMCET Logo"
+                width={32}
+                height={32}
+                decoding="async"
                 className="h-8 w-8 shrink-0 rounded-md object-contain bg-white p-0.5 border border-border"
               />
               <div className="min-w-0">

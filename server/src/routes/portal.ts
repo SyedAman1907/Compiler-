@@ -166,7 +166,18 @@ router.get("/leaderboard/unified", async (req: any, res, next) => {
       group: req.query.group ? String(req.query.group) : undefined,
       sortBy: req.query.sortBy ? String(req.query.sortBy) : undefined,
       viewerRegistrationNumber: req.user?.registrationNumber || null,
+      viewerRole: req.user?.role || null,
     });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+router.get("/leaderboard/leetcode-events", async (_req, res, next) => {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { getLeetCodeExternalEvents } = require("../services/leetcodeSync.service");
+    const data = await getLeetCodeExternalEvents();
     res.json({ success: true, data });
   } catch (err) {
     next(err);
