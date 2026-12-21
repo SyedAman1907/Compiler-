@@ -156,27 +156,56 @@ export async function listProblems(req: Request, res: Response, next: NextFuncti
       }),
     ]);
 
-    // Compute real submission stats per problem/question
-    const userSubs = userId
-      ? await prisma.submission.findMany({
-          where: { userId },
-          select: { problemId: true, status: true },
-        })
-      : [];
-    const solvedSet = new Set(userSubs.filter((s) => s.status === "ACCEPTED").map((s) => s.problemId));
-    const attemptedSet = new Set(userSubs.map((s) => s.problemId));
+    // Compute real submission stats per problem/question (covering both problemId and questionId)
+    const [userSubs, studentProfile, totalSubsByProb, acceptedSubsByProb, totalSubsByQ, acceptedSubsByQ] =
+      await Promise.all([
+        userId
+          ? prisma.submission.findMany({
+              where: { userId },
+              select: { problemId: true, questionId: true, status: true },
+            })
+          : Promise.resolve([]),
+        userId
+          ? prisma.studentProfile.findUnique({ where: { userId }, select: { id: true } })
+          : Promise.resolve(null),
+        prisma.submission.groupBy({ by: ["problemId"], where: { problemId: { not: null } }, _count: { id: true } }),
+        prisma.submission.groupBy({
+          by: ["problemId"],
+          where: { problemId: { not: null }, status: "ACCEPTED" },
+          _count: { id: true },
+        }),
+        prisma.submission.groupBy({ by: ["questionId"], where: { questionId: { not: null } }, _count: { id: true } }),
+        prisma.submission.groupBy({
+          by: ["questionId"],
+          where: { questionId: { not: null }, status: "ACCEPTED" },
+          _count: { id: true },
+        }),
+      ]);
 
-    const totalSubsByProb = await prisma.submission.groupBy({
-      by: ["problemId"],
-      _count: { id: true },
-    });
-    const acceptedSubsByProb = await prisma.submission.groupBy({
-      by: ["problemId"],
-      where: { status: "ACCEPTED" },
-      _count: { id: true },
-    });
-    const totalMap = new Map(totalSubsByProb.map((r) => [r.problemId, r._count.id]));
-    const accMap = new Map(acceptedSubsByProb.map((r) => [r.problemId, r._count.id]));
+    const bookmarkedSet = new Set<string>();
+    if (studentProfile) {
+      const bms = await prisma.practiceProgress.findMany({
+        where: { studentId: studentProfile.id, bookmarked: true },
+        select: { problemId: true },
+      });
+      for (const b of bms) bookmarkedSet.add(b.problemId);
+    }
+
+    const solvedSet = new Set<string>();
+    const attemptedSet = new Set<string>();
+    for (const s of userSubs) {
+      const target = s.questionId || s.problemId;
+      if (!target) continue;
+      attemptedSet.add(target);
+      if (s.status === "ACCEPTED") solvedSet.add(target);
+    }
+
+    const totalMap = new Map<string, number>();
+    const accMap = new Map<string, number>();
+    for (const r of totalSubsByProb) if (r.problemId) totalMap.set(r.problemId, (totalMap.get(r.problemId) || 0) + r._count.id);
+    for (const r of totalSubsByQ) if (r.questionId) totalMap.set(r.questionId, (totalMap.get(r.questionId) || 0) + r._count.id);
+    for (const r of acceptedSubsByProb) if (r.problemId) accMap.set(r.problemId, (accMap.get(r.problemId) || 0) + r._count.id);
+    for (const r of acceptedSubsByQ) if (r.questionId) accMap.set(r.questionId, (accMap.get(r.questionId) || 0) + r._count.id);
 
     const mappedProblems = (probResult.problems || []).map((p: any) => {
       const totalS = totalMap.get(p.id) || 0;
@@ -192,6 +221,7 @@ export async function listProblems(req: Request, res: Response, next: NextFuncti
         subjectName: "Practice",
         acceptanceRate: totalS > 0 ? Math.round((accS / totalS) * 100) : null,
         totalSubmissions: totalS,
+        bookmarked: bookmarkedSet.has(p.id),
         userStatus: solvedSet.has(p.id) ? "SOLVED" : attemptedSet.has(p.id) ? "ATTEMPTED" : "UNSOLVED",
       };
     });
@@ -206,21 +236,35 @@ export async function listProblems(req: Request, res: Response, next: NextFuncti
         points: q.marks,
         marks: q.marks,
         category: q.subject?.name || "Laboratory",
-        subjectCode: q.subject?.code || "LAB",
-        subjectName: q.subject?.name || "Laboratory",
+        subjectCode: q.subject?.code || "GENERAL",
+        subjectName: q.subject?.name || "General",
         acceptanceRate: totalS > 0 ? Math.round((accS / totalS) * 100) : null,
         totalSubmissions: totalS,
+        bookmarked: bookmarkedSet.has(q.id),
         userStatus: solvedSet.has(q.id) ? "SOLVED" : attemptedSet.has(q.id) ? "ATTEMPTED" : "UNSOLVED",
       };
     });
 
-    let combined = subjectCode ? mappedQuestions : [...mappedQuestions, ...mappedProblems];
+    const allCombined = subjectCode ? mappedQuestions : [...mappedQuestions, ...mappedProblems];
+    const stats = {
+      totalQuestions: allCombined.length,
+      solvedQuestions: allCombined.filter((i) => i.userStatus === "SOLVED").length,
+      attemptedQuestions: allCombined.filter((i) => i.userStatus === "ATTEMPTED").length,
+      totalMarks: allCombined.reduce((s, i) => s + (Number(i.marks) || 0), 0),
+      earnedMarks: allCombined
+        .filter((i) => i.userStatus === "SOLVED")
+        .reduce((s, i) => s + (Number(i.marks) || 0), 0),
+    };
+
+    let combined = allCombined;
     if (statusFilter === "solved") {
       combined = combined.filter((item) => item.userStatus === "SOLVED");
     } else if (statusFilter === "attempted") {
       combined = combined.filter((item) => item.userStatus === "ATTEMPTED");
     } else if (statusFilter === "unsolved") {
       combined = combined.filter((item) => item.userStatus === "UNSOLVED");
+    } else if (statusFilter === "bookmarked") {
+      combined = combined.filter((item) => item.bookmarked);
     }
 
     const page = filter.page ?? 1;
@@ -235,12 +279,7 @@ export async function listProblems(req: Request, res: Response, next: NextFuncti
 
     res.json({
       success: true,
-      data: {
-        problems: paged,
-        total,
-        page,
-        totalPages,
-      },
+      data: { problems: paged, total, page, totalPages, stats },
     });
   } catch (err) {
     next(err);

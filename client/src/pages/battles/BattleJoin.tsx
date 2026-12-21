@@ -3,30 +3,29 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { PageShell } from "@/components/PageShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api } from "@/services/api";
 import { toast } from "sonner";
-import { Users, Key, ShieldCheck } from "lucide-react";
+import { KeyRound, ShieldCheck } from "lucide-react";
 
 export function BattleJoin() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [invitationCode, setInvitationCode] = useState("");
-  const [joining, setJoining] = useState(false);
+  const [preferredTeam, setPreferredTeam] = useState<"AUTO" | "A" | "B">("AUTO");
 
-  const joinTeam = useMutation({
+  const joinBattle = useMutation({
     mutationFn: async () => {
-      const res = await api.post("/battles/join-team", { invitationCode });
+      const payload: any = { invitationCode: invitationCode.trim().toUpperCase() };
+      if (preferredTeam !== "AUTO") payload.preferredTeam = preferredTeam;
+      const res = await api.post("/battles/join-by-code", payload);
       return res.data.data;
     },
     onSuccess: (data: any) => {
-      queryClient.invalidateQueries({ queryKey: ["battles"] });
-      setJoining(false);
-      toast.success("Joined team successfully");
+      void queryClient.invalidateQueries({ queryKey: ["battles"] });
+      toast.success(`Joined Team ${data?.team === "B" ? "Bravo" : "Alpha"}!`);
       if (data?.battleId) {
         navigate(`/student/battles/${data.battleId}`);
       } else {
@@ -34,52 +33,77 @@ export function BattleJoin() {
       }
     },
     onError: (err: any) => {
-      setJoining(false);
-      toast.error(err?.response?.data?.error || "Failed to join team");
+      toast.error(err?.response?.data?.error || "Failed to join battle");
     },
   });
 
   return (
-    <PageShell title="Join Team" subtitle="Enter team invitation code to join a battle">
-      <div className="max-w-lg mx-auto">
-        <Card>
-          <CardHeader>
-            <CardTitle>Join Team</CardTitle>
-            <CardDescription>
-              Ask your team captain for the invitation code and enter it here.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label>Team Invitation Code</Label>
-              <div className="flex gap-2">
-                <Input
-                  value={invitationCode}
-                  onChange={(e) => setInvitationCode(e.target.value.toUpperCase())}
-                  placeholder="ABC-1234"
-                  className="flex-1 uppercase"
-                />
-                <Button
-                  onClick={() => {
-                    setJoining(true);
-                    void joinTeam.mutate();
-                  }}
-                  disabled={joining || invitationCode.length < 3}
-                >
-                  {joining ? "Joining..." : "Join Team"}
-                </Button>
-              </div>
-            </div>
-
-            <div className="bg-blue-50 border border-blue-100 rounded-lg p-3">
-              <ShieldCheck className="h-4 w-4 text-blue-600 mr-2" />
-              <span className="text-sm text-blue-800">
-                Team codes are case-insensitive and expire after the battle starts.
-              </span>
-            </div>
-          </CardContent>
-        </Card>
+    <div className="max-w-xl mx-auto space-y-5">
+      <div>
+        <h1 className="text-xl font-bold tracking-tight text-foreground">Join Coding Battle</h1>
+        <p className="text-xs text-muted-foreground mt-0.5">
+          Enter the shared battle invitation code for 1v1, 2v2, 3v3, or 4v4 lobbies.
+        </p>
       </div>
-    </PageShell>
+
+      <div className="rounded-lg border border-border bg-card p-5 space-y-4">
+        <div className="space-y-1.5">
+          <Label htmlFor="join-code" className="text-xs font-semibold">
+            Battle Invitation Code
+          </Label>
+          <div className="relative">
+            <KeyRound className="h-4 w-4 text-muted-foreground absolute left-3 top-3" />
+            <Input
+              id="join-code"
+              value={invitationCode}
+              onChange={(e) => setInvitationCode(e.target.value.toUpperCase())}
+              placeholder="BTL-XXXXXX"
+              className="pl-9 h-11 font-mono uppercase tracking-wider"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label className="text-xs font-semibold">Preferred Team</Label>
+          <div className="grid grid-cols-3 gap-2">
+            {([
+              { key: "AUTO", label: "Auto (Open Slot)" },
+              { key: "A", label: "Team Alpha" },
+              { key: "B", label: "Team Bravo" },
+            ] as const).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => setPreferredTeam(opt.key)}
+                className={`h-10 rounded-md border text-xs font-medium transition-colors ${
+                  preferredTeam === opt.key
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-border bg-card text-foreground hover:bg-secondary/60"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <Button
+          type="button"
+          variant="orange"
+          className="w-full h-11 text-sm font-semibold"
+          disabled={joinBattle.isPending || invitationCode.trim().length < 4}
+          onClick={() => joinBattle.mutate()}
+        >
+          {joinBattle.isPending ? "Joining Lobby..." : "Join Battle Lobby"}
+        </Button>
+
+        <div className="rounded-md border border-border bg-secondary/40 p-3 text-xs text-muted-foreground flex items-start gap-2">
+          <ShieldCheck className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+          <span>
+            Both teammates and opponents join using the same shared code. Capacity is enforced on the server.
+          </span>
+        </div>
+      </div>
+    </div>
   );
 }

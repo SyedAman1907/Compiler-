@@ -531,7 +531,7 @@ export function BattleWorkspace() {
             <CardContent className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Team Code (Shared Battle Invitation)
+                  Shared Battle Invitation Code • Battle ID: <span className="font-mono">{battle.id.slice(0, 8)}</span>
                 </p>
                 <p data-testid="battle-invitation-code" className="font-mono text-lg font-bold tracking-widest">
                   {battle.invitationCode}
@@ -586,8 +586,8 @@ export function BattleWorkspace() {
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {([
-                { key: "A" as const, title: "Team A", members: teamA },
-                { key: "B" as const, title: "Team B", members: teamB },
+                { key: "A" as const, title: "Team Alpha", members: teamA },
+                { key: "B" as const, title: "Team Bravo", members: teamB },
               ]).map((t) => (
                 <div key={t.key} className="rounded-lg border border-border p-3 space-y-2">
                   <div className="flex items-center justify-between">
@@ -597,16 +597,20 @@ export function BattleWorkspace() {
                     </Badge>
                   </div>
                   {t.members.length === 0 ? (
-                    <p className="text-xs text-muted-foreground py-2">Waiting for players...</p>
+                    <p className="text-xs text-muted-foreground py-2">
+                      {teamCap} open slot{teamCap === 1 ? "" : "s"} — waiting for players...
+                    </p>
                   ) : (
                     <ul className="divide-y divide-border">
-                      {t.members.map((p: any) => (
+                      {t.members.map((p: any, mIdx: number) => (
                         <li key={p.userId} className="flex items-center justify-between gap-2 py-2">
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span className="text-xs font-semibold truncate">{p.user?.fullName || "Unknown"}</span>
-                              {p.userId === battle.creatorId && (
-                                <Badge variant="secondary" className="text-[10px]">Leader</Badge>
+                              {(p.userId === battle.creatorId || (t.key === "B" && mIdx === 0)) && (
+                                <Badge variant="secondary" className="text-[10px]">
+                                  {t.key === "A" ? "Alpha Leader" : "Bravo Leader"}
+                                </Badge>
                               )}
                             </div>
                             <span className="text-[11px] text-muted-foreground font-mono">

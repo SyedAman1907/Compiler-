@@ -5,27 +5,27 @@
 @layer base {
   :root {
     /* RGMCSE Compiler - Light Theme */
-    --background: 245 245 240;      /* #F5F5F0 */
-    --foreground: 32 37 32;         /* #202520 */
+    --background: 247 248 245;      /* #F7F8F5 */
+    --foreground: 24 34 29;         /* #18221D */
     --card: 255 255 255;            /* #FFFFFF */
-    --card-foreground: 32 37 32;    /* #202520 */
+    --card-foreground: 24 34 29;    /* #18221D */
     --popover: 255 255 255;
-    --popover-foreground: 32 37 32;
-    --primary: 40 92 77;            /* #285C4D */
+    --popover-foreground: 24 34 29;
+    --primary: 36 87 71;            /* #245747 */
     --primary-foreground: 255 255 255;
-    --secondary: 236 237 231;       /* #ECEDE7 */
-    --secondary-foreground: 32 37 32;
-    --muted: 236 237 231;           /* #ECEDE7 */
-    --muted-foreground: 104 112 104; /* #687068 */
+    --secondary: 239 242 237;       /* #EFF2ED */
+    --secondary-foreground: 24 34 29;
+    --muted: 239 242 237;           /* #EFF2ED */
+    --muted-foreground: 104 115 108; /* #68736C */
     --accent: 232 121 50;           /* #E87932 */
     --accent-foreground: 255 255 255;
-    --destructive: 220 38 38;
+    --destructive: 220 38 38;       /* #DC2626 */
     --destructive-foreground: 255 255 255;
-    --border: 221 225 216;          /* #DDE1D8 */
-    --input: 221 225 216;           /* #DDE1D8 */
-    --ring: 40 92 77;               /* #285C4D */
+    --border: 223 228 222;          /* #DFE4DE */
+    --input: 223 228 222;           /* #DFE4DE */
+    --ring: 36 87 71;               /* #245747 */
     --radius: 0.375rem;
-    --success: 40 92 77;
+    --success: 8 127 91;            /* #087F5B */
     --success-foreground: 255 255 255;
     --warning: 232 121 50;
     --warning-foreground: 255 255 255;

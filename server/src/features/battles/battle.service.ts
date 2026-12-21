@@ -126,7 +126,11 @@ export async function createTeam(data: {
  * Shared invitation code join with atomic FCFS Team A -> Team B allocation.
  * Prevents overbooking, duplicate joins, and joining non-WAITING battles.
  */
-export async function joinByInvitationCode(invitationCode: string, userId: string) {
+export async function joinByInvitationCode(
+  invitationCode: string,
+  userId: string,
+  preferredTeam?: "A" | "B"
+) {
   const normalizedCode = (invitationCode || "").trim().toUpperCase();
   if (!normalizedCode) throw new ApiError("Invitation code is required", 400);
 
@@ -151,7 +155,18 @@ export async function joinByInvitationCode(invitationCode: string, userId: strin
 
       const teamCap = Math.ceil(maxParticipants / 2);
       const teamACount = battle.participants.filter((p) => p.team === "A").length;
-      const assignedTeam = teamACount < teamCap ? "A" : "B";
+      const teamBCount = battle.participants.filter((p) => p.team === "B").length;
+
+      let assignedTeam: "A" | "B";
+      if (preferredTeam === "A") {
+        if (teamACount >= teamCap) throw new ApiError("Team Alpha is already full", 400);
+        assignedTeam = "A";
+      } else if (preferredTeam === "B") {
+        if (teamBCount >= teamCap) throw new ApiError("Team Bravo is already full", 400);
+        assignedTeam = "B";
+      } else {
+        assignedTeam = teamACount < teamCap ? "A" : "B";
+      }
 
       const participant = await tx.battleParticipant.create({
         data: {
@@ -180,8 +195,8 @@ export async function joinByInvitationCode(invitationCode: string, userId: strin
   return result;
 }
 
-export async function joinTeam(invitationCode: string, userId: string) {
-  return joinByInvitationCode(invitationCode, userId);
+export async function joinTeam(invitationCode: string, userId: string, preferredTeam?: "A" | "B") {
+  return joinByInvitationCode(invitationCode, userId, preferredTeam);
 }
 
 export async function joinBattle(battleId: string, userId: string) {
@@ -512,16 +527,23 @@ export async function getActiveBattles(userId: string) {
 export async function leaveBattle(battleId: string, userId: string) {
   const battle = await prisma.codingBattle.findUnique({
     where: { id: battleId },
-    include: { participants: true },
+    include: { participants: { orderBy: { joinedAt: "asc" } } },
   });
   if (!battle) throw new ApiError("Battle not found", 404);
 
   await prisma.battleParticipant.deleteMany({ where: { battleId, userId } });
+  const remaining = battle.participants.filter((p) => p.userId !== userId);
 
-  if (battle.creatorId === userId || battle.participants.length <= 1) {
+  if (remaining.length === 0) {
     await prisma.codingBattle.update({
       where: { id: battleId },
       data: { status: BattleStatus.CANCELLED },
+    });
+  } else if (battle.creatorId === userId) {
+    // Reassign leader to earliest remaining participant
+    await prisma.codingBattle.update({
+      where: { id: battleId },
+      data: { creatorId: remaining[0].userId },
     });
   }
 

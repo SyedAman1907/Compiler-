@@ -23,7 +23,10 @@ const createTeamSchema = z.object({
   maxPlayers: z.number().int().min(2).max(8).optional(),
   teamName: z.string().min(1),
 });
-const joinTeamSchema = z.object({ invitationCode: z.string().min(3) });
+const joinTeamSchema = z.object({
+  invitationCode: z.string().min(3),
+  preferredTeam: z.enum(["A", "B"]).optional(),
+});
 const submitSolutionSchema = z.object({
   battleId: z.string(),
   problemId: z.string(),
@@ -61,7 +64,7 @@ export async function joinTeam(req: Request, res: Response, next: NextFunction):
     const data = joinTeamSchema.parse(req.body);
     const userId = (req as any).user?.id;
     if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
-    const result = await battleService.joinTeam(data.invitationCode, userId);
+    const result = await battleService.joinTeam(data.invitationCode, userId, data.preferredTeam);
     res.json({ success: true, data: result });
   } catch (err) {
     return next(err);
