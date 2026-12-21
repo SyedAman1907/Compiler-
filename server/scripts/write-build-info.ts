@@ -9,20 +9,25 @@ import { writeFileSync, existsSync, mkdirSync } from "fs";
 import { join } from "path";
 
 try {
-  // Railway exposes the deployed source commit via RAILWAY_GIT_COMMIT during
-  // builds. Fall back to `git rev-parse HEAD` for local/CI builds outside
-  // Railway. This captures the ACTUAL deployment commit rather than a
-  // manually configured (and potentially stale) COMMIT_SHA env var.
+  // Capture the ACTUAL deployment commit. Prefer Railway's injected
+  // RAILWAY_GIT_COMMIT (set by Railway at build/deploy time). Fall back to
+  // `git rev-parse HEAD` for local/CI builds where a .git checkout exists.
+  // Never fall back to a manually configured COMMIT_SHA env var — that is
+  // what caused the stale /api/version on production.
   let commitSha = "unknown";
+  let commitSource = "none";
   try {
     if (process.env.RAILWAY_GIT_COMMIT) {
       commitSha = process.env.RAILWAY_GIT_COMMIT.trim();
+      commitSource = "RAILWAY_GIT_COMMIT";
     } else {
       commitSha = execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
+      commitSource = "git rev-parse HEAD";
     }
   } catch {
     // git may not be available in all environments
   }
+  console.log(`[Build] Commit source: ${commitSource}`);
 
   const buildTime = new Date().toISOString();
 

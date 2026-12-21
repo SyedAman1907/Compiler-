@@ -175,6 +175,12 @@ export function createApp(): AppWithIO {
         buildTime = buildInfo.buildTime || buildTime;
       }
     } catch {}
+    // Runtime fallback: Railway injects RAILWAY_GIT_COMMIT at deploy time,
+    // which is the actual deployed source commit. Use it when the build-time
+    // capture was unavailable. Never use the stale manual COMMIT_SHA var.
+    if (commit === "unknown" && process.env.RAILWAY_GIT_COMMIT) {
+      commit = process.env.RAILWAY_GIT_COMMIT.trim();
+    }
     res.json({
       service: "cynex-codearena-backend",
       commit,
