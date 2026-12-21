@@ -38,28 +38,44 @@ export function BattleCreate() {
 
   const createBattle = useMutation({
     mutationFn: async () => {
+      if (isTeamMode) {
+        const payload = {
+          title: `${mode.label} - ${difficulty.label}`,
+          description: `Team-based competitive coding battle`,
+          type: mode.value,
+          difficulty: difficulty.value,
+          timeLimitMinutes: 30,
+          isPrivate: true,
+          maxPlayers: mode.players,
+          teamName: teamName || "My Team",
+        };
+        const res = await api.post("/battles/create-team", payload);
+        return res.data.data;
+      }
+      // 1v1 duels use the plain battle endpoint (create-team only accepts TEAM).
       const payload = {
         title: `${mode.label} - ${difficulty.label}`,
-        description: `${isTeamMode ? "Team-based" : "Solo"} competitive coding battle`,
-        type: mode.value,
+        description: "Solo competitive coding duel",
+        type: "DUEL_1V1",
         difficulty: difficulty.value,
         timeLimitMinutes: 30,
-        isPrivate: isTeamMode,
-        maxPlayers: mode.players,
-        teamName: isTeamMode ? teamName : undefined,
+        isPrivate: false,
       };
-      const res = await api.post("/battles/create-team", payload);
-      return res.data.data;
+      const res = await api.post("/battles", payload);
+      return { battle: res.data.data, invitationCode: res.data.data?.invitationCode };
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["battles"] });
       setCreating(false);
-      if (isTeamMode && data?.invitationCode) {
+      const battle = data?.battle || data;
+      if (isTeamMode) {
         toast.success("Team created. Share the team code with your teammates.");
-        navigate(`/student/battles/active`, { state: { battleId: data.id, invitationCode: data.invitationCode } });
+        navigate(`/student/battles/${battle.id}`, {
+          state: { invitationCode: data?.invitationCode || battle?.invitationCode },
+        });
       } else {
-        toast.success("Battle created. Finding opponent...");
-        navigate(`/student/battles/matchmaking`, { state: { battleId: data.id, mode: mode.value } });
+        toast.success("Battle created. Share it or wait for an opponent to join.");
+        navigate(`/student/battles/${battle.id}`);
       }
     },
     onError: (err: any) => {

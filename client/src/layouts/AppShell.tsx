@@ -31,6 +31,11 @@ import {
   User,
   Users,
   X,
+  Zap,
+  Plus,
+  History,
+  Target,
+  GitBranch,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
@@ -54,6 +59,8 @@ interface NavItem {
   label: string;
   href: string;
   icon: React.ElementType;
+  /** Optional nested entries rendered indented beneath this item. */
+  children?: NavItem[];
 }
 
 interface NavGroup {
@@ -75,6 +82,20 @@ const STUDENT_NAV: NavGroup[] = [
     title: "Competitions",
     items: [
       { label: "Contests", href: "/student/contests", icon: Trophy },
+      {
+        label: "Coding Battles",
+        href: "/student/battles",
+        icon: Zap,
+        children: [
+          { label: "Create Battle", href: "/student/battles/create", icon: Plus },
+          { label: "Join Team", href: "/student/battles/join", icon: Users },
+          { label: "Active Battle", href: "/student/battles/active", icon: Activity },
+          { label: "Battle History", href: "/student/battle-history", icon: History },
+          { label: "Battle Leaderboard", href: "/student/battles/leaderboard", icon: BarChart3 },
+          { label: "My Statistics", href: "/student/rating-leaderboard", icon: Target },
+        ],
+      },
+      { label: "LeetCode Leaderboard", href: "/student/leetcode-leaderboard", icon: GitBranch },
       { label: "Academic Leaderboard", href: "/student/leaderboard", icon: BarChart3 },
       { label: "Community Leaderboard", href: "/discussions/leaderboard", icon: Award },
     ],
@@ -302,24 +323,47 @@ export function AppShell() {
               )}
               <div className="space-y-0.5">
                 {group.items.map((item) => (
-                  <NavLink
-                    key={item.href}
-                    to={item.href}
-                    end={item.href === "/discussions"}
-                    title={!showLabels ? item.label : undefined}
-                    className={({ isActive }) =>
-                      cn(
-                        "flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm font-medium transition-colors",
-                        isActive
-                          ? "bg-accent text-accent-foreground font-semibold"
-                          : "text-foreground/85 hover:bg-secondary/70 hover:text-foreground",
-                        !showLabels && "justify-center px-2"
-                      )
-                    }
-                  >
-                    <item.icon className="h-4 w-4 shrink-0" />
-                    {showLabels && <span className="truncate">{item.label}</span>}
-                  </NavLink>
+                  <div key={item.href}>
+                    <NavLink
+                      to={item.href}
+                      end={item.href === "/discussions"}
+                      title={!showLabels ? item.label : undefined}
+                      className={({ isActive }) =>
+                        cn(
+                          "flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm font-medium transition-colors",
+                          isActive
+                            ? "bg-accent text-accent-foreground font-semibold"
+                            : "text-foreground/85 hover:bg-secondary/70 hover:text-foreground",
+                          !showLabels && "justify-center px-2"
+                        )
+                      }
+                    >
+                      <item.icon className="h-4 w-4 shrink-0" />
+                      {showLabels && <span className="truncate">{item.label}</span>}
+                    </NavLink>
+
+                    {showLabels && item.children && item.children.length > 0 && (
+                      <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border/70 pl-2">
+                        {item.children.map((child) => (
+                          <NavLink
+                            key={child.href}
+                            to={child.href}
+                            className={({ isActive }) =>
+                              cn(
+                                "flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors",
+                                isActive
+                                  ? "bg-accent text-accent-foreground font-semibold"
+                                  : "text-foreground/70 hover:bg-secondary/70 hover:text-foreground"
+                              )
+                            }
+                          >
+                            <child.icon className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">{child.label}</span>
+                          </NavLink>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 ))}
               </div>
             </div>

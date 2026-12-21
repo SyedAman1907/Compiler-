@@ -5,6 +5,7 @@ import { Award, Bell, Bookmark, CheckCheck, MessageSquare, Trophy } from "lucide
 import { api } from "@/services/api";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { EmptyState, ErrorState } from "@/components/feedback/States";
 import { DataTable } from "@/components/tables/DataTable";
@@ -251,7 +252,11 @@ export function CommunityLeaderboardPage() {
       {tab === "leetcode" && (
         <DataTable
           columns={[
-            { key: "rank", header: "Rank", render: (r: any) => <span className="font-bold">#{r.rank}</span> },
+            {
+              key: "rank",
+              header: "Rank",
+              render: (r: any) => <span className="font-bold">{r.rank ? `#${r.rank}` : "—"}</span>,
+            },
             { key: "reg", header: "Reg. No", render: (r: any) => <span className="font-mono text-xs">{r.registrationNumber || "-"}</span> },
             { key: "name", header: "Student", render: (r: any) => r.studentName },
             { key: "sec", header: "Section", render: (r: any) => r.section },
@@ -269,6 +274,31 @@ export function CommunityLeaderboardPage() {
             { key: "total", header: "Total", render: (r: any) => r.totalSolved },
             { key: "pts", header: "Points", render: (r: any) => <span className="font-semibold">{r.codingPoints}</span> },
             { key: "rating", header: "Rating", render: (r: any) => r.contestRating ?? "—" },
+            {
+              key: "status",
+              header: "Status",
+              render: (r: any) =>
+                r.linked ? (
+                  <div className="flex flex-col items-start gap-1">
+                    {/* Linked profiles always render; verification only changes the badge. */}
+                    <Badge variant={r.verified ? "default" : "secondary"} className="text-[10px]">
+                      {r.verified ? "Verified" : "Unverified claim"}
+                    </Badge>
+                    {r.lastSyncStatus && (r.lastSyncStatus !== "SUCCESS" || r.isStale) && (
+                      <Badge
+                        variant="destructive"
+                        className="text-[10px]"
+                        title={r.lastSyncError || r.lastSyncStatus}
+                      >
+                        {r.lastSyncStatus}
+                        {r.isStale ? " · stale" : ""}
+                      </Badge>
+                    )}
+                  </div>
+                ) : (
+                  <span className="text-xs text-muted-foreground">—</span>
+                ),
+            },
           ]}
           data={entries}
           rowKey={(r: any) => r.studentId}

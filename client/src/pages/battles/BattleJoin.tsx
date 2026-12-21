@@ -27,7 +27,11 @@ export function BattleJoin() {
       queryClient.invalidateQueries({ queryKey: ["battles"] });
       setJoining(false);
       toast.success("Joined team successfully");
-      navigate(`/student/battles/active`, { state: { battleId: data?.battleId } });
+      if (data?.battleId) {
+        navigate(`/student/battles/${data.battleId}`);
+      } else {
+        navigate(`/student/battles/active`);
+      }
     },
     onError: (err: any) => {
       setJoining(false);

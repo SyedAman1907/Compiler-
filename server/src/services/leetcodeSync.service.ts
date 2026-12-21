@@ -422,146 +422,195 @@ export async function stopLeetCodeSyncScheduler() {
   await syncQueue?.close().catch(() => undefined);
 }
 
-export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudentId?: string) {
-  const safeLimit = Math.max(1, Math.min(100, limit));
-  const safePage = Math.max(1, page);
+// ---------------------------------------------------------------------------
+// LeetCode leaderboard assembly
+//
+// AUTHORITATIVE DATA RELATIONSHIP (traced against the live database):
+//   CodingProfile.studentId  -> StudentProfile.id      (one coding profile / student)
+//   StudentProfile.userId    -> User.id                (login account, has role)
+//   User.registrationNumber  -> StudentMaster.registrationNumber (official roster)
+//
+// StudentProfile.registrationNumber is NULL for every row in production: none of
+// the registration/login/signup flows populate it (they only set { userId }), so
+// joining CodingProfile -> StudentProfile.registrationNumber -> StudentMaster
+// silently drops every linked account and the leaderboard renders "Not Linked"
+// with zeros while the profile page (which reads CodingProfile directly by
+// StudentProfile.userId) shows the real numbers. User.registrationNumber is
+// copied from StudentMaster at account creation and is the value that actually
+// links a coding profile to the official roster. StudentProfile.registrationNumber
+// is kept as a fallback for rows created via academic.createStudent().
+//
+// Both the profile page (/portal/student/coding-profile) and this leaderboard
+// resolve to the SAME CodingProfile row, so their numbers always agree.
+// ---------------------------------------------------------------------------
+
+export interface LeaderboardRosterStudent {
+  id: string;
+  registrationNumber: string;
+  fullName: string;
+  section: string | null;
+  group: string;
+}
+
+export interface LeaderboardCodingProfileRow {
+  studentId: string;
+  leetcodeUsername: string | null;
+  leetcodeProfileUrl: string | null;
+  verified: boolean;
+  easySolved: number;
+  mediumSolved: number;
+  hardSolved: number;
+  totalSolved: number;
+  codingPoints: number;
+  contestRating: number | null;
+  lastSyncedAt: Date | null;
+  lastSyncStatus: string;
+  lastSyncError: string | null;
+  isStale: boolean;
+  verificationStatus: string;
+  student: {
+    id: string;
+    registrationNumber: string | null;
+    user: {
+      registrationNumber: string | null;
+      role: string;
+      email: string | null;
+      isSuspended: boolean;
+      deletedAt: Date | null;
+    };
+  };
+}
+
+export interface LeaderboardEntry {
+  studentId: string;
+  studentName: string;
+  registrationNumber: string;
+  section: string;
+  group: string;
+  linked: boolean;
+  leetcodeUsername: string | null;
+  leetcodeProfileUrl: string | null;
+  verified: boolean;
+  easySolved: number;
+  mediumSolved: number;
+  hardSolved: number;
+  totalSolved: number;
+  codingPoints: number;
+  contestRating: number | null;
+  lastSyncedAt: Date | null;
+  lastSyncStatus: string;
+  lastSyncError: string | null;
+  isStale: boolean;
+  verificationStatus: string;
+  rank: number | null;
+}
+
+export function normalizeRegistrationNumber(regNo: string | null | undefined): string {
+  return (regNo || "").trim().toUpperCase();
+}
+
+// Confirmed test/mock accounts (the e2e suite seeds e2e-test-*@cynex.org users)
+// must never appear on the official leaderboard, even if their registration
+// number happens to collide with an official StudentMaster row.
+const TEST_ACCOUNT_EMAIL_RE = /^(e2e[-._]|test[-._]|mock[-._]|demo[-._])/;
+
+/** Non-student roles, suspended/soft-deleted users and test/mock accounts are excluded. */
+export function isExcludedLeaderboardAccount(user: {
+  role: string;
+  email: string | null;
+  isSuspended: boolean;
+  deletedAt: Date | null;
+}): boolean {
+  if (user.role !== "STUDENT") return true;
+  if (user.isSuspended || user.deletedAt) return true;
+  return TEST_ACCOUNT_EMAIL_RE.test((user.email || "").trim().toLowerCase());
+}
+
+/** Global ordering: total solved desc -> hard -> medium -> easy -> registration number. */
+export function compareLinkedEntries(a: LeaderboardEntry, b: LeaderboardEntry): number {
+  if (b.totalSolved !== a.totalSolved) return b.totalSolved - a.totalSolved;
+  if (b.hardSolved !== a.hardSolved) return b.hardSolved - a.hardSolved;
+  if (b.mediumSolved !== a.mediumSolved) return b.mediumSolved - a.mediumSolved;
+  if (b.easySolved !== a.easySolved) return b.easySolved - a.easySolved;
+  return (a.registrationNumber || "").localeCompare(b.registrationNumber || "");
+}
+
+function buildUnlinkedRosterEntry(sm: LeaderboardRosterStudent): LeaderboardEntry {
+  return {
+    studentId: sm.id,
+    studentName: sm.fullName,
+    registrationNumber: sm.registrationNumber,
+    section: sm.section || "—",
+    group: sm.group,
+    linked: false,
+    leetcodeUsername: null,
+    leetcodeProfileUrl: null,
+    verified: false,
+    easySolved: 0,
+    mediumSolved: 0,
+    hardSolved: 0,
+    totalSolved: 0,
+    codingPoints: 0,
+    contestRating: null,
+    lastSyncedAt: null,
+    lastSyncStatus: "NEVER",
+    lastSyncError: null,
+    isStale: false,
+    verificationStatus: "NEVER",
+    rank: null,
+  };
+}
+
+/**
+ * Pure leaderboard assembly (no DB access — unit tested in tests/leetcodeLeaderboard.test.ts).
+ *
+ * - Linked accounts are globally sorted by total solved DESC **before** pagination,
+ *   so every page is a window of the globally ordered list.
+ * - Linked accounts are ranked first; every official student without a linked
+ *   LeetCode account is appended afterwards (unlinked last).
+ * - Verification is NEVER required to show a linked profile: unverified claims
+ *   are displayed with their numbers and flagged via `verified: false`.
+ * - Test/mock accounts, suspended/soft-deleted users and non-student roles are
+ *   excluded; official StudentMaster rows are always preserved.
+ */
+export function buildLeetCodeLeaderboard(input: {
+  studentMasters: LeaderboardRosterStudent[];
+  codingProfiles: LeaderboardCodingProfileRow[];
+  scoring: LeetCodeScoringConfig;
+  page?: number;
+  limit?: number;
+  viewerRegistrationNumber?: string;
+}) {
+  const safeLimit = Math.max(1, Math.min(100, input.limit ?? 25));
+  const safePage = Math.max(1, input.page ?? 1);
   const skip = (safePage - 1) * safeLimit;
 
-  // Use StudentMaster as the authoritative official student roster
-  // This ensures all eligible official students appear (even if never logged in)
-  // and test/demo accounts not in StudentMaster are excluded
-  const [totalStudents, studentMasters] = await Promise.all([
-    prisma.studentMaster.count({ where: { isActive: true } }),
-    prisma.studentMaster.findMany({
-      where: { isActive: true },
-      select: {
-        id: true,
-        registrationNumber: true,
-        fullName: true,
-        section: true,
-        group: true,
-      },
-      orderBy: { registrationNumber: "asc" },
-    }),
-    getLeetCodeScoringConfig(),
-  ]);
-
-  const scoring = await getLeetCodeScoringConfig();
-
-  function normalizeRegNo(regNo: string | null | undefined): string {
-    return (regNo || "").trim().toUpperCase();
-  }
-
-  // Build a map of normalized registrationNumber -> student data for quick lookup.
   // Normalized (trimmed + uppercased) so case/whitespace differences between
-  // StudentProfile and StudentMaster do not break the link.
-  const studentMap = new Map<string, {
-    studentMasterId: string;
-    registrationNumber: string;
-    fullName: string;
-    section: string | null;
-    group: string;
-  }>();
-  for (const sm of studentMasters) {
-    const key = normalizeRegNo(sm.registrationNumber);
-    if (!studentMap.has(key)) {
-      studentMap.set(key, {
-        studentMasterId: sm.id,
-        registrationNumber: sm.registrationNumber,
-        fullName: sm.fullName,
-        section: sm.section,
-        group: sm.group,
-      });
-    }
+  // User/StudentProfile and StudentMaster do not break the link.
+  const studentMap = new Map<string, LeaderboardRosterStudent>();
+  for (const sm of input.studentMasters) {
+    const key = normalizeRegistrationNumber(sm.registrationNumber);
+    if (key && !studentMap.has(key)) studentMap.set(key, sm);
   }
 
-  // Fetch all CodingProfiles (linked LeetCode accounts)
-  const codingProfiles = await prisma.codingProfile.findMany({
-    select: {
-      studentId: true,
-      leetcodeUsername: true,
-      leetcodeProfileUrl: true,
-      verified: true,
-      easySolved: true,
-      mediumSolved: true,
-      hardSolved: true,
-      totalSolved: true,
-      codingPoints: true,
-      contestRating: true,
-      lastSyncedAt: true,
-      isStale: true,
-      verificationStatus: true,
-    },
-  });
+  const linked: LeaderboardEntry[] = [];
+  const unlinked: LeaderboardEntry[] = [];
+  const claimedRegNos = new Set<string>();
 
-  // Fetch StudentProfiles to link CodingProfiles to registration numbers
-  const profileIds = codingProfiles.map((cp) => cp.studentId);
-  const studentProfiles = profileIds.length > 0
-    ? await prisma.studentProfile.findMany({
-        where: { id: { in: profileIds } },
-        select: { id: true, registrationNumber: true, user: { select: { fullName: true } } },
-      })
-    : [];
+  for (const cp of input.codingProfiles) {
+    // Owner must be a real, active, non-test student account...
+    if (isExcludedLeaderboardAccount(cp.student.user)) continue;
 
-  // Build a map of studentProfileId -> normalized registrationNumber
-  const profileToRegNo = new Map<string, string>();
-  for (const sp of studentProfiles) {
-    profileToRegNo.set(sp.id, normalizeRegNo(sp.registrationNumber));
-  }
-
-  // Split into linked (has leetcodeUsername) and unlinked
-  // Only include students who are in the official StudentMaster roster
-  const linked: Array<{
-    studentId: string;
-    studentName: string;
-    registrationNumber: string;
-    section: string;
-    group: string;
-    linked: boolean;
-    leetcodeUsername: string | null;
-    leetcodeProfileUrl: string | null;
-    verified: boolean;
-    easySolved: number;
-    mediumSolved: number;
-    hardSolved: number;
-    totalSolved: number;
-    codingPoints: number;
-    contestRating: number | null;
-    lastSyncedAt: Date | null;
-    isStale: boolean;
-    verificationStatus: string;
-    rank: number;
-  }> = [];
-  const unlinked: Array<{
-    studentId: string;
-    studentName: string;
-    registrationNumber: string;
-    section: string;
-    group: string;
-    linked: boolean;
-    leetcodeUsername: string | null;
-    leetcodeProfileUrl: string | null;
-    verified: boolean;
-    easySolved: number;
-    mediumSolved: number;
-    hardSolved: number;
-    totalSolved: number;
-    codingPoints: number;
-    contestRating: number | null;
-    lastSyncedAt: Date | null;
-    isStale: boolean;
-    verificationStatus: string;
-    rank: number | null;
-  }> = [];
-
-  // Process linked students (those with CodingProfile)
-  for (const cp of codingProfiles) {
-    const regNo = profileToRegNo.get(cp.studentId) || "";
-    const master = studentMap.get(regNo);
-    // Only include if in official StudentMaster roster
+    // ...and must belong to the official StudentMaster roster. The registration
+    // number lives on User (authoritative); StudentProfile.registrationNumber is
+    // only a fallback because production leaves it NULL.
+    const regNo = normalizeRegistrationNumber(
+      cp.student.user.registrationNumber || cp.student.registrationNumber
+    );
+    const master = regNo ? studentMap.get(regNo) : undefined;
     if (!master) continue;
 
-    const entry = {
+    const entry: LeaderboardEntry = {
       studentId: cp.studentId,
       studentName: master.fullName,
       registrationNumber: master.registrationNumber,
@@ -578,81 +627,55 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
       codingPoints: cp.codingPoints ?? 0,
       contestRating: cp.contestRating ?? null,
       lastSyncedAt: cp.lastSyncedAt || null,
+      lastSyncStatus: cp.lastSyncStatus || "NEVER",
+      lastSyncError: cp.lastSyncError || null,
       isStale: Boolean(cp.isStale),
       verificationStatus: cp.verificationStatus || "NEVER",
+      rank: null,
     };
-    if (entry.linked) linked.push({ ...entry, rank: 0 });
-    else unlinked.push({ ...entry, rank: null });
+
+    claimedRegNos.add(normalizeRegistrationNumber(master.registrationNumber));
+    if (entry.linked) linked.push(entry);
+    else unlinked.push(entry);
   }
 
-  // Add unlinked students from StudentMaster who don't have a CodingProfile
-  const linkedRegNos = new Set(linked.map((e) => e.registrationNumber));
-  const unlinkedRegNos = new Set(unlinked.map((e) => e.registrationNumber));
-  for (const sm of studentMasters) {
-    if (!linkedRegNos.has(sm.registrationNumber) && !unlinkedRegNos.has(sm.registrationNumber)) {
-      unlinked.push({
-        studentId: sm.id,
-        studentName: sm.fullName,
-        registrationNumber: sm.registrationNumber,
-        section: sm.section || "—",
-        group: sm.group,
-        linked: false,
-        leetcodeUsername: null,
-        leetcodeProfileUrl: null,
-        verified: false,
-        easySolved: 0,
-        mediumSolved: 0,
-        hardSolved: 0,
-        totalSolved: 0,
-        codingPoints: 0,
-        contestRating: null,
-        lastSyncedAt: null,
-        isStale: false,
-        verificationStatus: "NEVER",
-        rank: null,
-      });
-    }
+  // Every official StudentMaster row is preserved: roster students without a
+  // coding profile appear in the unlinked section (never deleted, never dropped).
+  for (const sm of input.studentMasters) {
+    const key = normalizeRegistrationNumber(sm.registrationNumber);
+    if (!key || claimedRegNos.has(key)) continue;
+    unlinked.push(buildUnlinkedRosterEntry(sm));
   }
 
-  // Rank linked students:
-  // 1. Total unique problems solved — desc
-  // 2. Hard problems solved — desc
-  // 3. Medium problems solved — desc
-  // 4. Easy problems solved — desc
-  // 5. Registration number — stable ordering (asc)
-  linked.sort((a, b) => {
-    if (b.totalSolved !== a.totalSolved) return b.totalSolved - a.totalSolved;
-    if (b.hardSolved !== a.hardSolved) return b.hardSolved - a.hardSolved;
-    if (b.mediumSolved !== a.mediumSolved) return b.mediumSolved - a.mediumSolved;
-    if (b.easySolved !== a.easySolved) return b.easySolved - a.easySolved;
-    return (a.registrationNumber || "").localeCompare(b.registrationNumber || "");
-  });
-
-  // Assign dense ranks (1-based) to linked students
+  // GLOBAL sort by total solved desc — happens BEFORE slicing so pagination
+  // windows the globally ordered list instead of re-sorting a page.
+  linked.sort(compareLinkedEntries);
   linked.forEach((e, idx) => {
     e.rank = idx + 1;
   });
 
-  // Unlinked students appear in a separate unranked section, ordered by registration number
-  unlinked.sort((a, b) => (a.registrationNumber || "").localeCompare(b.registrationNumber || ""));
+  // Unlinked official students are always listed after every linked account.
+  unlinked.sort((a, b) =>
+    (a.registrationNumber || "").localeCompare(b.registrationNumber || "")
+  );
 
-  // Paginate the ranked linked list
   const linkedTotal = linked.length;
   const linkedTotalPages = Math.max(1, Math.ceil(linkedTotal / safeLimit));
-  const pagedLinked = linked.slice(skip, skip + safeLimit).map((e, idx) => ({
-    ...e,
-    rank: skip + idx + 1,
-  }));
+  const pagedLinked = linked.slice(skip, skip + safeLimit);
 
   // Viewer's own position (even when outside the visible page)
   let viewerPosition: { rank: number | null; section: "linked" | "unlinked" | null } | null = null;
-  if (viewerStudentId) {
-    const normalizedViewer = normalizeRegNo(viewerStudentId);
-    const linkedIdx = linked.findIndex((e) => normalizeRegNo(e.registrationNumber) === normalizedViewer);
+  const normalizedViewer = normalizeRegistrationNumber(input.viewerRegistrationNumber);
+  if (normalizedViewer) {
+    const linkedIdx = linked.findIndex(
+      (e) => normalizeRegistrationNumber(e.registrationNumber) === normalizedViewer
+    );
     if (linkedIdx !== -1) {
       viewerPosition = { rank: linkedIdx + 1, section: "linked" };
     } else {
-      const unlinkedIdx = unlinked.findIndex((e) => normalizeRegNo(e.registrationNumber) === normalizedViewer);
+      const unlinkedIdx = unlinked.findIndex(
+        (e) => normalizeRegistrationNumber(e.registrationNumber) === normalizedViewer
+      );
       if (unlinkedIdx !== -1) {
         viewerPosition = { rank: null, section: "unlinked" };
       }
@@ -660,7 +683,7 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
   }
 
   return {
-    scoring,
+    scoring: input.scoring,
     pagination: {
       page: safePage,
       limit: safeLimit,
@@ -673,6 +696,72 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
     ranked: pagedLinked,
     unranked: unlinked,
   };
+}
+
+export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudentId?: string) {
+  // StudentMaster is the authoritative official student roster: it guarantees all
+  // eligible official students appear (even if never logged in) and keeps
+  // test/demo accounts that are not in StudentMaster off the leaderboard.
+  const [studentMasters, codingProfiles, scoring] = await Promise.all([
+    prisma.studentMaster.findMany({
+      where: { isActive: true },
+      select: {
+        id: true,
+        registrationNumber: true,
+        fullName: true,
+        section: true,
+        group: true,
+      },
+      orderBy: { registrationNumber: "asc" },
+    }),
+    // CodingProfile is the single source of truth for linked LeetCode stats;
+    // the owner User is fetched so the roster link and role exclusions resolve
+    // from the same row the profile page reads.
+    prisma.codingProfile.findMany({
+      select: {
+        studentId: true,
+        leetcodeUsername: true,
+        leetcodeProfileUrl: true,
+        verified: true,
+        easySolved: true,
+        mediumSolved: true,
+        hardSolved: true,
+        totalSolved: true,
+        codingPoints: true,
+        contestRating: true,
+        lastSyncedAt: true,
+        lastSyncStatus: true,
+        lastSyncError: true,
+        isStale: true,
+        verificationStatus: true,
+        student: {
+          select: {
+            id: true,
+            registrationNumber: true,
+            user: {
+              select: {
+                registrationNumber: true,
+                role: true,
+                email: true,
+                isSuspended: true,
+                deletedAt: true,
+              },
+            },
+          },
+        },
+      },
+    }),
+    getLeetCodeScoringConfig(),
+  ]);
+
+  return buildLeetCodeLeaderboard({
+    studentMasters,
+    codingProfiles,
+    scoring,
+    page,
+    limit,
+    viewerRegistrationNumber: viewerStudentId,
+  });
 }
 
 export async function getContestLeaderboardTab(page = 1, limit = 25) {

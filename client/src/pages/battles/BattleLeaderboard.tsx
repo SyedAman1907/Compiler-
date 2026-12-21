@@ -18,7 +18,7 @@ export function BattleLeaderboardPage() {
   useEffect(() => {
     setLoading(true);
     api
-      .get("/api/battles/leaderboard")
+      .get("/battles/leaderboard")
       .then((res) => {
         setData(res.data?.data || null);
         setLoading(false);

@@ -29,10 +29,10 @@ export function StudentDashboardPage() {
     },
   });
 
-  const { data: academicsData } = useQuery({
-    queryKey: ["student-academics-heatmap"],
+  const { data: activityData } = useQuery({
+    queryKey: ["student-activity-heatmap"],
     queryFn: async () => {
-      const res = await api.get("/portal/student/academics");
+      const res = await api.get("/portal/student/activity-heatmap");
       return res.data.data;
     },
     enabled: Boolean(data), // only fetch after dashboard loads
@@ -50,8 +50,14 @@ export function StudentDashboardPage() {
   }
 
   const { student, laboratories, stats, todaySessions, upcomingSessions, notifications } = data;
-  const heatmap = academicsData?.heatmap || { year: new Date().getFullYear(), totalSubmissions: 0, activeDays: 0, days: [] };
-  const streak = academicsData?.streak || { currentStreak: 0, longestStreak: 0 };
+  const heatmap = activityData || {
+    days: [],
+    totalSubmissions: 0,
+    totalAccepted: 0,
+    activeDays: 0,
+    currentStreak: 0,
+    longestStreak: 0,
+  };
 
   return (
     <div className="space-y-6">
@@ -160,12 +166,11 @@ export function StudentDashboardPage() {
       <div className="lg:col-span-1 rounded-md border border-border bg-card p-4">
         <ActivityHeatmap
           data={heatmap.days || []}
-          year={heatmap.year || new Date().getFullYear()}
           totalSubmissions={heatmap.totalSubmissions || 0}
           totalAccepted={heatmap.totalAccepted || 0}
           activeDays={heatmap.activeDays || 0}
-          longestStreak={streak.longestStreak || 0}
-          currentStreak={streak.currentStreak || 0}
+          currentStreak={heatmap.currentStreak || 0}
+          longestStreak={heatmap.longestStreak || 0}
         />
       </div>
 

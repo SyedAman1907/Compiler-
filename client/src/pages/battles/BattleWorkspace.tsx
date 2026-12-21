@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { io, Socket } from "socket.io-client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/services/api";
 import { useAuthStore } from "@/stores/authStore";
 import { toast } from "sonner";
@@ -15,222 +14,515 @@ import {
   Clock,
   Users,
   Trophy,
-  ShieldAlert,
   RefreshCw,
   Send,
   Timer,
-  Zap,
-  Eye,
-  EyeOff,
+  Copy,
+  CheckCircle2,
+  Circle,
+  LogOut,
+  Play,
+  ArrowLeft,
 } from "lucide-react";
 import { CodeEditorPane } from "@/features/student/compiler/CodeEditorPane";
 
+const LANGUAGES = [
+  { id: "PYTHON", label: "Python 3", ext: "py" },
+  { id: "CPP", label: "C++ 17", ext: "cpp" },
+  { id: "C", label: "C (GCC)", ext: "c" },
+  { id: "JAVA", label: "Java 21", ext: "java" },
+  { id: "JAVASCRIPT", label: "JavaScript", ext: "js" },
+] as const;
+
+function formatClock(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+}
+
+/** Live countdown derived from an absolute server timestamp. */
+function useCountdown(targetMs: number | null | undefined): number {
+  const [remaining, setRemaining] = useState(() =>
+    targetMs ? Math.max(0, Math.floor((targetMs - Date.now()) / 1000)) : 0
+  );
+  useEffect(() => {
+    if (!targetMs) return;
+    const tick = () => setRemaining(Math.max(0, Math.floor((targetMs - Date.now()) / 1000)));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [targetMs]);
+  return remaining;
+}
+
 export function BattleWorkspace() {
   const { battleId } = useParams();
-  const { user, token } = useAuthStore();
+  const { user } = useAuthStore();
   const navigate = useNavigate();
-  const [socket, setSocket] = useState<Socket | null>(null);
-  const [battle, setBattle] = useState<any>(null);
-  const [participants, setParticipants] = useState<any[]>([]);
-  const [mySubmission, setMySubmission] = useState<any>(null);
+  const queryClient = useQueryClient();
+
   const [code, setCode] = useState("");
-  const [language, setLanguage] = useState("PYTHON");
-  const [running, setRunning] = useState(false);
-  const [consoleOutput, setConsoleOutput] = useState("");
-  const [showOpponentCode, setShowOpponentCode] = useState(false);
-  const [timer, setTimer] = useState(0);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [language, setLanguage] = useState<string>("PYTHON");
+  const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [output, setOutput] = useState<string>("");
+  const editorResetKey = useRef(0);
 
-  const LANGUAGES = [
-    { id: "PYTHON", label: "Python 3", ext: "py" },
-    { id: "CPP", label: "C++ 17", ext: "cpp" },
-    { id: "C", label: "C (GCC)", ext: "c" },
-    { id: "JAVA", label: "Java 21", ext: "java" },
-    { id: "JAVASCRIPT", label: "JavaScript", ext: "js" },
-  ] as const;
-
-  const fetchBattle = async () => {
-    if (!battleId) return;
-    try {
+  // ---- Battle -----------------------------------------------------------------
+  const battleQuery = useQuery({
+    queryKey: ["battle", battleId],
+    queryFn: async () => {
       const res = await api.get(`/battles/${battleId}`);
-      const data = res.data.data;
-      setBattle(data);
-      setParticipants(data.participants || []);
-      if (data.status === "STARTED" || data.status === "LIVE") {
-        const endTime = data.startedAt
-          ? new Date(data.startedAt).getTime() + (data.timeLimitMinutes || 30) * 60000
-          : 0;
-        startTimer(endTime);
-      }
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error || "Failed to load battle");
-    }
-  };
+      return res.data.data;
+    },
+    enabled: Boolean(battleId && user),
+    refetchInterval: 3000,
+  });
+  const battle = battleQuery.data;
 
-  const startTimer = (endTime: number) => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = setInterval(() => {
-      const remaining = Math.max(0, endTime - Date.now());
-      setTimer(Math.floor(remaining / 1000));
-      if (remaining <= 0) {
-        clearInterval(timerRef.current!);
-        timerRef.current = null;
-        toast.error("Battle time expired");
-      }
-    }, 1000);
-  };
+  const status: string = battle?.status || "WAITING";
+  const isLive = status === "STARTED";
+  const isFinished = ["COMPLETED", "CANCELLED", "DRAW", "FORFEITED"].includes(status);
+  const isWaiting = status === "WAITING";
 
+  // ---- Questions ---------------------------------------------------------------
+  const questionsQuery = useQuery({
+    queryKey: ["battle-questions", battleId],
+    queryFn: async () => {
+      const res = await api.get(`/battles/${battleId}/questions`);
+      return res.data.data;
+    },
+    enabled: Boolean(battleId && user && isLive),
+    refetchInterval: isLive ? 5000 : false,
+  });
+  const questions: any[] = questionsQuery.data?.questions || [];
+  const battleEndsAt = questionsQuery.data?.battleEndsAt || null;
+
+  const currentQuestion = useMemo(() => {
+    if (!questions.length) return null;
+    return (
+      questions.find((q: any) => q.id === selectedQuestionId) ||
+      questions.find((q: any) => q.isCurrent) ||
+      questions[0]
+    );
+  }, [questions, selectedQuestionId]);
+
+  // Reset the editor whenever the active question changes so drafts are not mixed.
   useEffect(() => {
-    if (!user || !battleId || socket) return;
-    const s = io(import.meta.env.VITE_SOCKET_URL || "/", {
-      auth: { token },
-      transports: ["websocket", "polling"],
-    });
-    s.on("connect", () => {
-      setSocket(s);
-      s.emit("join:battle", battleId);
-    });
-    s.on("disconnect", () => setSocket(null));
-    s.on("battle:progress", (data: any) => {
-      setParticipants((prev) =>
-        prev.map((p) =>
-          p.userId === data.userId
-            ? { ...p, score: data.score, problemsSolved: data.problemsSolved }
-            : p
-        )
-      );
-    });
-    s.on("battle:completed", (data: any) => {
-      toast.success("Battle completed");
-      navigate(`/battles/${battleId}/results`);
-    });
-    return () => {
-      s.emit("leave:battle", battleId);
-      s.disconnect();
-    };
-  }, [user, token, battleId]);
+    if (!currentQuestion) return;
+    setCode("");
+    setOutput("");
+    editorResetKey.current += 1;
+    const starters = currentQuestion.starterCode;
+    if (starters && typeof starters === "object") {
+      const starter = starters[language] ?? starters[Object.keys(starters)[0]];
+      if (typeof starter === "string" && starter.trim()) setCode(starter);
+    } else if (typeof starters === "string" && starters.trim()) {
+      setCode(starters);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentQuestion?.id]);
 
-  const handleCodeChange = (next: string) => {
-    setCode(next);
-  };
+  // ---- Scoreboard --------------------------------------------------------------
+  const scoreboardQuery = useQuery({
+    queryKey: ["battle-scoreboard", battleId],
+    queryFn: async () => {
+      const res = await api.get(`/battles/${battleId}/scoreboard`);
+      return res.data.data;
+    },
+    enabled: Boolean(battleId && user && (isLive || isFinished)),
+    refetchInterval: isLive ? 4000 : false,
+  });
+  const scoreboard: any[] = scoreboardQuery.data?.participants || [];
 
-  const handleSubmitBattle = async () => {
-    if (!battleId) return;
-    setRunning(true);
-    try {
+  // ---- Mutations ---------------------------------------------------------------
+  const readyMutation = useMutation({
+    mutationFn: async (ready: boolean) => {
+      const res = await api.post(`/battles/${battleId}/ready`, { ready });
+      return res.data.data;
+    },
+    onSuccess: (data) => {
+      toast.success(data?.ready ? "You are ready" : "Readiness cleared");
+      queryClient.invalidateQueries({ queryKey: ["battle", battleId] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Failed to update readiness"),
+  });
+
+  const startMutation = useMutation({
+    mutationFn: async () => {
+      const res = await api.post(`/battles/${battleId}/start`);
+      return res.data.data;
+    },
+    onSuccess: () => {
+      toast.success("Battle started");
+      queryClient.invalidateQueries({ queryKey: ["battle", battleId] });
+      queryClient.invalidateQueries({ queryKey: ["battle-questions", battleId] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Failed to start battle"),
+  });
+
+  const leaveMutation = useMutation({
+    mutationFn: async () => {
+      await api.post(`/battles/${battleId}/leave`);
+    },
+    onSuccess: () => {
+      toast.success("You left the battle");
+      queryClient.invalidateQueries({ queryKey: ["battles"] });
+      navigate("/student/battles");
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Failed to leave battle"),
+  });
+
+  const submitMutation = useMutation({
+    mutationFn: async () => {
       const res = await api.post("/battles/submit", {
         battleId,
-        problemId: battle?.problemId || "",
+        problemId: currentQuestion?.questionId || currentQuestion?.id || "",
         language,
         code,
       });
-      setMySubmission(res.data.data);
-      toast.success("Battle submission queued");
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error || "Submission failed");
-    } finally {
-      setRunning(false);
+      return res.data.data;
+    },
+    onSuccess: () => {
+      setSubmitting(false);
+      toast.success("Solution submitted for judging");
+      setOutput((prev) => prev + (prev ? "\n" : "") + "Submission queued for evaluation.");
+      queryClient.invalidateQueries({ queryKey: ["battle-scoreboard", battleId] });
+    },
+    onError: (err: any) => {
+      setSubmitting(false);
+      const msg = err?.response?.data?.error || "Submission failed";
+      toast.error(msg);
+      setOutput((prev) => prev + (prev ? "\n" : "") + `Error: ${msg}`);
+    },
+  });
+
+  // ---- Derived -----------------------------------------------------------------
+  const participants: any[] = battle?.participants || [];
+  const myParticipant = participants.find((p) => p.userId === user?.id);
+  const isCaptain = battle?.creatorId === user?.id;
+  const allReady = participants.length >= 2 && participants.every((p) => p.isReady);
+  const notReadyNames = participants.filter((p) => !p.isReady).map((p) => p.user?.fullName || "Unknown");
+  const battleSecondsRemaining = useCountdown(
+    isLive ? new Date(battle?.startedAt || Date.now()).getTime() + (battle?.timeLimitMinutes || 30) * 60000 : null
+  );
+  const questionSecondsRemaining = useCountdown(
+    currentQuestion?.endsAt ? new Date(currentQuestion.endsAt).getTime() : null
+  );
+
+  if (!user) return <div className="p-4">Authentication required</div>;
+  if (battleQuery.isLoading) {
+    return (
+      <div className="p-6 flex items-center justify-center gap-2 text-muted-foreground">
+        <RefreshCw className="h-4 w-4 animate-spin" /> Loading battle...
+      </div>
+    );
+  }
+  if (battleQuery.isError || !battle) {
+    return (
+      <div className="p-6 space-y-3">
+        <p className="text-sm text-muted-foreground">Battle could not be loaded.</p>
+        <Button variant="outline" size="sm" onClick={() => navigate("/student/battles")}>
+          <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Battles
+        </Button>
+      </div>
+    );
+  }
+
+  const copyCode = async () => {
+    if (!battle.invitationCode) return;
+    try {
+      await navigator.clipboard.writeText(battle.invitationCode);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      toast.error("Could not copy the code");
     }
   };
 
-  const handleSendStdin = async (input: string) => {
-    if (!socket || !mySubmission?.submissionId) return;
-    try {
-      await api.post(`/compiler/interactive/${mySubmission.submissionId}/stdin`, {
-        input,
-      });
-    } catch {}
-  };
+  // ===========================================================================
+  // LOBBY (WAITING)
+  // ===========================================================================
+  if (isWaiting) {
+    return (
+      <div className="p-4 md:p-6 space-y-4 max-w-5xl mx-auto">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight">{battle.title}</h1>
+            <p className="text-xs text-muted-foreground">
+              {battle.description || "Team lobby"} • {battle.type} • {battle.timeLimitMinutes} min
+            </p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => leaveMutation.mutate()} disabled={leaveMutation.isPending}>
+            <LogOut className="h-3.5 w-3.5 mr-1.5" /> Leave Battle
+          </Button>
+        </div>
 
-  if (!user) return <div className="p-4">Authentication required</div>;
-  if (!battle) return <div className="p-4 flex items-center justify-center">Loading battle...</div>;
+        {battle.invitationCode && (
+          <Card>
+            <CardContent className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Team Invitation Code
+                </p>
+                <p className="font-mono text-lg font-bold tracking-widest">{battle.invitationCode}</p>
+              </div>
+              <Button variant="outline" size="sm" onClick={copyCode}>
+                {copied ? <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" /> : <Copy className="h-3.5 w-3.5 mr-1.5" />}
+                {copied ? "Copied" : "Copy Code"}
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
-  const isParticipant = participants.some((p) => p.userId === user.id);
-  const isOpponent = participants.find((p) => p.userId !== user.id);
-  const myParticipant = participants.find((p) => p.userId === user.id);
-  const remainingMinutes = Math.floor(timer / 60);
-  const remainingSeconds = timer % 60;
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm flex items-center gap-2">
+              <Users className="h-4 w-4" /> Lobby
+              <Badge variant="outline">
+                {participants.length}/{battle.maxParticipants || "∞"}
+              </Badge>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {participants.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Waiting for the first participant to join. Share the invitation code.
+              </p>
+            ) : (
+              <ul className="divide-y divide-border">
+                {participants.map((p: any, idx: number) => (
+                  <li key={p.userId || idx} className="flex items-center justify-between py-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-sm font-medium truncate">
+                        {p.user?.fullName || "Unknown"}
+                      </span>
+                      <span className="text-xs text-muted-foreground font-mono">
+                        {p.user?.registrationNumber || ""}
+                      </span>
+                      {p.userId === battle.creatorId && (
+                        <Badge variant="secondary" className="text-[10px]">
+                          Captain
+                        </Badge>
+                      )}
+                    </div>
+                    {p.isReady ? (
+                      <Badge variant="success" className="gap-1">
+                        <CheckCircle2 className="h-3 w-3" /> Ready
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="gap-1 text-muted-foreground">
+                        <Circle className="h-3 w-3" /> Not ready
+                      </Badge>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
 
-  const battleStatus = battle.status;
-  const canCode = battleStatus === "STARTED" || battleStatus === "LIVE";
-  const isFinished = battleStatus === "COMPLETED" || battleStatus === "DRAW" || battleStatus === "FORFEITED";
+            <Separator />
 
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <Button
+                variant={myParticipant?.isReady ? "outline" : "default"}
+                size="sm"
+                disabled={!myParticipant || readyMutation.isPending}
+                onClick={() => readyMutation.mutate(!myParticipant?.isReady)}
+              >
+                {myParticipant?.isReady ? "I'm Not Ready" : "I'm Ready"}
+              </Button>
+
+              {isCaptain ? (
+                <Button
+                  size="sm"
+                  disabled={!allReady || startMutation.isPending}
+                  onClick={() => startMutation.mutate()}
+                  title={allReady ? "Start the battle" : "All participants must be ready first"}
+                >
+                  <Play className="h-3.5 w-3.5 mr-1.5" />
+                  {startMutation.isPending ? "Starting..." : "Start Battle"}
+                </Button>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {allReady
+                    ? "Everyone is ready — the captain can start the battle."
+                    : `Waiting for: ${notReadyNames.join(", ") || "participants"}`}
+                </p>
+              )}
+            </div>
+
+            {isCaptain && participants.length < 2 && (
+              <p className="text-xs text-muted-foreground">
+                At least 2 participants are required before the battle can start.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
+  // ===========================================================================
+  // RESULTS (finished)
+  // ===========================================================================
+  if (isFinished) {
+    const winner = participants.find((p: any) => p.isWinner);
+    return (
+      <div className="p-4 md:p-6 space-y-4 max-w-4xl mx-auto">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
+              <Trophy className="h-5 w-5 text-yellow-500" /> Battle Results
+            </h1>
+            <p className="text-xs text-muted-foreground">{battle.title}</p>
+          </div>
+          <Button variant="outline" size="sm" onClick={() => navigate("/student/battles")}>
+            <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Battles
+          </Button>
+        </div>
+
+        <Card>
+          <CardContent className="py-4">
+            <p className="text-sm">
+              {winner ? (
+                <>
+                  Winner: <span className="font-semibold">{winner.user?.fullName || "Unknown"}</span>
+                </>
+              ) : battle.status === "CANCELLED"
+              ? "This battle was cancelled."
+              : "No winner was recorded."}
+            </p>
+          </CardContent>
+        </Card>
+
+        <ScoreboardTable rows={scoreboard} viewerId={user.id} />
+      </div>
+    );
+  }
+
+  // ===========================================================================
+  // LIVE BATTLE
+  // ===========================================================================
   return (
-    <div className="p-4 h-full flex flex-col gap-4">
-      {/* Battle Header */}
-      <Card className="h-16 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-4">
+    <div className="p-4 h-full flex flex-col gap-3">
+      {/* Header */}
+      <Card className="py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4">
           <div className="flex flex-col">
             <CardTitle className="text-sm font-semibold">{battle.title}</CardTitle>
             <p className="text-xs text-muted-foreground">
-              {battle.description || "No description"} • {battle.type}
+              {battle.type} • {battle.description || "Competitive coding battle"}
             </p>
           </div>
-          <div className="flex items-center gap-2">
-            <Timer className="h-4 w-4" />
-            <span className="font-mono text-sm">
-              {String(remainingMinutes).padStart(2, "0")}:{String(remainingSeconds).padStart(2, "0")}
+          <div className="flex items-center gap-3 text-xs">
+            <span className="flex items-center gap-1 font-mono">
+              <Timer className="h-3.5 w-3.5" />
+              Battle {formatClock(battleSecondsRemaining)}
             </span>
+            <Separator orientation="vertical" className="h-4" />
+            <span className="flex items-center gap-1 font-mono">
+              <Clock className="h-3.5 w-3.5" />
+              Question {formatClock(questionSecondsRemaining)}
+            </span>
+            <Badge variant="default">{status}</Badge>
           </div>
-        </div>
-        <div className="flex items-center gap-2 text-xs">
-          <Badge variant={canCode ? "default" : "secondary"}>
-            {battleStatus}
-          </Badge>
-          {canCode && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setShowOpponentCode(!showOpponentCode)}
-              disabled={isFinished}
-            >
-              {showOpponentCode ? <EyeOff className="h-3 w-3 mr-1" /> : <Eye className="h-3 w-3 mr-1" />}
-              Opponent Code
-            </Button>
-          )}
         </div>
       </Card>
 
-      {/* Main Battle Area: Split Screen */}
-      <div className="flex-1 flex flex-col lg:flex-row gap-4 h-[calc(100vh-10rem)] overflow-hidden">
-        {/* Left: My Editor */}
-        <div className="flex-1 flex flex-col gap-2">
-          <Card className="flex-1 flex flex-col border-l-4 border-[#FF6D24]">
-            <CardHeader className="flex items-center justify-between pb-2">
-              <div className="flex items-center gap-2">
-                <Users className="h-3 w-3" />
-                <span className="text-sm font-medium">You ({user.fullName || user.email})</span>
-                <Badge variant={myParticipant?.isWinner ? "success" : "default"} size="sm">
-                  {myParticipant?.isWinner ? "Winning" : "Active"}
-                </Badge>
-              </div>
-              <div className="flex items-center gap-1 text-xs">
-                <span className="font-mono">Score: {myParticipant?.score || 0}</span>
-                <Separator orientation="vertical" className="h-4" />
-                <span className="font-mono">Solved: {myParticipant?.problemsSolved || 0}</span>
-              </div>
-            </CardHeader>
-            <CardContent className="flex-1 p-0 overflow-hidden flex flex-col">
+      <div className="flex-1 flex flex-col lg:flex-row gap-3 min-h-0">
+        {/* Left: questions + editor */}
+        <div className="flex-1 flex flex-col gap-3 min-h-0">
+          {/* Question navigator */}
+          <div className="flex flex-wrap gap-2">
+            {questions.map((q: any, i: number) => (
+              <button
+                key={q.id}
+                type="button"
+                onClick={() => setSelectedQuestionId(q.id)}
+                className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  currentQuestion?.id === q.id
+                    ? "border-[#FF6D24] bg-[#FF6D24]/10 text-foreground"
+                    : q.isCompleted
+                    ? "border-green-500/50 text-green-600"
+                    : "border-border text-muted-foreground hover:bg-secondary"
+                }`}
+              >
+                Q{i + 1}
+                {q.isCompleted && <CheckCircle2 className="inline ml-1 h-3 w-3" />}
+                {q.isCurrent && !q.isCompleted && <Circle className="inline ml-1 h-3 w-3" />}
+              </button>
+            ))}
+            {questions.length === 0 && (
+              <span className="text-xs text-muted-foreground">Waiting for questions…</span>
+            )}
+          </div>
+
+          {/* Statement */}
+          {currentQuestion && (
+            <Card>
+              <CardHeader className="pb-2">
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-sm">{currentQuestion.title}</CardTitle>
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="outline">{currentQuestion.difficulty}</Badge>
+                    <Badge variant="secondary">{currentQuestion.marks ?? 10} pts</Badge>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="text-xs space-y-2 text-muted-foreground">
+                <p className="whitespace-pre-wrap text-foreground/90">{currentQuestion.description}</p>
+                {currentQuestion.inputFormat && (
+                  <div>
+                    <span className="font-semibold text-foreground">Input</span>
+                    <p className="whitespace-pre-wrap">{currentQuestion.inputFormat}</p>
+                  </div>
+                )}
+                {currentQuestion.outputFormat && (
+                  <div>
+                    <span className="font-semibold text-foreground">Output</span>
+                    <p className="whitespace-pre-wrap">{currentQuestion.outputFormat}</p>
+                  </div>
+                )}
+                {currentQuestion.constraints && (
+                  <div>
+                    <span className="font-semibold text-foreground">Constraints</span>
+                    <p className="whitespace-pre-wrap">{currentQuestion.constraints}</p>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
+          {/* Editor */}
+          <Card className="flex-1 flex flex-col min-h-0 border-l-4 border-[#FF6D24]">
+            <CardContent className="flex-1 p-0 overflow-hidden flex flex-col min-h-0">
               <div className="flex-1 min-h-0 flex flex-col">
                 <CodeEditorPane
-                  modelPath={`file:///battle/${battleId}/${user.id}/${language}.${LANGUAGES.find((l) => l.id === language)?.ext || "py"}`}
+                  key={`${currentQuestion?.id || "none"}-${editorResetKey.current}`}
+                  modelPath={`file:///battle/${battleId}/${user.id}/${language}.${
+                    LANGUAGES.find((l) => l.id === language)?.ext || "py"
+                  }`}
                   language={language}
                   value={code}
-                  onChange={handleCodeChange}
+                  onChange={setCode}
                   themeMode="dark"
                   fontSize={14}
                   wordWrap={true}
-                  readOnly={!canCode || isFinished}
+                  readOnly={!isLive}
                   onRunShortcut={() => {}}
                   onSaveShortcut={() => {}}
                 />
-                <div className="border-t p-2 bg-muted/50 flex items-center justify-between">
+                <div className="border-t p-2 bg-muted/50 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <label className="text-xs text-muted-foreground">Language</label>
                     <select
                       value={language}
-                      onChange={(e) => setLanguage(e.target.value as any)}
-                      className="text-xs input input-bordered w-24"
+                      onChange={(e) => setLanguage(e.target.value)}
+                      className="text-xs rounded border border-input bg-background px-2 py-1"
                     >
                       {LANGUAGES.map((l) => (
                         <option key={l.id} value={l.id}>
@@ -240,11 +532,15 @@ export function BattleWorkspace() {
                     </select>
                   </div>
                   <Button
-                    onClick={handleSubmitBattle}
-                    disabled={!canCode || running || !code.trim() || isFinished}
+                    size="sm"
                     className="bg-dark-espresso text-white px-3 py-1 text-xs"
+                    disabled={submitting || !code.trim() || !currentQuestion || submitMutation.isPending}
+                    onClick={() => {
+                      setSubmitting(true);
+                      submitMutation.mutate();
+                    }}
                   >
-                    {running ? (
+                    {submitMutation.isPending ? (
                       <RefreshCw className="h-3 w-3 mr-1 animate-spin" />
                     ) : (
                       <Send className="h-3 w-3 mr-1" />
@@ -257,104 +553,79 @@ export function BattleWorkspace() {
           </Card>
         </div>
 
-        {/* Right: Opponent & Console */}
-        <div className="w-96 flex flex-col gap-2">
-          {/* Opponent Info */}
-          <Card className="h-32 flex flex-col">
-            <CardHeader>
-              <CardTitle className="text-sm">Opponent</CardTitle>
-            </CardHeader>
-            <CardContent className="flex-1 flex items-center justify-between p-3">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-full bg-muted flex items-center justify-center">
-                  <Users className="h-5 w-5" />
-                </div>
-                <div>
-                  <div className="text-sm font-medium">
-                    {isOpponent?.user?.fullName || isOpponent?.user?.registrationNumber || "Unknown"}
-                  </div>
-                  <div className="text-xs text-muted-foreground">
-                    Rating: {isOpponent?.user?.registrationNumber || "N/A"}
-                  </div>
-                </div>
-                <div className="flex items-center gap-1 text-xs">
-                  <span className="font-mono">Score: {isOpponent?.score || 0}</span>
-                  <Separator orientation="vertical" className="h-4" />
-                  <span className="font-mono">Solved: {isOpponent?.problemsSolved || 0}</span>
-                </div>
-              </div>
-              {isFinished && myParticipant && isOpponent && (
-                <div className="mt-2 p-2 rounded bg-muted/50 text-center">
-                  <span className={`text-xs font-bold ${myParticipant.score > isOpponent.score ? "text-green-600" : myParticipant.score < isOpponent.score ? "text-red-600" : "text-yellow-600"}`}>
-                    {myParticipant.score > isOpponent.score ? "You Win!" : myParticipant.score < isOpponent.score ? "You Lose!" : "Draw!"}
-                  </span>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+        {/* Right: scoreboard + console */}
+        <div className="w-full lg:w-80 flex flex-col gap-3 min-h-0">
+          <ScoreboardTable rows={scoreboard} viewerId={user.id} />
 
-          {/* Console */}
-          <Card className="flex-1 flex flex-col border-l-4 border-blue-500">
-            <CardHeader className="flex items-center justify-between pb-2">
-              <CardTitle className="text-sm">Battle Console</CardTitle>
-              <Badge variant="secondary" size="sm">Live</Badge>
+          <Card className="flex-1 flex flex-col min-h-40 border-l-4 border-blue-500">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm">Console</CardTitle>
             </CardHeader>
-            <CardContent className="flex-1 p-0 overflow-hidden flex flex-col">
+            <CardContent className="flex-1 p-0 overflow-hidden flex flex-col min-h-0">
               <div className="flex-1 min-h-0 bg-[#0f172a] p-3 overflow-y-auto font-mono text-xs text-[#e2e8f0] space-y-1">
-                {consoleOutput.split("\n").filter(Boolean).map((line, i) => (
-                  <div key={i} className="whitespace-pre break-all">
-                    {line}
+                {output ? (
+                  output.split("\n").map((line, i) => (
+                    <div key={i} className="whitespace-pre break-all">
+                      {line}
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-[#64748b]">
+                    Submit your solution to see judging results here.
                   </div>
-                ))}
-                {running && <div className="text-[#FF6D24]">Executing...</div>}
-              </div>
-              <div className="border-t p-2 bg-[#0f172a] flex items-center gap-2">
-                <input
-                  type="text"
-                  placeholder="Stdin..."
-                  className="bg-[#0f172a] text-xs text-[#e2e8f0] border border-[#334155] rounded px-2 py-1 w-full focus:outline-none focus:border-[#FF6D24]"
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      handleSendStdin(e.currentTarget.value + "\n");
-                      e.currentTarget.value = "";
-                    }
-                  }}
-                />
-                <Button
-                  size="sm"
-                  onClick={() => handleSendStdin("\n")}
-                  disabled={!mySubmission?.submissionId || running}
-                >
-                  Send
-                </Button>
+                )}
               </div>
             </CardContent>
           </Card>
         </div>
       </div>
-
-      {/* Results (if finished) */}
-      {isFinished && (
-        <Card className="border-green-500 bg-green-50/10">
-          <CardHeader>
-            <CardTitle className="text-sm font-green-600">
-              <Trophy className="h-4 w-4 mr-2" /> Battle Results
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-4">
-            <div className="p-4 rounded bg-green-500/10 border border-green-200/50">
-              <div className="text-xs text-green-600/70 font-semibold uppercase tracking-wider">You</div>
-              <div className="text-2xl font-bold">{myParticipant?.score || 0}</div>
-              <div className="text-xs">{myParticipant?.problemsSolved || 0} problems solved</div>
-            </div>
-            <div className="p-4 rounded bg-green-500/10 border border-green-200/50">
-              <div className="text-xs text-green-600/70 font-semibold uppercase tracking-wider">Opponent</div>
-              <div className="text-2xl font-bold">{isOpponent?.score || 0}</div>
-              <div className="text-xs">{isOpponent?.problemsSolved || 0} problems solved</div>
-            </div>
-          </CardContent>
-        </Card>
-      )}
     </div>
+  );
+}
+
+function ScoreboardTable({ rows, viewerId }: { rows: any[]; viewerId?: string }) {
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="text-sm flex items-center gap-2">
+          <Trophy className="h-4 w-4" /> Live Scoreboard
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="p-0">
+        {rows.length === 0 ? (
+          <p className="px-4 pb-4 text-xs text-muted-foreground">No participants yet.</p>
+        ) : (
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-border text-left text-muted-foreground">
+                <th className="px-4 py-2 font-medium">#</th>
+                <th className="px-2 py-2 font-medium">Player</th>
+                <th className="px-2 py-2 font-medium text-right">Score</th>
+                <th className="px-4 py-2 font-medium text-right">Solved</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((p: any, i: number) => (
+                <tr
+                  key={p.userId || i}
+                  className={`border-b border-border/50 ${p.userId === viewerId ? "bg-accent/40" : ""}`}
+                >
+                  <td className="px-4 py-2 font-mono">{p.rank ?? i + 1}</td>
+                  <td className="px-2 py-2">
+                    <span className="font-medium">{p.fullName || p.user?.fullName || "Unknown"}</span>
+                    {p.isWinner && <Trophy className="inline ml-1 h-3 w-3 text-yellow-500" />}
+                    <div className="text-[10px] text-muted-foreground font-mono">
+                      {p.registrationNumber || p.user?.registrationNumber || ""}
+                    </div>
+                  </td>
+                  <td className="px-2 py-2 text-right font-mono">{p.score ?? 0}</td>
+                  <td className="px-4 py-2 text-right font-mono">{p.problemsSolved ?? 0}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </CardContent>
+    </Card>
   );
 }

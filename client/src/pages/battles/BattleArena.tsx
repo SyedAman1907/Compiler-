@@ -1,232 +1,212 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useParams } from "react-router-dom";
-import {
-  Plus,
-  RefreshCw,
-  Send,
-  ShieldAlert,
-  Users,
-  Trophy,
-  Clock,
-  Zap,
-} from "lucide-react";
-import { io, Socket } from "socket.io-client";
+import { Plus, RefreshCw, Users, Clock, Zap, ArrowRight, Key } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/services/api";
 import { useAuthStore } from "@/stores/authStore";
 import { toast } from "sonner";
 
-const BATTLE_TYPES = [
-  { value: "DUEL_1V1", label: "1v1 Duel" },
-  { value: "MULTIPLAYER", label: "Multiplayer" },
-  { value: "TEAM", label: "Team" },
-  { value: "DEBUGGING", label: "Debugging" },
-  { value: "OPTIMIZATION", label: "Optimization" },
-  { value: "BLIND", label: "Blind Coding" },
-  { value: "REVERSE", label: "Reverse Coding" },
-  { value: "GOLF", label: "Code Golf" },
-  { value: "SQL", label: "SQL Arena" },
-  { value: "SYSTEM_DESIGN", label: "System Design" },
-] as const;
-
 export function BattleArena() {
   const { user } = useAuthStore();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [socket, setSocket] = useState<Socket | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [formData, setFormData] = useState<{
-    title: string;
-    type: (typeof BATTLE_TYPES)[number]["value"];
-    problemId: string;
-    timeLimitMinutes: number;
-    isPrivate: boolean;
-  }>({
-    title: "",
-    type: "DUEL_1V1",
-    problemId: "",
-    timeLimitMinutes: 30,
-    isPrivate: false,
-  });
+  const [joiningId, setJoiningId] = useState<string | null>(null);
 
-  const { data: battles, isLoading } = useQuery({
+  const { data, isLoading, refetch, isFetching } = useQuery({
     queryKey: ["battles"],
     queryFn: async () => {
       const res = await api.get("/battles");
-      return res.data.data;
+      const payload = res.data?.data;
+      return Array.isArray(payload) ? payload : payload?.battles || [];
     },
     enabled: Boolean(user),
+    refetchInterval: 8000,
   });
+  const battles: any[] = Array.isArray(data) ? data : [];
 
-  const createBattle = useMutation({
-    mutationFn: async () => {
-      const res = await api.post("/battles", formData);
+  const joinMutation = useMutation({
+    mutationFn: async (battleId: string) => {
+      const res = await api.post("/battles/join", { battleId });
       return res.data.data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["battles"] });
-      setCreating(false);
-      setFormData({ title: "", type: "DUEL_1V1", problemId: "", timeLimitMinutes: 30, isPrivate: false });
-      toast.success("Battle created");
-    },
-    onError: (err: any) => toast.error(err?.response?.data?.error || "Failed to create battle"),
-  });
-
-  useEffect(() => {
-    if (!user || socket) return;
-    const s = io(import.meta.env.VITE_SOCKET_URL || "/", {
-      auth: { token: localStorage.getItem("cynex-auth") },
-      transports: ["websocket", "polling"],
-    });
-    s.on("connect", () => setSocket(s));
-    s.on("disconnect", () => setSocket(null));
-    return () => { s.disconnect(); };
-  }, [user]);
-
-  const joinBattle = async (battleId: string) => {
-    try {
-      await api.post("/battles/join", { battleId });
+    onSuccess: (_d, battleId) => {
       toast.success("Joined battle");
       queryClient.invalidateQueries({ queryKey: ["battles"] });
-    } catch (err: any) {
-      toast.error(err?.response?.data?.error || "Failed to join battle");
-    }
-  };
+      navigate(`/student/battles/${battleId}`);
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Failed to join battle"),
+    onSettled: () => setJoiningId(null),
+  });
 
   if (!user) return <div className="p-4">Authentication required</div>;
-  if (isLoading) return <div className="p-4">Loading battles...</div>;
 
   return (
-    <div className="p-6 space-y-6">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div className="p-4 md:p-6 space-y-6">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
-          <h1 className="text-2xl font-bold">Battle Arena</h1>
-          <p className="text-muted-foreground">Real-time competitive coding battles</p>
+          <h1 className="text-2xl font-bold tracking-tight">Coding Battles</h1>
+          <p className="text-muted-foreground text-sm">
+            Create a battle, invite your team, or join one with a code.
+          </p>
         </div>
-        <Button onClick={() => setCreating(!creating)} disabled={!user}>
-          {creating ? "Cancel" : "Create Battle"}
-          <Plus className="ml-2 h-4 w-4" />
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => navigate("/student/battles/join")}>
+            <Key className="h-3.5 w-3.5 mr-1.5" /> Join with Code
+          </Button>
+          <Button size="sm" onClick={() => navigate("/student/battles/create")}>
+            <Plus className="h-3.5 w-3.5 mr-1.5" /> Create Battle
+          </Button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <ActionCard
+          title="Create Battle"
+          description="1v1 duel or a 2v2 / 3v3 / 4v4 team battle with an invitation code."
+          icon={<Plus className="h-4 w-4" />}
+          onClick={() => navigate("/student/battles/create")}
+        />
+        <ActionCard
+          title="Join Team"
+          description="Enter the invitation code your captain shared with you."
+          icon={<Key className="h-4 w-4" />}
+          onClick={() => navigate("/student/battles/join")}
+        />
+        <ActionCard
+          title="Active Battles"
+          description="Open a battle you are participating in and follow it live."
+          icon={<Zap className="h-4 w-4" />}
+          onClick={() => navigate("/student/battles/active")}
+        />
+      </div>
+
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
+          Open Battles
+        </h2>
+        <Button variant="ghost" size="sm" onClick={() => refetch()} disabled={isFetching}>
+          <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${isFetching ? "animate-spin" : ""}`} /> Refresh
         </Button>
       </div>
 
-      {creating && (
-        <Card className="max-w-lg">
-          <CardHeader>
-            <CardTitle>Create Battle</CardTitle>
-            <CardDescription>Set up a new competitive coding battle</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Title</label>
-              <Input
-                value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
-                placeholder="e.g. Midweek Duel"
-              />
-            </div>
-            <div className="space-y-2">
-              <label className="text-sm font-medium">Battle Type</label>
-              <div className="flex gap-2">
-                {BATTLE_TYPES.map((t) => (
-                  <Button
-                    key={t.value}
-                    variant={formData.type === t.value ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => setFormData({ ...formData, type: t.value })}
-                  >
-                    {t.label}
-                  </Button>
-                ))}
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Problem ID</label>
-                <Input
-                  value={formData.problemId}
-                  onChange={(e) => setFormData({ ...formData, problemId: e.target.value })}
-                  placeholder="Optional problem ID"
-                />
-              </div>
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Time Limit (min)</label>
-                <Input
-                  type="number"
-                  value={formData.timeLimitMinutes}
-                  onChange={(e) => setFormData({ ...formData, timeLimitMinutes: parseInt(e.target.value) || 30 })}
-                />
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                id="isPrivate"
-                type="checkbox"
-                checked={formData.isPrivate}
-                onChange={(e) => setFormData({ ...formData, isPrivate: e.target.checked })}
-              />
-              <label htmlFor="isPrivate" className="text-sm">Private (invitation only)</label>
-            </div>
+      {isLoading ? (
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <RefreshCw className="h-4 w-4 animate-spin" /> Loading battles...
+        </div>
+      ) : battles.length === 0 ? (
+        <Card>
+          <CardContent className="py-10 text-center">
+            <Zap className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
+            <p className="text-sm text-muted-foreground">
+              No battles yet. Create the first one and share the code with your classmates.
+            </p>
           </CardContent>
-          <CardFooter>
-            <Button variant="outline" onClick={() => setCreating(false)}>Cancel</Button>
-            <Button onClick={() => createBattle.mutate()} disabled={createBattle.isPending || !formData.title}>
-              {createBattle.isPending ? "Creating..." : "Create Battle"}
-            </Button>
-          </CardFooter>
         </Card>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {battles.map((battle: any) => {
+            const participants = battle.participants || [];
+            const count = battle._count?.participants ?? participants.length;
+            const isCreator = battle.creatorId === user.id;
+            const alreadyIn = participants.some((p: any) => p.userId === user.id);
+            const canJoin = battle.status === "WAITING" && !isCreator && !alreadyIn;
+            return (
+              <Card key={battle.id}>
+                <CardHeader className="pb-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <CardTitle className="text-sm font-semibold leading-tight">{battle.title}</CardTitle>
+                    <Badge
+                      variant={
+                        battle.status === "STARTED"
+                          ? "default"
+                          : battle.status === "COMPLETED"
+                          ? "secondary"
+                          : "outline"
+                      }
+                    >
+                      {battle.status}
+                    </Badge>
+                  </div>
+                  <CardDescription className="text-xs">
+                    {battle.description || "No description"}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="pb-2 text-xs text-muted-foreground space-y-1">
+                  <div className="flex items-center gap-3">
+                    <span className="flex items-center gap-1">
+                      <Users className="h-3 w-3" /> {count}/{battle.maxParticipants || "∞"}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Clock className="h-3 w-3" /> {battle.timeLimitMinutes || 30} min
+                    </span>
+                    <Badge variant="outline" className="text-[10px]">
+                      {battle.type}
+                    </Badge>
+                  </div>
+                  {battle.invitationCode && (
+                    <p className="font-mono">Code: {battle.invitationCode}</p>
+                  )}
+                </CardContent>
+                <CardFooter className="flex gap-2">
+                  {canJoin ? (
+                    <Button
+                      size="sm"
+                      className="flex-1"
+                      disabled={joinMutation.isPending}
+                      onClick={() => {
+                        setJoiningId(battle.id);
+                        joinMutation.mutate(battle.id);
+                      }}
+                    >
+                      {joiningId === battle.id ? "Joining..." : "Join Battle"}
+                    </Button>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="flex-1"
+                      onClick={() => navigate(`/student/battles/${battle.id}`)}
+                    >
+                      {alreadyIn || isCreator ? "Open Battle" : "View"} <ArrowRight className="h-3 w-3 ml-1" />
+                    </Button>
+                  )}
+                </CardFooter>
+              </Card>
+            );
+          })}
+        </div>
       )}
-
-      <div className="grid md:grid-cols-3 gap-4">
-        {battles?.map((battle: any) => (
-          <Card key={battle.id}>
-            <CardHeader className="flex flex-row items-center justify-between py-2">
-              <CardTitle className="text-sm font-semibold">{battle.title}</CardTitle>
-              <Badge variant={battle.status === "STARTED" ? "destructive" : battle.status === "COMPLETED" ? "secondary" : "default"}>
-                {battle.status}
-              </Badge>
-            </CardHeader>
-            <CardDescription>{battle.description || "No description"}</CardDescription>
-            <CardFooter>
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>
-                  <Users className="mr-1 h-3 w-3" /> {battle._count?.participants || 0}/{battle.maxParticipants}
-                </span>
-                <span>
-                  <Clock className="mr-1 h-3 w-3" /> {battle.timeLimitMinutes} min
-                </span>
-              </div>
-              <div className="flex gap-2">
-                {battle.status === "WAITING" && (
-                  <Button size="sm" onClick={() => joinBattle(battle.id)} disabled={battle.creatorId === user.id}>
-                    Join
-                  </Button>
-                )}
-                {battle.creatorId === user.id && (
-                  <Button size="sm" variant="outline" onClick={() => {}}>
-                    Start
-                  </Button>
-                )}
-              </div>
-            </CardFooter>
-          </Card>
-        ))}
-      </div>
-
-      <div className="border rounded-lg p-4 bg-muted/50">
-        <h3 className="text-sm font-semibold mb-2">How it works</h3>
-        <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
-          <li>Create or join a battle. Skill-based matchmaking pairs you with similar ratings.</li>
-          <li>Solve problems faster and more accurately than your opponent.</li>
-          <li>Rating changes are calculated server-side using Elo after each battle.</li>
-          <li>AI assistance is disabled during competitive battles.</li>
-        </ul>
-      </div>
     </div>
+  );
+}
+
+function ActionCard({
+  title,
+  description,
+  icon,
+  onClick,
+}: {
+  title: string;
+  description: string;
+  icon: React.ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <button type="button" onClick={onClick} className="text-left group">
+      <Card className="h-full transition-colors group-hover:border-[#FF6D24]">
+        <CardHeader className="pb-2">
+          <CardTitle className="text-sm flex items-center gap-2">
+            <span className="text-[#FF6D24]">{icon}</span>
+            {title}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="text-xs text-muted-foreground">{description}</CardContent>
+      </Card>
+    </button>
   );
 }

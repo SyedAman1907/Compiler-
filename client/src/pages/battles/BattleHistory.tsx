@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -15,36 +15,24 @@ import { Clock, Trophy, Search, Users, RefreshCw } from "lucide-react";
 
 export function BattleHistory() {
   const { user } = useAuthStore();
-  const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
 
-  const { data: battles, isLoading } = useQuery({
-    queryKey: ["battles", { userId: user?.id }],
+  const { data: battles, isLoading, refetch } = useQuery({
+    queryKey: ["battles", "history", user?.id],
     queryFn: async () => {
       const res = await api.get("/battles", {
-        params: { userId: user?.id },
+        params: { userId: user?.id, limit: 100 },
       });
-      return res.data.data.battles || [];
+      const payload = res.data?.data;
+      return Array.isArray(payload) ? payload : payload?.battles || [];
     },
     enabled: Boolean(user),
   });
 
-  const refetch = useMutation({
-    mutationFn: async () => {
-      const res = await api.get("/battles", {
-        params: { userId: user?.id },
-      });
-      return res.data.data.battles || [];
-    },
-    onSuccess: (data) => {
-      queryClient.setQueryData(["battles", { userId: user?.id }], { battles: data, total: data.length });
-    },
-  });
-
   const filtered = battles?.filter((b: any) => {
     const q = search.toLowerCase();
-    if (q && !b.title.toLowerCase().includes(q) && !b.slug.toLowerCase().includes(q)) return false;
+    if (q && !String(b.title || "").toLowerCase().includes(q)) return false;
     if (statusFilter && b.status !== statusFilter) return false;
     return true;
   }) || [];
@@ -60,7 +48,7 @@ export function BattleHistory() {
           <p className="text-muted-foreground">Your competitive coding battle records</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button onClick={() => refetch.mutate()}>
+          <Button onClick={() => refetch()}>
             <RefreshCw className="h-3 w-3 mr-1" /> Refresh
           </Button>
         </div>
@@ -119,24 +107,29 @@ export function BattleHistory() {
             </TableHeader>
             <TableBody>
               {filtered.map((b: any) => {
-                const opponent = b.participants?.find((p: any) => p.userId !== user.id)?.user;
+                const opponentParticipant = b.participants?.find((p: any) => p.userId !== user.id);
+                const opponent = opponentParticipant?.user;
                 const myParticipant = b.participants?.find((p: any) => p.userId === user.id);
-                const isWin =
-                  b.status === "COMPLETED" &&
-                  myParticipant &&
-                  opponent &&
-                  myParticipant.score > (opponent as any)?.score;
+                const myScore = myParticipant?.score ?? 0;
+                const opponentScore = opponentParticipant?.score;
+                const isWin = b.status === "COMPLETED" && b.winnerId === user.id;
                 const isLoss =
                   b.status === "COMPLETED" &&
-                  myParticipant &&
-                  opponent &&
-                  myParticipant.score < (opponent as any)?.score;
-                const isDraw = b.status === "DRAW" || b.status === "COMPLETED" && myParticipant?.score === opponent?.score;
+                  !isWin &&
+                  typeof opponentScore === "number" &&
+                  myScore !== opponentScore;
+                const isDraw =
+                  b.status === "DRAW" ||
+                  (b.status === "COMPLETED" && typeof opponentScore === "number" && myScore === opponentScore);
                 return (
                   <TableRow key={b.id} className="hover:bg-muted/50">
                     <TableCell className="font-medium text-sm">
                       {b.title}
-                      <p className="text-[10px] text-muted-foreground">{b.slug}</p>
+                      {b.invitationCode && (
+                        <p className="text-[10px] text-muted-foreground font-mono">
+                          Code: {b.invitationCode}
+                        </p>
+                      )}
                     </TableCell>
                     <TableCell className="text-center text-xs">
                       <Badge variant="outline">{b.type}</Badge>
@@ -164,7 +157,7 @@ export function BattleHistory() {
                       {myParticipant?.score ?? "-"}
                     </TableCell>
                     <TableCell className="text-right text-sm font-mono">
-                      {opponent?.score ?? "-"}
+                      {typeof opponentScore === "number" ? opponentScore : "-"}
                     </TableCell>
                     <TableCell className="text-right text-sm">
                       {isWin ? (

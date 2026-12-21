@@ -1,28 +1,32 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { PageShell } from "@/components/PageShell";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
 import { api } from "@/services/api";
+import { useAuthStore } from "@/stores/authStore";
 import { toast } from "sonner";
-import { Monitor, Users, Clock, Zap, RefreshCw } from "lucide-react";
+import { Monitor, RefreshCw } from "lucide-react";
 
 export function BattleActive() {
   const navigate = useNavigate();
+  const { user } = useAuthStore();
   const [refreshKey, setRefreshKey] = useState(0);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["active-battles", refreshKey],
+    queryKey: ["active-battles", user?.id],
     queryFn: async () => {
-      const res = await api.get("/battles/active");
+      const res = await api.get("/battles/active", {
+        params: { userId: user?.id },
+      });
       return res.data.data || [];
     },
-    enabled: true,
+    enabled: Boolean(user),
   });
 
   const handleRefresh = () => {
@@ -49,7 +53,7 @@ export function BattleActive() {
         {!data || data.length === 0 ? (
           <Card>
             <CardContent className="py-12 text-center">
-              <Zap className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
+              <Monitor className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
               <p className="text-muted-foreground">No active battles found.</p>
               <p className="text-xs text-muted-foreground mt-2">
                 Create or join a battle to see it here.

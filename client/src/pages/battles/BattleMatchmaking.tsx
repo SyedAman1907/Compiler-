@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { io, Socket } from "socket.io-client";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,7 @@ const BATTLE_TYPES = [
 
 export function BattleMatchmaking() {
   const { user, token } = useAuthStore();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [socket, setSocket] = useState<Socket | null>(null);
   const [queued, setQueued] = useState(false);
@@ -36,9 +38,38 @@ export function BattleMatchmaking() {
       return res.data.data;
     },
     enabled: Boolean(user),
+    retry: false,
   });
 
-  const currentRating = rating?.users?.[0]?.rating || 1000;
+  const currentRating =
+    rating?.currentRating ||
+    rating?.rating ||
+    rating?.users?.[0]?.rating ||
+    rating?.history?.[0]?.newRating ||
+    1000;
+
+  // While queued, look for a battle we have been placed into and open its lobby.
+  const { data: myBattles } = useQuery({
+    queryKey: ["active-battles", "matchmaking"],
+    queryFn: async () => {
+      const res = await api.get("/battles/active");
+      const payload = res.data?.data;
+      return Array.isArray(payload) ? payload : payload?.battles || [];
+    },
+    enabled: Boolean(user) && queued,
+    refetchInterval: queued ? 3000 : false,
+  });
+
+  useEffect(() => {
+    if (!queued || !Array.isArray(myBattles) || myBattles.length === 0) return;
+    const match = myBattles.find((b: any) => b.status === "WAITING" || b.status === "STARTED");
+    if (match) {
+      toast.success("Match found!");
+      setQueued(false);
+      setQueueData(null);
+      navigate(`/student/battles/${match.id}`);
+    }
+  }, [queued, myBattles, navigate]);
 
   const createQueue = useMutation({
     mutationFn: async () => {

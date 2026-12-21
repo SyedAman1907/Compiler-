@@ -232,9 +232,6 @@ export function CompilerWorkspacePage() {
   const dragModeRef = useRef<"horizontal" | "vertical" | null>(null);
   const terminalEndRef = useRef<HTMLDivElement | null>(null);
   const terminalInputElRef = useRef<HTMLInputElement | null>(null);
-  // Tracks how many characters of server output have been rendered, so the
-  // Socket.IO stream and the polling fallback never append the same text twice.
-  const renderedOutputRef = useRef<number>(0);
   // Prevents overlapping polls while a session is active.
   const pollingActiveRef = useRef<boolean>(false);
   const socketConnectedRef = useRef<boolean>(false);
@@ -409,22 +406,36 @@ export function CompilerWorkspacePage() {
 
   useEffect(() => () => stopPolling(), [stopPolling]);
 
-  // Append only the portion of server output not yet rendered. Keeps the
-  // Socket.IO stream and the polling fallback from duplicating text.
-  const appendServerOutput = useCallback(
-    (text: string) => {
-      if (!text) return;
-      const prev = renderedOutputRef.current;
-      if (text.length <= prev) return;
-      const delta = text.slice(prev);
-      renderedOutputRef.current = text.length;
-      setConsoleText((p) => p + delta);
+  const renderedSeqRef = useRef<number>(-1);
+  const runInFlightRef = useRef<boolean>(false);
+  const socketCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    if (running && compilerStatus.interactiveSupported) {
+      window.setTimeout(() => terminalInputElRef.current?.focus(), 60);
+    }
+  }, [running, compilerStatus.interactiveSupported]);
+
+  // Append each chunk strictly once by sequence number (never drop short chunks).
+  const appendServerChunks = useCallback(
+    (chunks: Array<{ seq?: number; text?: string }>) => {
+      if (!Array.isArray(chunks) || chunks.length === 0) return;
+      let added = "";
+      for (const c of chunks) {
+        const seq = typeof c.seq === "number" ? c.seq : renderedSeqRef.current + 1;
+        if (seq <= renderedSeqRef.current) continue;
+        renderedSeqRef.current = seq;
+        added += String(c.text || "");
+      }
+      if (added) {
+        setConsoleText((p) => p + added);
+      }
     },
     []
   );
 
   const resetRenderedOutput = useCallback(() => {
-    renderedOutputRef.current = 0;
+    renderedSeqRef.current = -1;
   }, []);
 
   const handleRun = useCallback(async (overrideStdin?: string) => {
@@ -436,13 +447,16 @@ export function CompilerWorkspacePage() {
         return;
       }
     }
-    if (running || submitting || isSuspended || !compilerStatus.canExecute) return;
+    if (runInFlightRef.current || running || submitting || isSuspended || !compilerStatus.canExecute) return;
     if (!compilerStatus.interactiveSupported && typeof overrideStdin !== "string") {
       setBatchInputModalOpen(true);
       return;
     }
+    runInFlightRef.current = true;
     const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
     stopPolling();
+    socketCleanupRef.current?.();
+    socketCleanupRef.current = null;
     setRunning(true);
     setConsoleCollapsed(false);
     setActiveTab("console");
@@ -454,7 +468,10 @@ export function CompilerWorkspacePage() {
 
     const finalizeRun = (d: any, initialText = "") => {
       stopPolling();
+      socketCleanupRef.current?.();
+      socketCleanupRef.current = null;
       interactiveIdRef.current = null;
+      runInFlightRef.current = false;
       setRunning(false);
       const mapped = mapExecStateLabel(d?.status);
       setExecState(mapped);
@@ -567,20 +584,15 @@ export function CompilerWorkspacePage() {
         if (ev?.sessionId !== sid || !ev?.chunk) return;
         if (typeof ev.chunk.seq === "number" && ev.chunk.seq < cursor) return;
         cursor = Math.max(cursor, (ev.chunk.seq ?? cursor) + 1);
-        appendServerOutput(String(ev.chunk.text || ""));
+        appendServerChunks([ev.chunk]);
       };
       const onSockExit = (ev: any) => {
         if (ev?.sessionId !== sid) return;
-        sock?.off("compiler:output", onSockOutput);
-        sock?.off("compiler:exit", onSockExit);
-        sock?.off("disconnect", onSockDisconnect);
-        socketConnectedRef.current = false;
+        stopSocketStreaming();
         finalizeRun({ ...ev, chunks: [] });
       };
       const onSockDisconnect = () => {
         socketConnectedRef.current = false;
-        // If the socket drops mid-execution, fall back to polling so the
-        // session does not stall and the client is not left in RUNNING.
         if (interactiveIdRef.current === sid) {
           scheduleNextPoll();
         }
@@ -599,7 +611,9 @@ export function CompilerWorkspacePage() {
         sock.off("compiler:output", onSockOutput);
         sock.off("compiler:exit", onSockExit);
         sock.off("disconnect", onSockDisconnect);
+        sock.emit("compiler:leave", sid);
       };
+      socketCleanupRef.current = stopSocketStreaming;
 
       let socketStarted = false;
       if (sock) {
@@ -623,8 +637,7 @@ export function CompilerWorkspacePage() {
               return;
             }
             if (Array.isArray(d.chunks) && d.chunks.length > 0) {
-              const added = d.chunks.map((c: any) => c.text).join("");
-              appendServerOutput(added);
+              appendServerChunks(d.chunks);
               cursor = d.nextCursor;
             }
             if (d.status !== "RUNNING" && d.status !== "COMPILING") {
@@ -659,6 +672,7 @@ export function CompilerWorkspacePage() {
         scheduleNextPoll();
       }
     } catch (err: any) {
+      runInFlightRef.current = false;
       setRunning(false);
       if (err?.response?.status === 503) {
         setExecState("Infrastructure Error");
@@ -705,6 +719,9 @@ export function CompilerWorkspacePage() {
 
   const handleStop = useCallback(async () => {
     stopPolling();
+    socketCleanupRef.current?.();
+    socketCleanupRef.current = null;
+    runInFlightRef.current = false;
     if (interactiveIdRef.current) {
       const sid = interactiveIdRef.current;
       interactiveIdRef.current = null;

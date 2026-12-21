@@ -304,15 +304,6 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
       const pushChunk = (stream: "stdout" | "stderr", rawText: string) => {
         if (!rawText) return;
         const exitMatch = rawText.match(/__RGMCSE_EXIT__:(-?\d+)/);
-        if (exitMatch && session.status === "RUNNING") {
-          const parsedCode = Number(exitMatch[1]);
-          if (Number.isFinite(parsedCode)) {
-            session.exitCode = parsedCode;
-          }
-          // The program has finished (exit marker emitted). Finalize promptly
-          // instead of waiting for the interactive shell to exit.
-          void this.finalizeSession(sessionId);
-        }
         // Strip E2B shell banner, prompt, internal cd/run command echo, exit marker, and logout noise
         let text = rawText
           .replace(/__RGMCSE_EXIT__:-?\d+\r?\n?/g, "")
@@ -323,23 +314,33 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
           .replace(/cd \/home\/user && [^\r\n]*\r?\n?/g, "")
           .replace(/(^|\r?\n)logout\r?\n?/g, "$1")
           .replace(/^[\r\n]+/, (m) => (programOutputStarted ? m : ""));
-        if (!text) return;
-        programOutputStarted = true;
-        const maxBytes = getMaxOutputBytes();
-        if (session.outputBytes >= maxBytes) return;
-        const clipped = text.slice(0, maxBytes - session.outputBytes);
-        session.outputBytes += Buffer.byteLength(clipped, "utf8");
-        const chunk: E2bInteractiveChunk = {
-          seq: session.chunks.length,
-          stream,
-          text: clipped,
-        };
-        session.chunks.push(chunk);
-        socketIoRef?.to(`compiler:session:${sessionId}`).emit("compiler:output", {
-          sessionId,
-          chunk,
-          nextCursor: session.chunks.length,
-        });
+        if (text) {
+          programOutputStarted = true;
+          const maxBytes = getMaxOutputBytes();
+          if (session.outputBytes < maxBytes) {
+            const clipped = text.slice(0, maxBytes - session.outputBytes);
+            session.outputBytes += Buffer.byteLength(clipped, "utf8");
+            const chunk: E2bInteractiveChunk = {
+              seq: session.chunks.length,
+              stream,
+              text: clipped,
+            };
+            session.chunks.push(chunk);
+            socketIoRef?.to(`compiler:session:${sessionId}`).emit("compiler:output", {
+              sessionId,
+              chunk,
+              nextCursor: session.chunks.length,
+            });
+          }
+        }
+        if (exitMatch && session.status === "RUNNING") {
+          const parsedCode = Number(exitMatch[1]);
+          if (Number.isFinite(parsedCode)) {
+            session.exitCode = parsedCode;
+          }
+          // Emit output chunk above BEFORE finalizing and emitting compiler:exit
+          void this.finalizeSession(sessionId);
+        }
       };
 
       const pty = await sandbox.pty.create({

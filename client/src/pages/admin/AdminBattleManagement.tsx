@@ -1,66 +1,85 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { PageShell } from "@/components/PageShell";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Loader2, Plus, Search } from "lucide-react";
+import { Loader2, Search, ChevronDown, ChevronRight, Swords } from "lucide-react";
 import { api } from "@/services/api";
 import { toast } from "@/components/ui/sonner";
 
+function participantCountOf(battle: any): number {
+  return (
+    battle.participantCount ??
+    battle?._count?.participants ??
+    (Array.isArray(battle.participants) ? battle.participants.length : undefined) ??
+    0
+  );
+}
+
 export function AdminBattleManagementPage() {
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [battles, setBattles] = useState<any[]>([]);
   const [search, setSearch] = useState("");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
     api
-      .get("/api/battles/")
+      .get("/admin/battles")
       .then((res) => {
-        setBattles(res.data?.data?.battles || res.data?.data || []);
-        setLoading(false);
+        if (cancelled) return;
+        const list = res.data?.data?.battles || res.data?.data || [];
+        setBattles(Array.isArray(list) ? list : []);
+        setError(null);
       })
       .catch((err) => {
-        setError(err?.response?.data?.message || "Failed to load battles");
-        setLoading(false);
-      });
+        if (cancelled) return;
+        setError(err?.response?.data?.error || err?.response?.data?.message || "Failed to load battles");
+      })
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
   }, []);
-
-  const [error, setError] = useState<string | null>(null);
 
   const filtered = battles.filter(
     (b) =>
       !search ||
       b.title?.toLowerCase().includes(search.toLowerCase()) ||
-      b.battleId?.toLowerCase().includes(search.toLowerCase())
+      String(b.id || b.battleId || "").toLowerCase().includes(search.toLowerCase())
   );
 
   return (
-    <PageShell title="Battle Management" subtitle="Manage coding battles and competitions">
+    <PageShell title="Battle Management" subtitle="Monitor coding battles, participants and results">
       {loading ? (
         <div className="flex items-center justify-center py-20">
           <Loader2 className="h-6 w-6 animate-spin" />
         </div>
       ) : error ? (
-        <div className="flex items-center justify-center py-20 text-muted-foreground text-sm">
-          {error}
+        <div className="flex flex-col items-center justify-center gap-3 py-20 text-muted-foreground text-sm">
+          <p>{error}</p>
+          <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
+            Retry
+          </Button>
         </div>
       ) : (
         <div className="space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h1 className="text-xl font-bold tracking-tight">Battle Management</h1>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Manage coding battles and competitions
+                {battles.length} battle{battles.length === 1 ? "" : "s"} recorded
               </p>
             </div>
-            <Button variant="orange" size="sm" asChild>
-              <button>
-                <Plus className="h-3.5 w-3.5 mr-1.5" />
-                Create Battle
-              </button>
+            <Button variant="orange" size="sm" onClick={() => navigate("/admin/battles/questions")}>
+              <Swords className="h-3.5 w-3.5 mr-1.5" />
+              Battle Question Bank
             </Button>
           </div>
 
@@ -79,13 +98,13 @@ export function AdminBattleManagementPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Battle ID</TableHead>
+                  <TableHead className="w-8" />
                   <TableHead>Title</TableHead>
                   <TableHead>Type</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Participants</TableHead>
-                  <TableHead className="w-24">Created</TableHead>
-                  <TableHead className="w-32">Actions</TableHead>
+                  <TableHead>Winner</TableHead>
+                  <TableHead>Created</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -96,38 +115,107 @@ export function AdminBattleManagementPage() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  filtered.map((battle: any) => (
-                    <TableRow key={battle.battleId || battle.id}>
-                      <TableCell className="font-mono text-xs">{battle.battleId || battle.id}</TableCell>
-                      <TableCell className="font-medium">{battle.title}</TableCell>
-                      <TableCell className="text-xs">
-                        <Badge variant="outline">{battle.battleType || battle.type || "DUEL_1V1"}</Badge>
-                      </TableCell>
-                      <TableCell className="text-xs">
-                        <Badge variant={battle.status === "COMPLETED" ? "success" : battle.status === "LIVE" ? "accent" : "secondary"}>
-                          {battle.status || "DRAFT"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-xs">{battle.participantCount || 0}</TableCell>
-                      <TableCell className="text-xs">
-                        {new Date(battle.createdAt || battle.startedAt || Date.now()).toLocaleDateString()}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center gap-1">
-                          <Button size="sm" variant="outline" asChild>
-                            <button>Details</button>
-                          </Button>
-                          <Button size="sm" variant="outline" asChild>
-                            <button>Edit</button>
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))
+                  filtered.map((battle: any) => {
+                    const id = battle.id || battle.battleId;
+                    const open = expandedId === id;
+                    const participants = Array.isArray(battle.participants) ? battle.participants : [];
+                    return (
+                      <TableRow key={id} className="align-top">
+                        <TableCell>
+                          <button
+                            type="button"
+                            aria-label={open ? "Collapse details" : "Expand details"}
+                            onClick={() => setExpandedId(open ? null : id)}
+                            className="rounded p-1 hover:bg-secondary"
+                          >
+                            {open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                          </button>
+                        </TableCell>
+                        <TableCell className="font-medium">{battle.title}</TableCell>
+                        <TableCell className="text-xs">
+                          <Badge variant="outline">{battle.type || "DUEL_1V1"}</Badge>
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          <Badge
+                            variant={
+                              battle.status === "COMPLETED"
+                                ? "success"
+                                : battle.status === "STARTED"
+                                ? "accent"
+                                : "secondary"
+                            }
+                          >
+                            {battle.status || "WAITING"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {participantCountOf(battle)}
+                          {battle.maxParticipants ? ` / ${battle.maxParticipants}` : ""}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {battle.winner?.fullName || battle.winnerName || "—"}
+                        </TableCell>
+                        <TableCell className="text-xs">
+                          {battle.createdAt ? new Date(battle.createdAt).toLocaleDateString() : "—"}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })
                 )}
               </TableBody>
             </Table>
           </div>
+
+          {expandedId &&
+            (() => {
+              const battle = battles.find((b) => (b.id || b.battleId) === expandedId);
+              if (!battle) return null;
+              const participants = Array.isArray(battle.participants) ? battle.participants : [];
+              return (
+                <div className="rounded-xl border border-border p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-semibold">{battle.title} — Participants</h3>
+                    {battle.invitationCode && (
+                      <Badge variant="outline">Code: {battle.invitationCode}</Badge>
+                    )}
+                  </div>
+                  {participants.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">No participants have joined yet.</p>
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Name</TableHead>
+                          <TableHead>Registration</TableHead>
+                          <TableHead>Score</TableHead>
+                          <TableHead>Solved</TableHead>
+                          <TableHead>Penalty</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {participants.map((p: any) => (
+                          <TableRow key={p.userId || p.id}>
+                            <TableCell className="text-sm">
+                              {p.user?.fullName || p.fullName || "Unknown"}
+                            </TableCell>
+                            <TableCell className="text-xs font-mono">
+                              {p.user?.registrationNumber || "—"}
+                            </TableCell>
+                            <TableCell className="text-xs">{p.score ?? 0}</TableCell>
+                            <TableCell className="text-xs">{p.problemsSolved ?? 0}</TableCell>
+                            <TableCell className="text-xs">{p.totalPenalty ?? 0}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    Questions allocated: {battle._count?.battleQuestions ?? battle.questionCount ?? 0}
+                    {battle.endedAt ? ` • Ended ${new Date(battle.endedAt).toLocaleString()}` : ""}
+                  </p>
+                </div>
+              );
+            })()}
         </div>
       )}
     </PageShell>

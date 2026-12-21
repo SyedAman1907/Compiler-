@@ -965,6 +965,7 @@ model CodingBattle {
   winnerId         String?      @db.Uuid
   problemId        String?      @db.Uuid
   teamId           String?      @db.Uuid
+  difficulty       String? // EASY, MEDIUM, HARD, MIXED — preferred allocation difficulty
   timeLimitMinutes Int          @default(30)
   maxParticipants  Int          @default(2)
   isPrivate        Boolean      @default(false)
@@ -1013,6 +1014,7 @@ model BattleParticipant {
   autoSubmittedAt    DateTime?
   joinedAt       DateTime @default(now())
   isWinner       Boolean  @default(false)
+  isReady        Boolean  @default(false)
 
   battle CodingBattle @relation(fields: [battleId], references: [id], onDelete: Cascade)
   user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)

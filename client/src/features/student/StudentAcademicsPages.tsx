@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { api } from "@/services/api";
 import { DataTable, type Column } from "@/components/tables/DataTable";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -90,11 +89,18 @@ export function StudentAttendancePage() {
 }
 
 export function StudentPerformancePage() {
-  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["student-academics", selectedYear],
+    queryKey: ["student-academics"],
     queryFn: async () => {
       const res = await api.get("/portal/student/academics");
+      return res.data.data;
+    },
+  });
+
+  const { data: activityData } = useQuery({
+    queryKey: ["student-activity-heatmap"],
+    queryFn: async () => {
+      const res = await api.get("/portal/student/activity-heatmap");
       return res.data.data;
     },
   });
@@ -104,14 +110,14 @@ export function StudentPerformancePage() {
 
   const scores = data?.scores || [];
   const submissions = data?.submissions || [];
-  const heatmap = data?.heatmap || {
-    year: selectedYear,
-    totalSubmissions: 0,
-    activeDays: 0,
-    maxDailyCount: 1,
+  const heatmap = activityData || {
     days: [],
+    totalSubmissions: 0,
+    totalAccepted: 0,
+    activeDays: 0,
+    currentStreak: 0,
+    longestStreak: 0,
   };
-  const streak = data?.streak || { currentStreak: 0, longestStreak: 0 };
 
   return (
     <div className="space-y-6">
@@ -125,13 +131,11 @@ export function StudentPerformancePage() {
       {/* Activity Heatmap Section */}
       <ActivityHeatmap
         data={heatmap.days || []}
-        year={heatmap.year || selectedYear}
         totalSubmissions={heatmap.totalSubmissions || 0}
         totalAccepted={heatmap.totalAccepted || 0}
         activeDays={heatmap.activeDays || 0}
-        longestStreak={streak.longestStreak || 0}
-        currentStreak={streak.currentStreak || 0}
-        onYearChange={setSelectedYear}
+        currentStreak={heatmap.currentStreak || 0}
+        longestStreak={heatmap.longestStreak || 0}
       />
 
       <div className="space-y-3">

@@ -348,8 +348,15 @@ export function MyProfile() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-semibold">
                   @{codingProfile.leetcodeUsername}{" "}
-                  <span className="ml-2 rounded px-1.5 py-0.5 text-[10px] border">
-                    {codingProfile.verified ? "VERIFIED OWNER" : "UNVERIFIED CLAIM"}
+                  {/* Verification is optional: an unverified claim still shows the linked profile and its numbers. */}
+                  <span
+                    className={`ml-2 rounded px-1.5 py-0.5 text-[10px] border ${
+                      codingProfile.verified
+                        ? "border-success/40 bg-success/10 text-success"
+                        : "border-border bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {codingProfile.verified ? "Verified" : "Unverified claim"}
                   </span>
                 </div>
                 <div className="text-muted-foreground">
@@ -360,6 +367,20 @@ export function MyProfile() {
                     : ""}
                 </div>
               </div>
+
+              {/* Sync failures are surfaced instead of silently showing zeros */}
+              {(codingProfile.lastSyncStatus !== "SUCCESS" || codingProfile.isStale) && (
+                <div className="rounded border border-destructive/40 bg-destructive/5 p-2 text-[11px] text-destructive space-y-0.5">
+                  <p className="font-semibold">
+                    LeetCode sync problem — status {codingProfile.lastSyncStatus}
+                    {codingProfile.isStale ? " (figures below are stale)" : ""}
+                  </p>
+                  {codingProfile.lastSyncError && <p>{codingProfile.lastSyncError}</p>}
+                  <p className="text-muted-foreground">
+                    Last known totals are kept and never reset to zero. Press <strong>Sync Now</strong> to retry.
+                  </p>
+                </div>
+              )}
               {!codingProfile.verified && codingProfile.verificationCode && (
                 <p className="text-[11px] text-muted-foreground">
                   Optional ownership verification: add <code className="font-mono font-semibold">{codingProfile.verificationCode}</code> to your LeetCode public Bio and click <strong>Sync Now</strong>.
