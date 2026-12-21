@@ -42,8 +42,14 @@ describe("Laboratory Record Eligibility (>70% Unrounded)", () => {
     });
   });
 
-  it("handles zero assigned experiments safely", () => {
+  it("handles 0/0 locked and 1/1 eligible complete record", () => {
     expect(evaluateLabRecordEligibility(0, 0).eligible).toBe(false);
+    expect(evaluateLabRecordEligibility(1, 1)).toEqual({
+      rawPct: 100,
+      displayPct: 100,
+      eligible: true,
+      isComplete: true,
+    });
   });
 });
 

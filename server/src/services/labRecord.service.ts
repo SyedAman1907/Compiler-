@@ -27,7 +27,7 @@ const BRANDING_DIR = path.resolve(__dirname, "../../assets/branding");
 const RGMCET_LOGO_PATH = path.join(BRANDING_DIR, "rgmcet-logo.jpg");
 const CSE_LOGO_PATH = path.join(BRANDING_DIR, "cse-logo.png");
 
-const inflightPdfJobs = new Set<string>();
+const inflightPdfPromises = new Map<string, Promise<{ record: any; buffer: Buffer }>>();
 
 // Forest-green, charcoal, white & subtle gold palette
 const THEME = {
@@ -416,19 +416,14 @@ export async function syncStudentLabCompletions(studentUserId: string) {
 }
 
 export function enqueueLabRecordPdfGeneration(recordId: string) {
-  if (inflightPdfJobs.has(recordId)) return;
-  inflightPdfJobs.add(recordId);
+  if (inflightPdfPromises.has(recordId)) return;
   setImmediate(() => {
-    generateLabRecordPdf(recordId)
-      .catch((err) => {
-        logger.error("[LabRecordPDF] Async generation failed", {
-          recordId,
-          error: err?.message,
-        });
-      })
-      .finally(() => {
-        inflightPdfJobs.delete(recordId);
+    generateLabRecordPdfWithBuffer(recordId).catch((err) => {
+      logger.error("[LabRecordPDF] Async generation failed", {
+        recordId,
+        error: err?.message,
       });
+    });
   });
 }
 
@@ -489,8 +484,28 @@ function extractAlgorithmText(description: string): string {
   return match ? match[1].trim() : "Standard laboratory implementation as specified in the problem statement.";
 }
 
+export async function generateLabRecordPdfWithBuffer(
+  recordId: string
+): Promise<{ record: any; buffer: Buffer }> {
+  const existingPromise = inflightPdfPromises.get(recordId);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const job = _runGenerateLabRecordPdf(recordId).finally(() => {
+    inflightPdfPromises.delete(recordId);
+  });
+  inflightPdfPromises.set(recordId, job);
+  return job;
+}
+
 export async function generateLabRecordPdf(recordId: string) {
-  await ensureStorageDir();
+  const { record } = await generateLabRecordPdfWithBuffer(recordId);
+  return record;
+}
+
+async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any; buffer: Buffer }> {
+  await ensureStorageDir().catch(() => {});
 
   const record = await prisma.laboratoryRecord.findUnique({ where: { id: recordId } });
   if (!record) throw new ApiError("Laboratory record not found", 404);
@@ -966,9 +981,17 @@ export async function generateLabRecordPdf(recordId: string) {
     const checksumSha256 = crypto.createHash("sha256").update(pdfBuffer).digest("hex");
     const filename = `RGMCET_${student.registrationNumber}_${record.subjectCode}_v${nextVersion}.pdf`;
     const filePath = path.join(STORAGE_DIR, filename);
-    await fs.writeFile(filePath, pdfBuffer);
+    try {
+      await ensureStorageDir();
+      await fs.writeFile(filePath, pdfBuffer);
+    } catch (diskErr: any) {
+      logger.warn("[LabRecordPDF] Ephemeral disk write skipped; streaming buffer directly", {
+        recordId,
+        error: diskErr?.message,
+      });
+    }
 
-    return await prisma.laboratoryRecord.update({
+    const updatedRecord = await prisma.laboratoryRecord.update({
       where: { id: recordId },
       data: {
         pdfStatus: "READY",
@@ -979,6 +1002,7 @@ export async function generateLabRecordPdf(recordId: string) {
         lastError: null,
       },
     });
+    return { record: updatedRecord, buffer: pdfBuffer };
   } catch (err: any) {
     await prisma.laboratoryRecord.update({
       where: { id: recordId },
@@ -1020,6 +1044,19 @@ export async function getAuthorizedLabRecordPdf(recordId: string, userId: string
     throw new ApiError("Forbidden", 403);
   }
 
+  // Recalculate latest completion & eligibility from authoritative DB records
+  if (student?.registrationNumber) {
+    const ownerUser = await prisma.user.findUnique({
+      where: { registrationNumber: student.registrationNumber },
+      select: { id: true },
+    });
+    if (ownerUser) {
+      await syncStudentLabCompletions(ownerUser.id);
+      const refreshed = await prisma.laboratoryRecord.findUnique({ where: { id: recordId } });
+      if (refreshed) record = refreshed;
+    }
+  }
+
   const { eligible } = evaluateLabRecordEligibility(record.completedPrograms, record.totalPrograms);
   if (!eligible) {
     throw new ApiError(
@@ -1028,16 +1065,17 @@ export async function getAuthorizedLabRecordPdf(recordId: string, userId: string
     );
   }
 
-  let filePath = record.storageKey ? path.join(STORAGE_DIR, record.storageKey) : null;
-  if (!filePath || record.pdfStatus !== "READY" || !(await fileExists(filePath))) {
-    record = await generateLabRecordPdf(record.id);
-    filePath = record.storageKey ? path.join(STORAGE_DIR, record.storageKey) : null;
-  }
-  if (!filePath) throw new ApiError("PDF is not ready yet", 404);
-
-  const buffer = await fs.readFile(filePath);
   const downloadName = `RGMCET_${student?.registrationNumber || "STUDENT"}_${record.subjectCode}_Lab_Record.pdf`;
-  return { buffer, downloadName, record };
+
+  const filePath = record.storageKey ? path.join(STORAGE_DIR, record.storageKey) : null;
+  if (filePath && record.pdfStatus === "READY" && (await fileExists(filePath))) {
+    const buffer = await fs.readFile(filePath);
+    return { buffer, downloadName, record };
+  }
+
+  // Generate dynamically (deduplicated) and stream directly without relying on ephemeral disk
+  const generated = await generateLabRecordPdfWithBuffer(record.id);
+  return { buffer: generated.buffer, downloadName, record: generated.record };
 }
 
 export async function listFacultyLabRecords(userId: string) {

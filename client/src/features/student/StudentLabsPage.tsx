@@ -94,6 +94,7 @@ export function StudentLabsPage() {
   });
 
   async function handlePdf(recordId: string, inline: boolean, filename: string) {
+    if (pdfBusyId === recordId) return;
     setPdfBusyId(recordId);
     try {
       const res = await api.get(
@@ -111,9 +112,21 @@ export function StudentLabsPage() {
         a.click();
         a.remove();
       }
-      refetchRecords();
+      await refetchRecords();
     } catch (err: any) {
-      toast.error(err?.response?.data?.error || "Laboratory record PDF is not ready yet");
+      let msg = "PDF generation failed. Please retry.";
+      const data = err?.response?.data;
+      if (data instanceof Blob) {
+        try {
+          const txt = await data.text();
+          const parsed = JSON.parse(txt);
+          if (parsed?.error || parsed?.message) msg = parsed.error || parsed.message;
+        } catch {}
+      } else if (data?.error || data?.message) {
+        msg = data.error || data.message;
+      }
+      toast.error(msg);
+      await refetchRecords();
     } finally {
       setPdfBusyId(null);
     }
@@ -211,6 +224,26 @@ export function StudentLabsPage() {
               rec?.maxMarks ??
               experiments.reduce((acc: number, e: any) => acc + (Number(e.maxMarks) || 0), 0);
             const pdfStatus = rec?.pdfStatus ?? "NOT_ELIGIBLE";
+            const pdfState: "LOCKED" | "ELIGIBLE" | "GENERATING" | "READY" | "FAILED" = !eligibleForPdf
+              ? "LOCKED"
+              : (rec?.id && pdfBusyId === rec.id) || pdfStatus === "GENERATING"
+              ? "GENERATING"
+              : pdfStatus === "FAILED"
+              ? "FAILED"
+              : pdfStatus === "READY"
+              ? "READY"
+              : "ELIGIBLE";
+
+            const pdfStateMessage =
+              pdfState === "GENERATING"
+                ? "Generating your laboratory record..."
+                : pdfState === "READY"
+                ? "Your laboratory record is ready."
+                : pdfState === "FAILED"
+                ? "PDF generation failed. Please retry."
+                : pdfState === "ELIGIBLE"
+                ? "Eligible (>70%) — click Preview or Download to generate."
+                : "Complete >70% to unlock PDF.";
             const fileName = `RGMCET_${student.registrationNumber}_${lab.subjectCode}_Lab_Record.pdf`;
             const facultyDisplay =
               formatFacultyName(lab.faculty?.title, lab.faculty?.fullName) ||
@@ -249,13 +282,21 @@ export function StudentLabsPage() {
                   </div>
                   <StatusBadge
                     label={
-                      eligibleForPdf
+                      pdfState === "READY"
                         ? completedPrograms === totalPrograms
-                          ? "Complete Record"
-                          : "PDF Eligible (>70%)"
-                        : "PDF Locked (≤70%)"
+                          ? "READY (Complete)"
+                          : "READY (>70%)"
+                        : pdfState
                     }
-                    variant={eligibleForPdf ? "success" : "neutral"}
+                    variant={
+                      pdfState === "READY"
+                        ? "success"
+                        : pdfState === "FAILED"
+                        ? "danger"
+                        : pdfState === "GENERATING" || pdfState === "ELIGIBLE"
+                        ? "accent"
+                        : "neutral"
+                    }
                   />
                 </div>
 
@@ -412,11 +453,7 @@ export function StudentLabsPage() {
                     <UserCheck className="h-3.5 w-3.5" />
                     Official {student.academicYear || "2026-2027"} Allocation
                   </span>
-                  <span>
-                    {eligibleForPdf
-                      ? "Ready for preview & PDF download"
-                      : `Complete >70% to unlock PDF`}
-                  </span>
+                  <span>{pdfStateMessage}</span>
                 </div>
               </div>
             );
