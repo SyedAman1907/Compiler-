@@ -19,7 +19,7 @@ export function BattleActive() {
   const { data, isLoading } = useQuery({
     queryKey: ["active-battles", refreshKey],
     queryFn: async () => {
-      const res = await api.get("/api/battles/active");
+      const res = await api.get("/battles/active");
       return res.data.data || [];
     },
     enabled: true,

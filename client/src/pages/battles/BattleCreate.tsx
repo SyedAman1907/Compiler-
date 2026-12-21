@@ -48,7 +48,7 @@ export function BattleCreate() {
         maxPlayers: mode.players,
         teamName: isTeamMode ? teamName : undefined,
       };
-      const res = await api.post("/api/battles/create-team", payload);
+      const res = await api.post("/battles/create-team", payload);
       return res.data.data;
     },
     onSuccess: (data: any) => {

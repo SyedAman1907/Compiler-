@@ -20,7 +20,7 @@ export function BattleJoin() {
 
   const joinTeam = useMutation({
     mutationFn: async () => {
-      const res = await api.post("/api/battles/join-team", { invitationCode });
+      const res = await api.post("/battles/join-team", { invitationCode });
       return res.data.data;
     },
     onSuccess: (data: any) => {

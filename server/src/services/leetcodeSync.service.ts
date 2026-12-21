@@ -448,7 +448,13 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
 
   const scoring = await getLeetCodeScoringConfig();
 
-  // Build a map of registrationNumber -> student data for quick lookup
+  function normalizeRegNo(regNo: string | null | undefined): string {
+    return (regNo || "").trim().toUpperCase();
+  }
+
+  // Build a map of normalized registrationNumber -> student data for quick lookup.
+  // Normalized (trimmed + uppercased) so case/whitespace differences between
+  // StudentProfile and StudentMaster do not break the link.
   const studentMap = new Map<string, {
     studentMasterId: string;
     registrationNumber: string;
@@ -457,13 +463,16 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
     group: string;
   }>();
   for (const sm of studentMasters) {
-    studentMap.set(sm.registrationNumber, {
-      studentMasterId: sm.id,
-      registrationNumber: sm.registrationNumber,
-      fullName: sm.fullName,
-      section: sm.section,
-      group: sm.group,
-    });
+    const key = normalizeRegNo(sm.registrationNumber);
+    if (!studentMap.has(key)) {
+      studentMap.set(key, {
+        studentMasterId: sm.id,
+        registrationNumber: sm.registrationNumber,
+        fullName: sm.fullName,
+        section: sm.section,
+        group: sm.group,
+      });
+    }
   }
 
   // Fetch all CodingProfiles (linked LeetCode accounts)
@@ -494,10 +503,10 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
       })
     : [];
 
-  // Build a map of studentProfileId -> registrationNumber
+  // Build a map of studentProfileId -> normalized registrationNumber
   const profileToRegNo = new Map<string, string>();
   for (const sp of studentProfiles) {
-    profileToRegNo.set(sp.id, sp.registrationNumber || "");
+    profileToRegNo.set(sp.id, normalizeRegNo(sp.registrationNumber));
   }
 
   // Split into linked (has leetcodeUsername) and unlinked
@@ -638,11 +647,12 @@ export async function getLeetCodeLeaderboard(page = 1, limit = 25, viewerStudent
   // Viewer's own position (even when outside the visible page)
   let viewerPosition: { rank: number | null; section: "linked" | "unlinked" | null } | null = null;
   if (viewerStudentId) {
-    const linkedIdx = linked.findIndex((e) => e.registrationNumber === viewerStudentId);
+    const normalizedViewer = normalizeRegNo(viewerStudentId);
+    const linkedIdx = linked.findIndex((e) => normalizeRegNo(e.registrationNumber) === normalizedViewer);
     if (linkedIdx !== -1) {
       viewerPosition = { rank: linkedIdx + 1, section: "linked" };
     } else {
-      const unlinkedIdx = unlinked.findIndex((e) => e.registrationNumber === viewerStudentId);
+      const unlinkedIdx = unlinked.findIndex((e) => normalizeRegNo(e.registrationNumber) === normalizedViewer);
       if (unlinkedIdx !== -1) {
         viewerPosition = { rank: null, section: "unlinked" };
       }
