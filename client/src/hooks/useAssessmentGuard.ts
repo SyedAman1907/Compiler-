@@ -37,6 +37,8 @@ interface UseAssessmentGuardOptions {
   language: string;
   problemId: string | null;
   isExecuting?: boolean;
+  requireFullscreenViolation?: boolean;
+  isCompleted?: boolean;
 }
 
 function getTabId(): string {
@@ -58,6 +60,8 @@ export function useAssessmentGuard({
   language,
   problemId,
   isExecuting = false,
+  requireFullscreenViolation = false,
+  isCompleted = false,
 }: UseAssessmentGuardOptions) {
   const [violationCount, setViolationCount] = useState(0);
   const [isSuspended, setIsSuspended] = useState(false);
@@ -66,15 +70,18 @@ export function useAssessmentGuard({
 
   const leaseTokenRef = useRef<string | null>(null);
   const lastViolationTsRef = useRef<number>(0);
+  const wasFullscreenRef = useRef<boolean>(false);
   const codeRef = useRef(code);
   const langRef = useRef(language);
   const probRef = useRef(problemId);
   const execRef = useRef(isExecuting);
+  const completedRef = useRef(isCompleted);
 
   codeRef.current = code;
   langRef.current = language;
   probRef.current = problemId;
   execRef.current = isExecuting;
+  completedRef.current = isCompleted;
 
   useEffect(() => {
     if (policy) {
@@ -185,14 +192,31 @@ export function useAssessmentGuard({
     }
 
     const onVisibility = () => {
+      if (completedRef.current) return;
       if (document.visibilityState === "hidden") {
         void reportViolation("TAB_SWITCH", "External tab switching detected");
       }
     };
 
     const onPageHide = () => {
+      if (completedRef.current) return;
       void reportViolation("PAGE_EXIT", "Navigated away from monitored browser page");
     };
+
+    const onFullscreenChange = () => {
+      if (!requireFullscreenViolation || completedRef.current) return;
+      const inFs = Boolean(document.fullscreenElement);
+      if (inFs) {
+        wasFullscreenRef.current = true;
+      } else if (wasFullscreenRef.current) {
+        wasFullscreenRef.current = false;
+        void reportViolation("FULLSCREEN_EXIT", "Exited mandatory battle fullscreen");
+      }
+    };
+
+    if (requireFullscreenViolation && document.fullscreenElement) {
+      wasFullscreenRef.current = true;
+    }
 
     const onClipboard = (e: ClipboardEvent) => {
       if (policy.allowClipboard === false) {
@@ -204,6 +228,7 @@ export function useAssessmentGuard({
     };
 
     document.addEventListener("visibilitychange", onVisibility);
+    document.addEventListener("fullscreenchange", onFullscreenChange);
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("copy", onClipboard);
     document.addEventListener("paste", onClipboard);
@@ -211,12 +236,13 @@ export function useAssessmentGuard({
 
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("copy", onClipboard);
       document.removeEventListener("paste", onClipboard);
       document.removeEventListener("cut", onClipboard);
     };
-  }, [policy, isSuspended, reportViolation]);
+  }, [policy, isSuspended, reportViolation, requireFullscreenViolation]);
 
   return {
     violationCount,
@@ -224,5 +250,6 @@ export function useAssessmentGuard({
     isSuspended,
     violationBanner,
     leaseConflict,
+    reportViolation,
   };
 }

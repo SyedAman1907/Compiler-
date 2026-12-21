@@ -443,6 +443,56 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
     return applySuspensionOverlay(base, suspension);
   }
 
+  // 2b. Check active live Coding Battle participation (mandatory fullscreen + 3-strike guard)
+  const activeBattlePart = await prisma.battleParticipant.findFirst({
+    where: {
+      userId: user.id,
+      battle: { status: "STARTED" },
+    },
+    include: {
+      battle: {
+        select: {
+          id: true,
+          title: true,
+          startedAt: true,
+          timeLimitMinutes: true,
+        },
+      },
+    },
+    orderBy: { joinedAt: "desc" },
+  });
+
+  if (activeBattlePart) {
+    const startMs = activeBattlePart.battle.startedAt
+      ? new Date(activeBattlePart.battle.startedAt).getTime()
+      : now.getTime();
+    const endMs = startMs + (activeBattlePart.battle.timeLimitMinutes || 30) * 60_000;
+    const remainingSeconds = Math.max(0, Math.floor((endMs - now.getTime()) / 1000));
+    const base: AssessmentPolicy = {
+      mode: "CONTEST",
+      sessionId: activeBattlePart.id,
+      scheduleOrContestId: activeBattlePart.battle.id,
+      title: activeBattlePart.battle.title,
+      registrationNumber: user.registrationNumber || null,
+      antiCheatingEnabled: true,
+      maxViolations: thresholds.maxContestViolations,
+      requireFullscreen: true,
+      allowClipboard: false,
+      showWatermark: true,
+      allowAi: false,
+      allowDiscussions: false,
+      violationCount: activeBattlePart.violationCount,
+      isSuspended: activeBattlePart.isSuspended,
+      suspensionDurationHours: SUSPENSION_DURATION_HOURS,
+      remainingSeconds,
+      autoSubmittedAt: activeBattlePart.autoSubmittedAt?.toISOString() || null,
+      updatedAt: null,
+      updatedBy: null,
+    };
+    const suspension = await getUserSuspension(user.id);
+    return applySuspensionOverlay(base, suspension);
+  }
+
   // 3. Check HOD-configurable Practice Mode anti-cheating setting
   const practiceSetting = await prisma.platformSettings
     .findUnique({ where: { key: "practice_anti_cheating" } })
@@ -611,26 +661,45 @@ export async function acquireAssessmentLease(userId: string, tabId?: string) {
       },
     });
   } else if (policy.mode === "CONTEST") {
-    const existing = await prisma.contestRegistration.findUnique({
+    const existingReg = await prisma.contestRegistration.findUnique({
       where: { id: policy.sessionId },
       select: { activeAttemptToken: true, lastHeartbeatAt: true },
     });
-    if (
-      existing?.activeAttemptToken &&
-      existing.lastHeartbeatAt &&
-      existing.lastHeartbeatAt > staleCutoff &&
-      tabId &&
-      !existing.activeAttemptToken.startsWith(`${tabId}-`)
-    ) {
-      conflictDetected = true;
+    if (existingReg) {
+      if (
+        existingReg.activeAttemptToken &&
+        existingReg.lastHeartbeatAt &&
+        existingReg.lastHeartbeatAt > staleCutoff &&
+        tabId &&
+        !existingReg.activeAttemptToken.startsWith(`${tabId}-`)
+      ) {
+        conflictDetected = true;
+      }
+      await prisma.contestRegistration.update({
+        where: { id: policy.sessionId },
+        data: { activeAttemptToken: token, lastHeartbeatAt: now },
+      });
+    } else {
+      const existingBattle = await prisma.battleParticipant.findUnique({
+        where: { id: policy.sessionId },
+        select: { activeAttemptToken: true, lastHeartbeatAt: true },
+      });
+      if (existingBattle) {
+        if (
+          existingBattle.activeAttemptToken &&
+          existingBattle.lastHeartbeatAt &&
+          existingBattle.lastHeartbeatAt > staleCutoff &&
+          tabId &&
+          !existingBattle.activeAttemptToken.startsWith(`${tabId}-`)
+        ) {
+          conflictDetected = true;
+        }
+        await prisma.battleParticipant.update({
+          where: { id: policy.sessionId },
+          data: { activeAttemptToken: token, lastHeartbeatAt: now },
+        });
+      }
     }
-    await prisma.contestRegistration.update({
-      where: { id: policy.sessionId },
-      data: {
-        activeAttemptToken: token,
-        lastHeartbeatAt: now,
-      },
-    });
   }
 
   return { leaseToken: token, conflictDetected, policy };
@@ -663,13 +732,29 @@ export async function heartbeatAssessmentLease(
       where: { id: policy.sessionId },
       select: { activeAttemptToken: true },
     });
-    if (leaseToken && reg?.activeAttemptToken && reg.activeAttemptToken !== leaseToken) {
-      return { valid: false, displaced: true, policy };
+    if (reg) {
+      if (leaseToken && reg.activeAttemptToken && reg.activeAttemptToken !== leaseToken) {
+        return { valid: false, displaced: true, policy };
+      }
+      await prisma.contestRegistration.update({
+        where: { id: policy.sessionId },
+        data: { lastHeartbeatAt: now },
+      });
+    } else {
+      const bp = await prisma.battleParticipant.findUnique({
+        where: { id: policy.sessionId },
+        select: { activeAttemptToken: true },
+      });
+      if (bp) {
+        if (leaseToken && bp.activeAttemptToken && bp.activeAttemptToken !== leaseToken) {
+          return { valid: false, displaced: true, policy };
+        }
+        await prisma.battleParticipant.update({
+          where: { id: policy.sessionId },
+          data: { lastHeartbeatAt: now },
+        });
+      }
     }
-    await prisma.contestRegistration.update({
-      where: { id: policy.sessionId },
-      data: { lastHeartbeatAt: now },
-    });
   }
   return { valid: true, displaced: false, policy };
 }
@@ -869,25 +954,51 @@ export async function recordAssessmentViolation(
       }),
     ]);
   } else if (policy.mode === "CONTEST" && policy.scheduleOrContestId) {
-    await prisma.$transaction([
-      ...(formalReviewData
-        ? [prisma.violation.create({ data: { contestId: policy.scheduleOrContestId, studentId: studentProfileId, ...formalReviewData } })]
-        : []),
-      prisma.contestRegistration.update({
-        where: { id: policy.sessionId },
-        data: {
-          violationCount: nextCount,
-          ...(shouldSuspend
-            ? {
-                isSuspended: true,
-                suspensionReason: `Exceeded maximum allowed contest violations (${policy.maxViolations})`,
-                suspensionAt: new Date(),
-                autoSubmittedAt: new Date(),
-              }
-            : {}),
-        },
-      }),
-    ]);
+    const isContestReg = await prisma.contestRegistration.findUnique({
+      where: { id: policy.sessionId },
+      select: { id: true },
+    });
+    if (isContestReg) {
+      await prisma.$transaction([
+        ...(formalReviewData
+          ? [prisma.violation.create({ data: { contestId: policy.scheduleOrContestId, studentId: studentProfileId, ...formalReviewData } })]
+          : []),
+        prisma.contestRegistration.update({
+          where: { id: policy.sessionId },
+          data: {
+            violationCount: nextCount,
+            ...(shouldSuspend
+              ? {
+                  isSuspended: true,
+                  suspensionReason: `Exceeded maximum allowed contest violations (${policy.maxViolations})`,
+                  suspensionAt: new Date(),
+                  autoSubmittedAt: new Date(),
+                }
+              : {}),
+          },
+        }),
+      ]);
+    } else {
+      await prisma.$transaction([
+        ...(formalReviewData
+          ? [prisma.violation.create({ data: { contestId: policy.scheduleOrContestId, studentId: studentProfileId, ...formalReviewData } })]
+          : []),
+        prisma.battleParticipant.update({
+          where: { id: policy.sessionId },
+          data: {
+            violationCount: nextCount,
+            ...(shouldSuspend
+              ? {
+                  isSuspended: true,
+                  suspensionReason: `Exceeded maximum allowed battle violations (${policy.maxViolations})`,
+                  suspensionAt: new Date(),
+                  autoSubmittedAt: new Date(),
+                }
+              : {}),
+          },
+        }),
+      ]);
+    }
   }
 
   // Notify Faculty / HOD and the student only for the formal (3rd) violation.
@@ -1012,6 +1123,10 @@ export async function reviewViolationRecord(
         });
       } else if (v.contestId && v.attemptId) {
         await tx.contestRegistration.updateMany({
+          where: { id: v.attemptId },
+          data: { isSuspended: false, violationCount: 0, suspensionReason: null, suspensionAt: null },
+        });
+        await tx.battleParticipant.updateMany({
           where: { id: v.attemptId },
           data: { isSuspended: false, violationCount: 0, suspensionReason: null, suspensionAt: null },
         });

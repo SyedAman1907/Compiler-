@@ -42,6 +42,7 @@ import { cn } from "@/lib/utils";
 import { api } from "@/services/api";
 import { useAuthStore } from "@/stores/authStore";
 import { useThemeStore } from "@/stores/themeStore";
+import { useBattleUiStore } from "@/stores/battleUiStore";
 import { Breadcrumb, type BreadcrumbItem } from "@/components/ui/breadcrumb";
 import { Button } from "@/components/ui/button";
 import {
@@ -233,6 +234,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const { user, student, clearAuth } = useAuthStore();
   const { theme, toggleTheme } = useThemeStore();
+  const isProtectedBattleActive = useBattleUiStore((s) => s.isProtectedBattleActive);
 
   const navGroups = useMemo(() => getNavForRole(user?.role), [user?.role]);
   const breadcrumbs = useMemo(
@@ -401,6 +403,18 @@ export function AppShell() {
       : user?.role === "FACULTY"
       ? "/faculty/dashboard"
       : "/student/profile";
+
+  if (isProtectedBattleActive) {
+    return (
+      <div className="h-screen w-screen overflow-hidden bg-background text-foreground">
+        <ErrorBoundary>
+          <Suspense fallback={<PageSkeleton />}>
+            <Outlet />
+          </Suspense>
+        </ErrorBoundary>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-background text-foreground">

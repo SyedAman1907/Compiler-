@@ -357,16 +357,23 @@ export async function startBattle(battleId: string, actorUserId: string) {
       throw new ApiError("All participants must be ready before starting", 400);
     }
 
-    // Select approved questions from Question bank (fallback to Problem if none)
+    // Prefer standalone battle/approved questions (not academic lab-only questions)
     const diffFilter = battle.difficulty && battle.difficulty !== "MIXED" ? { difficulty: battle.difficulty as any } : {};
     let questions = await tx.question.findMany({
-      where: { isApproved: true, isPublished: true, ...diffFilter },
+      where: { isApproved: true, isPublished: true, subjectId: null, ...diffFilter },
       select: { id: true, maxMarks: true, difficulty: true },
       take: 3,
     });
     if (questions.length === 0) {
       questions = await tx.question.findMany({
-        where: { isApproved: true, isPublished: true },
+        where: { isApproved: true, isPublished: true, subjectId: null },
+        select: { id: true, maxMarks: true, difficulty: true },
+        take: 3,
+      });
+    }
+    if (questions.length === 0) {
+      questions = await tx.question.findMany({
+        where: { isApproved: true, isPublished: true, ...diffFilter },
         select: { id: true, maxMarks: true, difficulty: true },
         take: 3,
       });
@@ -417,10 +424,10 @@ export async function getBattleQuestions(battleId: string, userId: string) {
               difficulty: true,
               maxMarks: true,
               supportedLanguages: true,
-              starterCode: true,
               testCases: {
                 where: { isHidden: false },
                 select: { id: true, input: true, expectedOutput: true, isSample: true },
+                orderBy: { orderIndex: "asc" },
               },
             },
           },
@@ -455,9 +462,8 @@ export async function getBattleQuestions(battleId: string, userId: string) {
       outputFormat: bq.question.outputFormat,
       constraints: bq.question.constraints,
       difficulty: bq.question.difficulty,
-      maxMarks: bq.question.maxMarks,
+      battlePoints: Number(bq.question.maxMarks ?? 10),
       supportedLanguages: bq.question.supportedLanguages,
-      starterCode: bq.question.starterCode,
       examples: bq.question.testCases,
       startsAt: bq.startedAt,
       endsAt: new Date(endMs).toISOString(),
@@ -483,14 +489,18 @@ export async function getBattleScoreboard(battleId: string) {
     },
   });
   if (!battle) throw new ApiError("Battle not found", 404);
-  const teamAScore = battle.participants.filter((p) => p.team === "A").reduce((s, p) => s + p.score, 0);
-  const teamBScore = battle.participants.filter((p) => p.team === "B").reduce((s, p) => s + p.score, 0);
+  const ranked = battle.participants.map((p, idx) => ({
+    ...p,
+    rank: idx + 1,
+  }));
+  const teamAScore = ranked.filter((p) => p.team === "A").reduce((s, p) => s + p.score, 0);
+  const teamBScore = ranked.filter((p) => p.team === "B").reduce((s, p) => s + p.score, 0);
   return {
     battleId: battle.id,
     status: battle.status,
     teamAScore,
     teamBScore,
-    participants: battle.participants,
+    participants: ranked,
   };
 }
 

@@ -431,24 +431,38 @@ export async function processSubmissionAsync(
         });
         if (participant && battle.status === BattleStatus.STARTED) {
           const priorAccepted = await prisma.submission.count({
-            where: { contestId, userId, problemId, status: SubmissionStatus.ACCEPTED },
-          });
-          const isFirstSolve = priorAccepted === 0;
-          await prisma.battleParticipant.update({
-            where: { id: participant.id },
-            data: {
-              score: { increment: score },
-              problemsSolved: isFirstSolve ? { increment: 1 } : { set: participant.problemsSolved },
-              totalPenalty: { increment: Math.round(maxTime) },
+            where: {
+              contestId,
+              userId,
+              id: { not: submissionId },
+              OR: [{ problemId }, { questionId: problemId }],
+              status: SubmissionStatus.ACCEPTED,
             },
           });
+          const isFirstSolve = priorAccepted === 0;
+          if (isFirstSolve) {
+            await prisma.battleParticipant.update({
+              where: { id: participant.id },
+              data: {
+                score: { increment: score },
+                problemsSolved: { increment: 1 },
+                totalPenalty: { increment: Math.round(maxTime) },
+              },
+            });
+          }
         }
         if (io) {
           io.to(`battle:${contestId}`).emit("battle:progress", {
             battleId: contestId,
             userId,
-            score: score,
+            score,
             problemsSolved: 1,
+            timestamp: new Date().toISOString(),
+          });
+          io.to(`battle:${contestId}`).emit("battle:updated", {
+            battleId: contestId,
+            action: "scored",
+            userId,
             timestamp: new Date().toISOString(),
           });
         }
