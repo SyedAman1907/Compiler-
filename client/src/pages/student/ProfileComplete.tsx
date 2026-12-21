@@ -25,6 +25,10 @@ const schema = z.object({
       },
       { message: "Enter a valid 10-digit Indian mobile number" }
     ),
+  leetcodeUsername: z
+    .string()
+    .trim()
+    .min(2, "LeetCode username or profile URL is required"),
 });
 
 export function ProfileComplete() {
@@ -33,11 +37,16 @@ export function ProfileComplete() {
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const form = useForm<{ email: string; mobileNumber: string }>({
+  const generatedEmail = (student?.registrationNumber || user?.registrationNumber || "")
+    ? `${String(student?.registrationNumber || user?.registrationNumber).trim().toLowerCase()}@rgmcet.edu.in`
+    : "";
+
+  const form = useForm<{ email: string; mobileNumber: string; leetcodeUsername: string }>({
     resolver: zodResolver(schema),
     defaultValues: {
-      email: student?.email || "",
+      email: student?.email || generatedEmail,
       mobileNumber: student?.mobileNumber || "",
+      leetcodeUsername: "",
     },
   });
 
@@ -47,7 +56,7 @@ export function ProfileComplete() {
     }
   }, [student, navigate]);
 
-  async function onSubmit(values: { email: string; mobileNumber: string }) {
+  async function onSubmit(values: { email: string; mobileNumber: string; leetcodeUsername: string }) {
     setErrorMsg(null);
     setLoading(true);
     try {
@@ -149,6 +158,23 @@ export function ProfileComplete() {
             </p>
             {form.formState.errors.mobileNumber && (
               <p className="text-xs text-destructive">{form.formState.errors.mobileNumber.message}</p>
+            )}
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="leetcodeUsername" className="text-xs font-medium">
+              LeetCode Username or Profile URL <span className="text-destructive">*</span>
+            </Label>
+            <Input
+              id="leetcodeUsername"
+              type="text"
+              placeholder="e.g., aman_codes or https://leetcode.com/u/aman_codes/"
+              className="h-11"
+              disabled={loading}
+              {...form.register("leetcodeUsername")}
+            />
+            {form.formState.errors.leetcodeUsername && (
+              <p className="text-xs text-destructive">{form.formState.errors.leetcodeUsername.message}</p>
             )}
           </div>
 

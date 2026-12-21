@@ -6,8 +6,10 @@ const createBattleSchema = z.object({
   title: z.string().min(3),
   description: z.string().optional(),
   type: z.enum(["DUEL_1V1", "MULTIPLAYER", "TEAM", "DEBUGGING", "OPTIMIZATION", "BLIND", "REVERSE", "GOLF", "SQL", "SYSTEM_DESIGN"]),
+  difficulty: z.enum(["EASY", "MEDIUM", "HARD", "MIXED"]).optional(),
   problemId: z.string().optional(),
   timeLimitMinutes: z.number().int().positive().optional(),
+  maxPlayers: z.number().int().min(2).max(8).optional(),
   isPrivate: z.boolean().optional(),
 });
 
@@ -137,7 +139,6 @@ export async function submitBattleSolution(req: Request, res: Response, next: Ne
       data.problemId,
       data.language,
       data.code,
-      data.stdin,
     );
     res.status(202).json({ success: true, data: result });
   } catch (err) {
@@ -218,6 +219,98 @@ export async function getLeaderboard(req: Request, res: Response, next: NextFunc
   }
 }
 
+export async function toggleReady(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const data = await battleService.toggleReady(req.params.battleId, userId, Boolean(req.body?.ready));
+    res.json({ success: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function moveParticipant(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const team = req.body?.team === "B" ? "B" : "A";
+    const data = await battleService.moveParticipantTeam(req.params.battleId, userId, String(req.body?.userId || ""), team);
+    res.json({ success: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function swapParticipants(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const data = await battleService.swapParticipants(
+      req.params.battleId,
+      userId,
+      String(req.body?.userAId || ""),
+      String(req.body?.userBId || "")
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function removeParticipant(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const data = await battleService.removeParticipant(req.params.battleId, userId, String(req.body?.userId || ""));
+    res.json({ success: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function cancelBattle(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const data = await battleService.cancelBattle(req.params.battleId, userId);
+    res.json({ success: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function startBattle(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const data = await battleService.startBattle(req.params.battleId, userId);
+    res.json({ success: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getBattleQuestions(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const data = await battleService.getBattleQuestions(req.params.battleId, userId);
+    res.json({ success: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getBattleScoreboard(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const data = await battleService.getBattleScoreboard(req.params.battleId);
+    res.json({ success: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
 export const battleController = {
   createBattle,
   createTeam,
@@ -227,6 +320,14 @@ export const battleController = {
   getBattle,
   joinBattle,
   leaveBattle,
+  toggleReady,
+  moveParticipant,
+  swapParticipants,
+  removeParticipant,
+  cancelBattle,
+  startBattle,
+  getBattleQuestions,
+  getBattleScoreboard,
   submitBattleSolution,
   completeBattle,
   createMatchmakingQueue,

@@ -1,5 +1,6 @@
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
+import { linkStudentLeetCodeProfile } from "./leetcodeSync.service";
 
 export interface StudentProfileData {
   id: string;
@@ -101,8 +102,13 @@ export async function getStudentProfile(userId: string): Promise<StudentProfileD
 }
 
 export interface UpdateProfileInput {
-  email: string;
+  email?: string;
   mobileNumber: string;
+  leetcodeUsername?: string;
+}
+
+export function generateInstitutionalEmail(registrationNumber: string): string {
+  return `${registrationNumber.trim().toLowerCase()}@rgmcet.edu.in`;
 }
 
 export async function updateStudentProfile(
@@ -115,9 +121,14 @@ export async function updateStudentProfile(
   });
   if (!user || user.role !== "STUDENT") throw new ApiError("Not a student account", 403);
 
-  // Validate email format
+  const regNo = String(user.registrationNumber || "").trim();
+  const institutionalEmail = regNo
+    ? generateInstitutionalEmail(regNo)
+    : (input.email || "").trim().toLowerCase();
+
+  const emailToSave = (input.email || "").trim().toLowerCase() || institutionalEmail;
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  if (!emailRegex.test(input.email)) {
+  if (!emailRegex.test(emailToSave)) {
     throw new ApiError("Invalid email address", 400);
   }
 
@@ -143,12 +154,23 @@ export async function updateStudentProfile(
   await prisma.studentMaster.update({
     where: { id: studentMaster.id },
     data: {
-      email: input.email,
+      email: emailToSave,
       mobileNumber: mobileNormalized,
       profileCompleted: true,
       profileCompletedAt: alreadyCompleted ? studentMaster.profileCompletedAt : new Date(),
     },
   });
+
+  if (input.leetcodeUsername && input.leetcodeUsername.trim()) {
+    try {
+      await linkStudentLeetCodeProfile(userId, input.leetcodeUsername.trim());
+    } catch (err: any) {
+      // Surface validation/duplicate errors, but never auto-mark ownership verified
+      if (err?.statusCode === 400 || err?.statusCode === 404 || err?.statusCode === 409) {
+        throw err;
+      }
+    }
+  }
 
   return getStudentProfile(userId);
 }

@@ -5,6 +5,7 @@ import { ApiError } from "../middleware/error";
 import { addSubmissionJob } from "../queues/connection";
 import { getExecutionProvider } from "./compiler/execution-router";
 import { autoCreateLabRecordEntry } from "./labRecordEntry.service";
+import { invalidateCachePrefix } from "../lib/cache";
 
 let io: any = null;
 export function setIo(socketIo: any) {
@@ -687,24 +688,36 @@ export async function processAcceptedSubmission(params: {
 
     const studentProfileId = user.studentProfile.id;
 
-    // 1. Atomically record this problem as solved for this student.
-    // SolvedProblem has @@unique([studentId, problemId]) so concurrent
-    // submissions for the same problem cannot both create a record.
-    // We use try/catch create: if the unique constraint rejects the insert,
-    // this is a re-solve and we must NOT increment problemsSolved again.
+    // 1. Atomically record this problem as solved for this student when it
+    // corresponds to a Problem row (FK constraint references Problem.id).
+    const problemExists = await tx.problem.findUnique({
+      where: { id: problemId },
+      select: { id: true },
+    });
     let isFirstAccept = false;
-    try {
-      await tx.solvedProblem.create({
-        data: {
-          studentId: studentProfileId,
-          problemId,
-          language,
+    if (problemExists) {
+      try {
+        await tx.solvedProblem.create({
+          data: {
+            studentId: studentProfileId,
+            problemId,
+            language,
+          },
+        });
+        isFirstAccept = true;
+      } catch {
+        isFirstAccept = false;
+      }
+    } else {
+      const priorQuestionAccept = await tx.submission.count({
+        where: {
+          userId,
+          questionId: problemId,
+          status: SubmissionStatus.ACCEPTED,
+          id: { not: submissionId },
         },
       });
-      isFirstAccept = true;
-    } catch {
-      // Unique constraint violation on (studentId, problemId) — already solved.
-      isFirstAccept = false;
+      isFirstAccept = priorQuestionAccept === 0;
     }
 
     // 3. Update StudentProfile counters (only count first acceptance per problem)
@@ -892,11 +905,12 @@ export async function processAcceptedSubmission(params: {
     return { isFirstAccept, studentProfileId };
   });
 
-  // 9. Invalidate dashboard cache
-  try {
-    // Cache invalidation is handled by cacheAside TTL; we could also explicitly delete
-    // but the cacheAside pattern uses time-based expiration.
-  } catch {}
+  // 9. Invalidate dashboard & leaderboard caches immediately
+  await Promise.all([
+    invalidateCachePrefix(`student:dashboard:${userId}`),
+    invalidateCachePrefix("leaderboard:"),
+    invalidateCachePrefix("portal:"),
+  ]).catch(() => {});
 
   // 10. Broadcast via Socket.IO
   try {

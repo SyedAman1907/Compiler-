@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { Prisma, BattleStatus, BattleType, MatchmakingStatus, RatingDivision } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/middleware/error";
@@ -6,45 +7,91 @@ import {
   updateRatingAfterBattle,
   getRatingHistory,
   getLeaderboard,
-  computeEloUpdate,
-  getDivision,
 } from "@/features/rating/rating.service";
-import { enqueueSubmissionProcessing } from "@/services/submission.service";
+import { enqueueSubmissionProcessing, getIo } from "@/services/submission.service";
 import { addBattleJob } from "@/queues/connection";
 import { logger } from "@/lib/logger";
+
+function generateSharedInvitationCode(prefix = "BTL"): string {
+  const cleanPrefix = prefix.replace(/[^A-Z0-9]/gi, "").slice(0, 3).toUpperCase() || "BTL";
+  const rand = crypto.randomBytes(3).toString("hex").toUpperCase();
+  return `${cleanPrefix}-${rand}`;
+}
+
+function emitBattleUpdate(battleId: string, event = "battle:updated", payload: any = {}) {
+  try {
+    const io = getIo();
+    if (io) {
+      io.to(`battle:${battleId}`).emit(event, { battleId, ...payload, timestamp: new Date().toISOString() });
+    }
+  } catch {}
+}
 
 export async function createBattle(data: {
   title: string;
   description?: string;
   type: BattleType;
+  difficulty?: string;
   problemId?: string;
   timeLimitMinutes?: number;
+  maxPlayers?: number;
   isPrivate?: boolean;
   invitationCode?: string;
 }, creatorId: string) {
-  const slug = data.title.toLowerCase().replace(/\s+/g, "-") + "-" + Date.now().toString(36);
+  const slug = data.title.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + Date.now().toString(36);
+  const invitationCode = (data.invitationCode || generateSharedInvitationCode("BTL")).trim().toUpperCase();
+  const maxParticipants =
+    data.type === BattleType.DUEL_1V1 ? 2 : Math.max(2, Math.min(8, data.maxPlayers || 4));
 
-  const battle = await prisma.codingBattle.create({
-    data: {
-      title: data.title,
-      slug,
-      description: data.description,
-      type: data.type,
-      status: BattleStatus.WAITING,
-      creatorId,
-      problemId: data.problemId || null,
-      timeLimitMinutes: data.timeLimitMinutes ?? 30,
-      maxParticipants: data.type === BattleType.DUEL_1V1 ? 2 : 10,
-      isPrivate: data.isPrivate ?? false,
-      invitationCode: data.invitationCode || null,
-    },
-    include: {
-      creator: { select: { id: true, fullName: true, registrationNumber: true } },
-    },
+  const battle = await prisma.$transaction(async (tx) => {
+    const created = await tx.codingBattle.create({
+      data: {
+        title: data.title,
+        slug,
+        description: data.description,
+        type: data.type,
+        difficulty: data.difficulty || "MEDIUM",
+        status: BattleStatus.WAITING,
+        creatorId,
+        problemId: data.problemId || null,
+        timeLimitMinutes: data.timeLimitMinutes ?? 30,
+        maxParticipants,
+        isPrivate: data.isPrivate ?? false,
+        invitationCode,
+      },
+      include: {
+        creator: { select: { id: true, fullName: true, registrationNumber: true } },
+      },
+    });
+
+    // Atomically register creator as Team A's first participant (leader)
+    await tx.battleParticipant.create({
+      data: {
+        battleId: created.id,
+        userId: creatorId,
+        team: "A",
+        isReady: false,
+        score: 0,
+        problemsSolved: 0,
+        totalPenalty: 0,
+      },
+    });
+
+    return tx.codingBattle.findUnique({
+      where: { id: created.id },
+      include: {
+        creator: { select: { id: true, fullName: true, registrationNumber: true } },
+        participants: {
+          include: { user: { select: { id: true, fullName: true, registrationNumber: true, section: true } } },
+          orderBy: { joinedAt: "asc" },
+        },
+        _count: { select: { participants: true } },
+      },
+    });
   });
 
-  await logger.info && logger.info("[Battle] Created", { battleId: battle.id, type: data.type, creatorId });
-  return battle;
+  logger.info("[Battle] Created with creator in Team A", { battleId: battle?.id, type: data.type, invitationCode, creatorId });
+  return battle!;
 }
 
 export async function createTeam(data: {
@@ -56,75 +103,399 @@ export async function createTeam(data: {
   maxPlayers?: number;
   teamName: string;
 }, creatorId: string) {
-  const slug = data.teamName.toLowerCase().replace(/\s+/g, "-") + "-" + Date.now().toString(36);
-  const invitationCode = `${data.teamName.substring(0, 3).toUpperCase()}-${Date.now().toString(36).toUpperCase().slice(0, 4)}`;
-
-  const battle = await prisma.codingBattle.create({
-    data: {
+  const maxPlayers = Math.max(2, Math.min(8, data.maxPlayers || 4));
+  const battle = await createBattle(
+    {
       title: data.title,
-      slug,
-      description: data.description,
+      description: data.description || `${data.teamName} Battle`,
       type: data.type,
-      status: BattleStatus.WAITING,
-      creatorId,
-      problemId: null,
+      difficulty: data.difficulty,
       timeLimitMinutes: data.timeLimitMinutes ?? 30,
-      maxParticipants: data.maxPlayers ?? 4,
+      maxPlayers,
       isPrivate: true,
-      invitationCode,
+      invitationCode: generateSharedInvitationCode(data.teamName),
     },
-    include: {
-      creator: { select: { id: true, fullName: true, registrationNumber: true } },
+    creatorId
+  );
+
+  return { battle, invitationCode: battle.invitationCode };
+}
+
+/**
+ * Shared invitation code join with atomic FCFS Team A -> Team B allocation.
+ * Prevents overbooking, duplicate joins, and joining non-WAITING battles.
+ */
+export async function joinByInvitationCode(invitationCode: string, userId: string) {
+  const normalizedCode = (invitationCode || "").trim().toUpperCase();
+  if (!normalizedCode) throw new ApiError("Invitation code is required", 400);
+
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const battle = await tx.codingBattle.findFirst({
+        where: { invitationCode: { equals: normalizedCode, mode: "insensitive" } },
+        include: { participants: { orderBy: { joinedAt: "asc" } } },
+      });
+      if (!battle) throw new ApiError("Invalid battle invitation code", 404);
+      if (battle.status !== BattleStatus.WAITING) {
+        throw new ApiError(`Battle is ${battle.status.toLowerCase()} and no longer accepting participants`, 400);
+      }
+      if (battle.participants.some((p) => p.userId === userId)) {
+        throw new ApiError("You have already joined this battle", 409);
+      }
+
+      const maxParticipants = Math.max(2, battle.maxParticipants || 2);
+      if (battle.participants.length >= maxParticipants) {
+        throw new ApiError("Battle lobby is already full", 400);
+      }
+
+      const teamCap = Math.ceil(maxParticipants / 2);
+      const teamACount = battle.participants.filter((p) => p.team === "A").length;
+      const assignedTeam = teamACount < teamCap ? "A" : "B";
+
+      const participant = await tx.battleParticipant.create({
+        data: {
+          battleId: battle.id,
+          userId,
+          team: assignedTeam,
+          isReady: false,
+          score: 0,
+          problemsSolved: 0,
+          totalPenalty: 0,
+        },
+      });
+
+      return {
+        battleId: battle.id,
+        battleTitle: battle.title,
+        invitationCode: battle.invitationCode,
+        team: assignedTeam,
+        participantId: participant.id,
+      };
     },
-  });
+    { isolationLevel: Prisma.TransactionIsolationLevel.Serializable }
+  );
 
-  // Add creator as first participant (captain)
-  await prisma.battleParticipant.create({
-    data: { battleId: battle.id, userId: creatorId, score: 0, problemsSolved: 0, totalPenalty: 0 },
-  });
-
-  await logger.info && logger.info("[Battle] Team created", { battleId: battle.id, teamName: data.teamName, invitationCode, creatorId });
-  return { battle, invitationCode };
+  emitBattleUpdate(result.battleId, "battle:updated", { action: "joined", userId, team: result.team });
+  return result;
 }
 
 export async function joinTeam(invitationCode: string, userId: string) {
+  return joinByInvitationCode(invitationCode, userId);
+}
+
+export async function joinBattle(battleId: string, userId: string) {
   const battle = await prisma.codingBattle.findUnique({
-    where: { invitationCode },
-    include: { participants: true },
+    where: { id: battleId },
+    select: { invitationCode: true, status: true },
   });
-  if (!battle) throw new ApiError("Invalid team invitation code", 404);
+  if (!battle) throw new ApiError("Battle not found", 404);
+  if (battle.invitationCode) {
+    return joinByInvitationCode(battle.invitationCode, userId);
+  }
+  throw new ApiError("Battle requires an invitation code", 400);
+}
+
+export async function toggleReady(battleId: string, userId: string, ready: boolean) {
+  const battle = await prisma.codingBattle.findUnique({
+    where: { id: battleId },
+    select: { id: true, status: true },
+  });
+  if (!battle) throw new ApiError("Battle not found", 404);
   if (battle.status !== BattleStatus.WAITING) {
-    throw new ApiError("Team battle is not open for joining", 400);
+    throw new ApiError("Cannot change readiness after battle starts", 400);
   }
-  if (battle.creatorId === userId) {
-    throw new ApiError("Captain cannot join their own team via code", 400);
-  }
+  const participant = await prisma.battleParticipant.findUnique({
+    where: { battleId_userId: { battleId, userId } },
+  });
+  if (!participant) throw new ApiError("You are not a participant in this battle", 403);
 
-  const existing = battle.participants.find((p) => p.userId === userId);
-  if (existing) throw new ApiError("Already joined this team", 409);
+  const updated = await prisma.battleParticipant.update({
+    where: { id: participant.id },
+    data: { isReady: ready },
+  });
+  emitBattleUpdate(battleId, "battle:updated", { action: "ready", userId, isReady: ready });
+  return { ready: updated.isReady };
+}
 
-  if (battle.participants.length >= (battle.maxParticipants || 4)) {
-    throw new ApiError("Team is full", 400);
-  }
-
-  return prisma.$transaction(async (tx) => {
-    const participant = await tx.battleParticipant.create({
-      data: { battleId: battle.id, userId, score: 0, problemsSolved: 0, totalPenalty: 0 },
+export async function moveParticipantTeam(
+  battleId: string,
+  actorUserId: string,
+  targetUserId: string,
+  targetTeam: "A" | "B"
+) {
+  const result = await prisma.$transaction(async (tx) => {
+    const battle = await tx.codingBattle.findUnique({
+      where: { id: battleId },
+      include: { participants: true },
     });
+    if (!battle) throw new ApiError("Battle not found", 404);
+    if (battle.creatorId !== actorUserId) {
+      throw new ApiError("Only the battle leader can rearrange teams", 403);
+    }
+    if (battle.status !== BattleStatus.WAITING) {
+      throw new ApiError("Teams cannot be modified after the battle starts", 400);
+    }
 
-    if (battle.participants.length + 1 >= (battle.maxParticipants || 4)) {
-      await tx.codingBattle.update({
-        where: { id: battle.id },
-        data: { status: BattleStatus.STARTED, startedAt: new Date() },
+    const participant = battle.participants.find((p) => p.userId === targetUserId);
+    if (!participant) throw new ApiError("Participant not found in this lobby", 404);
+    if (participant.team === targetTeam) return participant;
+
+    const teamCap = Math.ceil((battle.maxParticipants || 2) / 2);
+    const destCount = battle.participants.filter((p) => p.team === targetTeam).length;
+    if (destCount >= teamCap) {
+      throw new ApiError(`Team ${targetTeam} is already at capacity (${teamCap})`, 400);
+    }
+
+    return tx.battleParticipant.update({
+      where: { id: participant.id },
+      data: { team: targetTeam, isReady: false },
+    });
+  });
+
+  emitBattleUpdate(battleId, "battle:updated", { action: "moved", targetUserId, targetTeam });
+  return result;
+}
+
+export async function swapParticipants(
+  battleId: string,
+  actorUserId: string,
+  userAId: string,
+  userBId: string
+) {
+  if (userAId === userBId) throw new ApiError("Cannot swap a participant with themselves", 400);
+  await prisma.$transaction(async (tx) => {
+    const battle = await tx.codingBattle.findUnique({
+      where: { id: battleId },
+      include: { participants: true },
+    });
+    if (!battle) throw new ApiError("Battle not found", 404);
+    if (battle.creatorId !== actorUserId) {
+      throw new ApiError("Only the battle leader can swap participants", 403);
+    }
+    if (battle.status !== BattleStatus.WAITING) {
+      throw new ApiError("Teams cannot be modified after the battle starts", 400);
+    }
+
+    const pA = battle.participants.find((p) => p.userId === userAId);
+    const pB = battle.participants.find((p) => p.userId === userBId);
+    if (!pA || !pB) throw new ApiError("Both participants must belong to this battle", 404);
+
+    await tx.battleParticipant.update({
+      where: { id: pA.id },
+      data: { team: pB.team, isReady: false },
+    });
+    await tx.battleParticipant.update({
+      where: { id: pB.id },
+      data: { team: pA.team, isReady: false },
+    });
+  });
+
+  emitBattleUpdate(battleId, "battle:updated", { action: "swapped", userAId, userBId });
+  return { swapped: true };
+}
+
+export async function removeParticipant(battleId: string, actorUserId: string, targetUserId: string) {
+  const battle = await prisma.codingBattle.findUnique({
+    where: { id: battleId },
+    select: { id: true, creatorId: true, status: true },
+  });
+  if (!battle) throw new ApiError("Battle not found", 404);
+  if (battle.creatorId !== actorUserId) {
+    throw new ApiError("Only the battle leader can remove participants", 403);
+  }
+  if (battle.status !== BattleStatus.WAITING) {
+    throw new ApiError("Cannot remove participants after battle starts", 400);
+  }
+  if (targetUserId === actorUserId) {
+    throw new ApiError("Leader cannot remove themselves; use Leave or Cancel Battle", 400);
+  }
+  await prisma.battleParticipant.deleteMany({ where: { battleId, userId: targetUserId } });
+  emitBattleUpdate(battleId, "battle:updated", { action: "removed", targetUserId });
+  return { removed: true };
+}
+
+export async function cancelBattle(battleId: string, actorUserId: string) {
+  const battle = await prisma.codingBattle.findUnique({
+    where: { id: battleId },
+    select: { id: true, creatorId: true, status: true },
+  });
+  if (!battle) throw new ApiError("Battle not found", 404);
+  if (battle.creatorId !== actorUserId) {
+    throw new ApiError("Only the battle leader can cancel the lobby", 403);
+  }
+  if (battle.status !== BattleStatus.WAITING) {
+    throw new ApiError("Only waiting lobbies can be cancelled", 400);
+  }
+  const updated = await prisma.codingBattle.update({
+    where: { id: battleId },
+    data: { status: BattleStatus.CANCELLED, endedAt: new Date() },
+  });
+  emitBattleUpdate(battleId, "battle:updated", { action: "cancelled" });
+  return updated;
+}
+
+export async function startBattle(battleId: string, actorUserId: string) {
+  const started = await prisma.$transaction(async (tx) => {
+    const battle = await tx.codingBattle.findUnique({
+      where: { id: battleId },
+      include: { participants: true, battleQuestions: true },
+    });
+    if (!battle) throw new ApiError("Battle not found", 404);
+    if (battle.creatorId !== actorUserId) {
+      throw new ApiError("Only the battle leader can start the battle", 403);
+    }
+    if (battle.status !== BattleStatus.WAITING) {
+      throw new ApiError("Battle has already started or ended", 400);
+    }
+
+    const maxParticipants = Math.max(2, battle.maxParticipants || 2);
+    if (battle.participants.length < maxParticipants) {
+      throw new ApiError(`Both teams must be full (${battle.participants.length}/${maxParticipants}) before starting`, 400);
+    }
+    const notReady = battle.participants.filter((p) => !p.isReady);
+    if (notReady.length > 0) {
+      throw new ApiError("All participants must be ready before starting", 400);
+    }
+
+    // Select approved questions from Question bank (fallback to Problem if none)
+    const diffFilter = battle.difficulty && battle.difficulty !== "MIXED" ? { difficulty: battle.difficulty as any } : {};
+    let questions = await tx.question.findMany({
+      where: { isApproved: true, isPublished: true, ...diffFilter },
+      select: { id: true, maxMarks: true, difficulty: true },
+      take: 3,
+    });
+    if (questions.length === 0) {
+      questions = await tx.question.findMany({
+        where: { isApproved: true, isPublished: true },
+        select: { id: true, maxMarks: true, difficulty: true },
+        take: 3,
       });
     }
 
-    return { battleId: battle.id, battleTitle: battle.title, invitationCode: battle.invitationCode };
+    const now = new Date();
+    const totalMs = (battle.timeLimitMinutes || 30) * 60_000;
+    const perQuestionMs = questions.length > 0 ? Math.floor(totalMs / questions.length) : totalMs;
+
+    if (battle.battleQuestions.length === 0 && questions.length > 0) {
+      await tx.battleQuestion.createMany({
+        data: questions.map((q, idx) => ({
+          battleId,
+          questionId: q.id,
+          orderIndex: idx,
+          difficulty: q.difficulty || "MEDIUM",
+          durationMinutes: Math.max(1, Math.floor(perQuestionMs / 60_000)),
+          startedAt: new Date(now.getTime() + idx * perQuestionMs),
+        })),
+      });
+    }
+
+    return tx.codingBattle.update({
+      where: { id: battleId },
+      data: { status: BattleStatus.STARTED, startedAt: now },
+    });
   });
+
+  emitBattleUpdate(battleId, "battle:started", { startedAt: started.startedAt });
+  return started;
+}
+
+export async function getBattleQuestions(battleId: string, userId: string) {
+  const battle = await prisma.codingBattle.findUnique({
+    where: { id: battleId },
+    include: {
+      participants: { where: { userId }, select: { id: true, team: true } },
+      battleQuestions: {
+        include: {
+          question: {
+            select: {
+              id: true,
+              title: true,
+              description: true,
+              inputFormat: true,
+              outputFormat: true,
+              constraints: true,
+              difficulty: true,
+              maxMarks: true,
+              supportedLanguages: true,
+              starterCode: true,
+              testCases: {
+                where: { isHidden: false },
+                select: { id: true, input: true, expectedOutput: true, isSample: true },
+              },
+            },
+          },
+        },
+        orderBy: { orderIndex: "asc" },
+      },
+    },
+  });
+  if (!battle) throw new ApiError("Battle not found", 404);
+  if (battle.participants.length === 0 && battle.creatorId !== userId) {
+    throw new ApiError("Not a participant in this battle", 403);
+  }
+
+  const now = Date.now();
+  const team = battle.participants[0]?.team || "A";
+  // Deterministic team-specific order so opposing teams receive identical question sets in different order
+  const ordered =
+    team === "B" && battle.battleQuestions.length > 1
+      ? [...battle.battleQuestions].reverse()
+      : battle.battleQuestions;
+
+  const questions = ordered.map((bq, idx) => {
+    const startMs = bq.startedAt ? new Date(bq.startedAt).getTime() : now;
+    const endMs = startMs + (bq.durationMinutes || 10) * 60_000;
+    return {
+      id: bq.id,
+      questionId: bq.questionId,
+      orderIndex: idx,
+      title: bq.question.title,
+      description: bq.question.description,
+      inputFormat: bq.question.inputFormat,
+      outputFormat: bq.question.outputFormat,
+      constraints: bq.question.constraints,
+      difficulty: bq.question.difficulty,
+      maxMarks: bq.question.maxMarks,
+      supportedLanguages: bq.question.supportedLanguages,
+      starterCode: bq.question.starterCode,
+      examples: bq.question.testCases,
+      startsAt: bq.startedAt,
+      endsAt: new Date(endMs).toISOString(),
+      isCurrent: now >= startMs && now <= endMs,
+    };
+  });
+
+  const battleEndsAt = battle.startedAt
+    ? new Date(new Date(battle.startedAt).getTime() + (battle.timeLimitMinutes || 30) * 60_000).toISOString()
+    : null;
+
+  return { questions, battleEndsAt };
+}
+
+export async function getBattleScoreboard(battleId: string) {
+  const battle = await prisma.codingBattle.findUnique({
+    where: { id: battleId },
+    include: {
+      participants: {
+        include: { user: { select: { id: true, fullName: true, registrationNumber: true } } },
+        orderBy: [{ score: "desc" }, { totalPenalty: "asc" }],
+      },
+    },
+  });
+  if (!battle) throw new ApiError("Battle not found", 404);
+  const teamAScore = battle.participants.filter((p) => p.team === "A").reduce((s, p) => s + p.score, 0);
+  const teamBScore = battle.participants.filter((p) => p.team === "B").reduce((s, p) => s + p.score, 0);
+  return {
+    battleId: battle.id,
+    status: battle.status,
+    teamAScore,
+    teamBScore,
+    participants: battle.participants,
+  };
 }
 
 export async function getActiveBattles(userId: string) {
-  const battles = await prisma.codingBattle.findMany({
+  return prisma.codingBattle.findMany({
     where: {
       status: { in: [BattleStatus.WAITING, BattleStatus.STARTED] },
       OR: [{ creatorId: userId }, { participants: { some: { userId } } }],
@@ -135,43 +506,6 @@ export async function getActiveBattles(userId: string) {
       _count: { select: { participants: true } },
     },
     orderBy: { updatedAt: "desc" },
-  });
-  return battles;
-}
-
-export async function joinBattle(battleId: string, userId: string) {
-  const battle = await prisma.codingBattle.findUnique({
-    where: { id: battleId },
-    include: { participants: true },
-  });
-  if (!battle) throw new ApiError("Battle not found", 404);
-  if (battle.status !== BattleStatus.WAITING) {
-    throw new ApiError("Battle is not open for joining", 400);
-  }
-  if (battle.creatorId === userId) {
-    throw new ApiError("Creator cannot join their own battle as participant", 400);
-  }
-
-  const existing = battle.participants.find((p) => p.userId === userId);
-  if (existing) throw new ApiError("Already joined this battle", 409);
-
-  if (battle.participants.length >= (battle.maxParticipants || 2)) {
-    throw new ApiError("Battle is full", 400);
-  }
-
-  return prisma.$transaction(async (tx) => {
-    const participant = await tx.battleParticipant.create({
-      data: { battleId, userId, score: 0, problemsSolved: 0, totalPenalty: 0 },
-    });
-
-    if (battle.participants.length + 1 >= (battle.maxParticipants || 2)) {
-      await tx.codingBattle.update({
-        where: { id: battleId },
-        data: { status: BattleStatus.STARTED, startedAt: new Date() },
-      });
-    }
-
-    return participant;
   });
 }
 
@@ -191,6 +525,7 @@ export async function leaveBattle(battleId: string, userId: string) {
     });
   }
 
+  emitBattleUpdate(battleId, "battle:updated", { action: "left", userId });
   return { message: "Left battle" };
 }
 
@@ -200,7 +535,6 @@ export async function submitBattleSolution(
   problemId: string,
   language: string,
   code: string,
-  stdin?: string,
 ) {
   const battle = await prisma.codingBattle.findUnique({
     where: { id: battleId },
@@ -219,7 +553,7 @@ export async function submitBattleSolution(
   const submission = await prisma.submission.create({
     data: {
       userId,
-      problemId,
+      questionId: problemId,
       language: language as any,
       code,
       status: "QUEUED",
@@ -264,7 +598,6 @@ export async function completeBattle(battleId: string, results: { userId: string
     });
 
     if (results.length === 2 && winnerId) {
-      const loserId = results.find((r) => r.userId !== winnerId)!.userId;
       const playerAScore = winnerId === results[0].userId ? 1 : 0;
       await updateRatingAfterBattle(battleId, results[0].userId, results[1].userId, playerAScore, tx);
     }
@@ -318,7 +651,10 @@ export async function getBattle(battleId: string) {
       creator: { select: { id: true, fullName: true, registrationNumber: true } },
       opponent: { select: { id: true, fullName: true, registrationNumber: true } },
       winner: { select: { id: true, fullName: true, registrationNumber: true } },
-      participants: { include: { user: { select: { id: true, fullName: true, registrationNumber: true, section: true } } } },
+      participants: {
+        include: { user: { select: { id: true, fullName: true, registrationNumber: true, section: true } } },
+        orderBy: { joinedAt: "asc" },
+      },
       problem: { select: { id: true, title: true, slug: true, difficulty: true } },
     },
   });
@@ -349,7 +685,6 @@ export async function createMatchmakingQueue(data: {
   });
 
   await addBattleJob({ type: "matchmaking", userId, battleType: data.battleType, queueId: queue.id });
-
   return queue;
 }
 
@@ -361,40 +696,24 @@ export async function cancelMatchmaking(userId: string) {
   return { message: "Matchmaking cancelled" };
 }
 
-/**
- * Skill-based matchmaking: find an opponent with similar Elo within tolerance.
- * Tolerance widens the longer a user has been waiting.
- */
 export async function findMatch(userId: string, battleType: BattleType) {
   const userRating = await getOrCreateUserRating(userId);
   const now = Date.now();
-
   const queues = await prisma.matchmakingQueue.findMany({
-    where: {
-      battleType,
-      status: MatchmakingStatus.QUEUED,
-      userId: { not: userId },
-    },
+    where: { battleType, status: MatchmakingStatus.QUEUED, userId: { not: userId } },
     include: { user: true },
   });
-
   if (queues.length === 0) return null;
-
-  // Sort by Elo proximity, then by wait time
   queues.sort((a, b) => {
     const aDiff = Math.abs(a.currentElo! - userRating.currentRating);
     const bDiff = Math.abs(b.currentElo! - userRating.currentRating);
     if (aDiff !== bDiff) return aDiff - bDiff;
     return a.joinedAt.getTime() - b.joinedAt.getTime();
   });
-
   const best = queues[0];
   const eloDiff = Math.abs(best.currentElo! - userRating.currentRating);
   const waitMinutes = (now - best.joinedAt.getTime()) / 60000;
-  const tolerance = 300 + waitMinutes * 50; // widen tolerance over time
-
-  if (eloDiff > tolerance) return null;
-
+  if (eloDiff > 300 + waitMinutes * 50) return null;
   return { opponent: best.user, queueId: best.id, eloDiff };
 }
 

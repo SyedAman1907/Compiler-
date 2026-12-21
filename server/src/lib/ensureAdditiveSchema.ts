@@ -308,6 +308,7 @@ export async function ensureAdditiveSchema(): Promise<void> {
     // --- Coding Battle difficulty & participant readiness ---
     `ALTER TABLE "CodingBattle" ADD COLUMN IF NOT EXISTS "difficulty" TEXT`,
     `ALTER TABLE "BattleParticipant" ADD COLUMN IF NOT EXISTS "isReady" BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE "BattleParticipant" ADD COLUMN IF NOT EXISTS "team" TEXT NOT NULL DEFAULT 'A'`,
   ];
 
   for (const sql of statements) {

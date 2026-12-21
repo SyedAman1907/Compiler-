@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { api } from "@/services/api";
 import { useAuthStore } from "@/stores/authStore";
+import { getSocket } from "@/services/socket";
 import { toast } from "sonner";
 import {
   Clock,
@@ -83,6 +84,27 @@ export function BattleWorkspace() {
     refetchInterval: 3000,
   });
   const battle = battleQuery.data;
+
+  // Real-time Socket.IO room synchronization for lobby join/leave/ready/team updates
+  useEffect(() => {
+    const token = useAuthStore.getState().token;
+    if (!battleId || !token) return;
+    const sock = getSocket(token);
+    sock.emit("join:battle", battleId);
+    const onUpdate = (ev: any) => {
+      if (ev?.battleId && ev.battleId !== battleId) return;
+      void queryClient.invalidateQueries({ queryKey: ["battle", battleId] });
+      void queryClient.invalidateQueries({ queryKey: ["battle-questions", battleId] });
+      void queryClient.invalidateQueries({ queryKey: ["battle-scoreboard", battleId] });
+    };
+    sock.on("battle:updated", onUpdate);
+    sock.on("battle:started", onUpdate);
+    return () => {
+      sock.off("battle:updated", onUpdate);
+      sock.off("battle:started", onUpdate);
+      sock.emit("leave:battle", battleId);
+    };
+  }, [battleId, queryClient]);
 
   const status: string = battle?.status || "WAITING";
   const isLive = status === "STARTED";
@@ -201,11 +223,49 @@ export function BattleWorkspace() {
     },
   });
 
+  const moveMutation = useMutation({
+    mutationFn: async (vars: { userId: string; team: "A" | "B" }) => {
+      await api.post(`/battles/${battleId}/move`, vars);
+    },
+    onSuccess: () => {
+      toast.success("Team updated (affected readiness reset)");
+      void queryClient.invalidateQueries({ queryKey: ["battle", battleId] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Failed to move participant"),
+  });
+
+  const removeMutation = useMutation({
+    mutationFn: async (targetUserId: string) => {
+      await api.post(`/battles/${battleId}/remove`, { userId: targetUserId });
+    },
+    onSuccess: () => {
+      toast.success("Participant removed");
+      void queryClient.invalidateQueries({ queryKey: ["battle", battleId] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Failed to remove participant"),
+  });
+
+  const cancelMutation = useMutation({
+    mutationFn: async () => {
+      await api.post(`/battles/${battleId}/cancel`);
+    },
+    onSuccess: () => {
+      toast.success("Battle lobby cancelled");
+      navigate("/student/battles");
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Failed to cancel lobby"),
+  });
+
   // ---- Derived -----------------------------------------------------------------
   const participants: any[] = battle?.participants || [];
+  const maxParticipants = Math.max(2, battle?.maxParticipants || 2);
+  const teamCap = Math.ceil(maxParticipants / 2);
+  const teamA = participants.filter((p) => (p.team || "A") === "A");
+  const teamB = participants.filter((p) => p.team === "B");
   const myParticipant = participants.find((p) => p.userId === user?.id);
   const isCaptain = battle?.creatorId === user?.id;
-  const allReady = participants.length >= 2 && participants.every((p) => p.isReady);
+  const isFull = participants.length >= maxParticipants;
+  const allReady = isFull && participants.every((p) => p.isReady);
   const notReadyNames = participants.filter((p) => !p.isReady).map((p) => p.user?.fullName || "Unknown");
   const battleSecondsRemaining = useCountdown(
     isLive ? new Date(battle?.startedAt || Date.now()).getTime() + (battle?.timeLimitMinutes || 30) * 60000 : null
@@ -267,62 +327,129 @@ export function BattleWorkspace() {
             <CardContent className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Team Code (Invitation)
+                  Team Code (Shared Battle Invitation)
                 </p>
-                <p className="font-mono text-lg font-bold tracking-widest">{battle.invitationCode}</p>
+                <p data-testid="battle-invitation-code" className="font-mono text-lg font-bold tracking-widest">{battle.invitationCode}</p>
               </div>
-              <Button variant="outline" size="sm" onClick={copyCode}>
-                {copied ? <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" /> : <Copy className="h-3.5 w-3.5 mr-1.5" />}
-                {copied ? "Copied" : "Copy Code"}
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="sm" onClick={copyCode}>
+                  {copied ? <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" /> : <Copy className="h-3.5 w-3.5 mr-1.5" />}
+                  {copied ? "Copied" : "Copy Code"}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const shareText = `Join my RGMCSE Coding Battle (${battle.title}) using code: ${battle.invitationCode}`;
+                    void navigator.clipboard.writeText(shareText);
+                    toast.success("Invitation message copied");
+                  }}
+                >
+                  Share Invitation
+                </Button>
+              </div>
             </CardContent>
           </Card>
         )}
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm flex items-center gap-2">
-              <Users className="h-4 w-4" /> Lobby
-              <Badge variant="outline">
-                {participants.length}/{battle.maxParticipants || "∞"}
-              </Badge>
+            <CardTitle className="text-sm flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2">
+                <Users className="h-4 w-4" /> Lobby ({battle.difficulty || "MEDIUM"})
+                <Badge variant="outline">
+                  {participants.length}/{maxParticipants}
+                </Badge>
+                <span className="text-xs font-normal text-muted-foreground">
+                  • {Math.max(0, maxParticipants - participants.length)} slot(s) open
+                </span>
+              </span>
+              {isCaptain && (
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  className="h-7 text-xs"
+                  disabled={cancelMutation.isPending}
+                  onClick={() => cancelMutation.mutate()}
+                >
+                  Cancel Lobby
+                </Button>
+              )}
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
-            {participants.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                Waiting for the first participant to join. Share the invitation code.
-              </p>
-            ) : (
-              <ul className="divide-y divide-border">
-                {participants.map((p: any, idx: number) => (
-                  <li key={p.userId || idx} className="flex items-center justify-between py-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-sm font-medium truncate">
-                        {p.user?.fullName || "Unknown"}
-                      </span>
-                      <span className="text-xs text-muted-foreground font-mono">
-                        {p.user?.registrationNumber || ""}
-                      </span>
-                      {p.userId === battle.creatorId && (
-                        <Badge variant="secondary" className="text-[10px]">
-                          Captain
-                        </Badge>
-                      )}
-                    </div>
-                    {p.isReady ? (
-                      <Badge variant="success" className="gap-1">
-                        <CheckCircle2 className="h-3 w-3" /> Ready
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="gap-1 text-muted-foreground">
-                        <Circle className="h-3 w-3" /> Not ready
-                      </Badge>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {([
+                { key: "A" as const, title: "Team A", members: teamA },
+                { key: "B" as const, title: "Team B", members: teamB },
+              ]).map((t) => (
+                <div key={t.key} className="rounded-lg border border-border p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold uppercase tracking-wider">{t.title}</span>
+                    <Badge variant="outline" className="text-[11px]">
+                      {t.members.length}/{teamCap}
+                    </Badge>
+                  </div>
+                  {t.members.length === 0 ? (
+                    <p className="text-xs text-muted-foreground py-2">Waiting for players...</p>
+                  ) : (
+                    <ul className="divide-y divide-border">
+                      {t.members.map((p: any) => (
+                        <li key={p.userId} className="flex items-center justify-between gap-2 py-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-semibold truncate">{p.user?.fullName || "Unknown"}</span>
+                              {p.userId === battle.creatorId && (
+                                <Badge variant="secondary" className="text-[10px]">Leader</Badge>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-muted-foreground font-mono">
+                              {p.user?.registrationNumber || ""}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {p.isReady ? (
+                              <Badge variant="success" className="text-[10px] gap-1">
+                                <CheckCircle2 className="h-3 w-3" /> Ready
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-[10px] text-muted-foreground">
+                                Not ready
+                              </Badge>
+                            )}
+                            {isCaptain && (
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  className="h-6 px-1.5 text-[10px]"
+                                  disabled={moveMutation.isPending}
+                                  onClick={() => moveMutation.mutate({ userId: p.userId, team: t.key === "A" ? "B" : "A" })}
+                                  title={`Move to Team ${t.key === "A" ? "B" : "A"}`}
+                                >
+                                  →{t.key === "A" ? "B" : "A"}
+                                </Button>
+                                {p.userId !== battle.creatorId && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-6 px-1.5 text-[10px] text-destructive"
+                                    disabled={removeMutation.isPending}
+                                    onClick={() => removeMutation.mutate(p.userId)}
+                                  >
+                                    ×
+                                  </Button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
 
             <Separator />
 
@@ -341,7 +468,7 @@ export function BattleWorkspace() {
                   size="sm"
                   disabled={!allReady || startMutation.isPending}
                   onClick={() => startMutation.mutate()}
-                  title={allReady ? "Start the battle" : "All participants must be ready first"}
+                  title={allReady ? "Start the battle" : "Both teams must be full and all participants ready"}
                 >
                   <Play className="h-3.5 w-3.5 mr-1.5" />
                   {startMutation.isPending ? "Starting..." : "Start Battle"}
@@ -349,17 +476,13 @@ export function BattleWorkspace() {
               ) : (
                 <p className="text-xs text-muted-foreground">
                   {allReady
-                    ? "Everyone is ready — the captain can start the battle."
+                    ? "Everyone is ready — the leader can start the battle."
+                    : !isFull
+                    ? `Waiting for ${maxParticipants - participants.length} more participant(s)...`
                     : `Waiting for: ${notReadyNames.join(", ") || "participants"}`}
                 </p>
               )}
             </div>
-
-            {isCaptain && participants.length < 2 && (
-              <p className="text-xs text-muted-foreground">
-                At least 2 participants are required before the battle can start.
-              </p>
-            )}
           </CardContent>
         </Card>
       </div>

@@ -371,7 +371,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       registrationNumber: user.registrationNumber || activeLabPart.registrationNumber,
       antiCheatingEnabled: true,
       maxViolations: thresholds.maxLabViolations,
-      requireFullscreen: false,
+      requireFullscreen: true,
       allowClipboard: false,
       showWatermark: true,
       allowAi: false,

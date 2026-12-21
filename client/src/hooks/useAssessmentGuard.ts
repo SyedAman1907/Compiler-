@@ -79,15 +79,21 @@ export function useAssessmentGuard({
   useEffect(() => {
     if (policy) {
       const vc = policy.violationCount || 0;
-      const maxV = policy.maxViolations || 1;
+      const maxV = policy.maxViolations || 3;
       setViolationCount(vc);
       setIsSuspended(Boolean(policy.isSuspended));
       if (policy.compilerAccessStatus === "SUSPENDED") {
         setViolationBanner("COMPILER ACCESS SUSPENDED — Your violation has been approved (24h).");
       } else if (policy.isSuspended) {
-        setViolationBanner("ANTI-CHEATING VIOLATION DETECTED — Temporarily locked pending review.");
-      } else if (policy.lastViolation?.reviewStatus === "DISMISSED") {
-        setViolationBanner("VIOLATION DENIED — Your compiler access has been restored.");
+        setViolationBanner(`ANTI-CHEATING VIOLATION DETECTED (${vc}/${maxV}) — Temporarily locked pending review.`);
+      } else if (vc > 0 && vc < maxV) {
+        setViolationBanner(
+          vc === maxV - 1
+            ? `FINAL WARNING (${vc}/${maxV}) — Next violation will temporarily lock execution.`
+            : `WARNING (${vc}/${maxV}) — Stay in fullscreen and do not switch tabs.`
+        );
+      } else {
+        setViolationBanner(null);
       }
     }
   }, [policy]);

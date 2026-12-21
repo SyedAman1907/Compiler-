@@ -52,45 +52,58 @@ export async function getStudentStats(userId: string): Promise<StudentStats> {
     where: { userId, status: SubmissionStatus.ACCEPTED },
   });
 
-  // 3. UNIQUE problems solved - COUNT(DISTINCT problemId) for ACCEPTED submissions
-  const uniqueProblems = await prisma.submission.groupBy({
-    by: ["problemId"],
+  // 3. UNIQUE problems solved - distinct canonical target (problemId or questionId) for ACCEPTED submissions
+  const acceptedTargets = await prisma.submission.findMany({
     where: {
       userId,
       status: SubmissionStatus.ACCEPTED,
-      problemId: { not: null },
+      OR: [{ problemId: { not: null } }, { questionId: { not: null } }],
     },
-    _count: { problemId: true },
-  });
-  const problemsSolved = uniqueProblems.length;
-
-  // 4. Difficulty breakdown - count unique problems per difficulty
-  // Join with Problem to get difficulty
-  const difficultyBreakdown = await prisma.submission.groupBy({
-    by: ["problemId"],
-    where: {
-      userId,
-      status: SubmissionStatus.ACCEPTED,
-      problemId: { not: null },
-    },
+    select: { problemId: true, questionId: true },
   });
 
-  // Fetch problem difficulties for the solved problem IDs
-  const solvedProblemIds = difficultyBreakdown.map((d) => d.problemId).filter(Boolean);
-  const problemsWithDifficulty = await prisma.problem.findMany({
-    where: { id: { in: solvedProblemIds as string[] } },
-    select: { id: true, difficulty: true },
-  });
-  const difficultyMap = new Map(problemsWithDifficulty.map((p) => [p.id, p.difficulty]));
+  const uniqueProblemIds = new Set<string>();
+  const uniqueQuestionIds = new Set<string>();
+  const canonicalSolved = new Set<string>();
+  for (const row of acceptedTargets) {
+    if (row.problemId) {
+      uniqueProblemIds.add(row.problemId);
+      canonicalSolved.add(`p:${row.problemId}`);
+    } else if (row.questionId) {
+      uniqueQuestionIds.add(row.questionId);
+      canonicalSolved.add(`q:${row.questionId}`);
+    }
+  }
+  const problemsSolved = canonicalSolved.size;
+
+  // 4. Difficulty breakdown - count unique solved problems/questions per difficulty
+  const [problemsWithDifficulty, questionsWithDifficulty] = await Promise.all([
+    uniqueProblemIds.size > 0
+      ? prisma.problem.findMany({
+          where: { id: { in: Array.from(uniqueProblemIds) } },
+          select: { id: true, difficulty: true },
+        })
+      : Promise.resolve([]),
+    uniqueQuestionIds.size > 0
+      ? prisma.question.findMany({
+          where: { id: { in: Array.from(uniqueQuestionIds) } },
+          select: { id: true, difficulty: true },
+        })
+      : Promise.resolve([]),
+  ]);
 
   let easySolved = 0;
   let mediumSolved = 0;
   let hardSolved = 0;
-  for (const { problemId } of difficultyBreakdown) {
-    const diff = difficultyMap.get(problemId as string);
-    if (diff === "EASY") easySolved++;
-    else if (diff === "MEDIUM") mediumSolved++;
-    else if (diff === "HARD") hardSolved++;
+  for (const p of problemsWithDifficulty) {
+    if (p.difficulty === "EASY") easySolved++;
+    else if (p.difficulty === "MEDIUM") mediumSolved++;
+    else if (p.difficulty === "HARD") hardSolved++;
+  }
+  for (const q of questionsWithDifficulty) {
+    if (q.difficulty === "EASY") easySolved++;
+    else if (q.difficulty === "MEDIUM") mediumSolved++;
+    else if (q.difficulty === "HARD") hardSolved++;
   }
 
   // 5. Practice problems solved (unique)
@@ -180,17 +193,21 @@ export async function reconcileStudentSolvedProblems(userId: string): Promise<{
 
   const previous = user.studentProfile.problemsSolved;
 
-  // Compute actual unique solved problems
-  const uniqueProblems = await prisma.submission.groupBy({
-    by: ["problemId"],
+  // Compute actual unique solved problems (canonical problemId or questionId)
+  const acceptedRows = await prisma.submission.findMany({
     where: {
       userId,
       status: SubmissionStatus.ACCEPTED,
-      problemId: { not: null },
+      OR: [{ problemId: { not: null } }, { questionId: { not: null } }],
     },
-    _count: { problemId: true },
+    select: { problemId: true, questionId: true },
   });
-  const current = uniqueProblems.length;
+  const canonical = new Set<string>();
+  for (const r of acceptedRows) {
+    if (r.problemId) canonical.add(`p:${r.problemId}`);
+    else if (r.questionId) canonical.add(`q:${r.questionId}`);
+  }
+  const current = canonical.size;
 
   if (previous === current) {
     return { updated: false, previous, current };

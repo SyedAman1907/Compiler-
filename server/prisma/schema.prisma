@@ -1015,6 +1015,7 @@ model BattleParticipant {
   joinedAt       DateTime @default(now())
   isWinner       Boolean  @default(false)
   isReady        Boolean  @default(false)
+  team           String   @default("A")
 
   battle CodingBattle @relation(fields: [battleId], references: [id], onDelete: Cascade)
   user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)

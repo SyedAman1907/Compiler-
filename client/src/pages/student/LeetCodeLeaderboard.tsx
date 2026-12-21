@@ -27,6 +27,9 @@ function syncIssue(entry: any): SyncIssue | null {
 
 export function LeetCodeLeaderboard() {
   const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [sectionFilter, setSectionFilter] = useState("");
+  const [groupFilter, setGroupFilter] = useState("");
 
   const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ["leetcode-leaderboard", page],
@@ -54,8 +57,22 @@ export function LeetCodeLeaderboard() {
     );
   }
 
-  const ranked: any[] = data.ranked || [];
-  const unranked: any[] = data.unranked || [];
+  const rankedRaw: any[] = data.ranked || [];
+  const unrankedRaw: any[] = data.unranked || [];
+  const matchesFilter = (e: any) => {
+    const q = search.trim().toLowerCase();
+    if (q) {
+      const hay = `${e.studentName || ""} ${e.registrationNumber || ""} ${e.leetcodeUsername || ""}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    if (sectionFilter && String(e.section || "") !== sectionFilter) return false;
+    if (groupFilter && String(e.group || "") !== groupFilter) return false;
+    return true;
+  };
+  const ranked = rankedRaw.filter(matchesFilter);
+  const unranked = unrankedRaw.filter(matchesFilter);
+  const availableSections = Array.from(new Set([...rankedRaw, ...unrankedRaw].map((e) => e.section).filter(Boolean))).sort();
+  const availableGroups = Array.from(new Set([...rankedRaw, ...unrankedRaw].map((e) => e.group).filter(Boolean))).sort();
   const viewerPosition = data.viewerPosition || null;
   const scoring = data.scoring || { easy: 1, medium: 3, hard: 5 };
   const pagination = data.pagination || { page: 1, limit: PAGE_SIZE, totalPages: 1, linkedCount: 0, unlinkedCount: 0 };
@@ -100,6 +117,39 @@ export function LeetCodeLeaderboard() {
           </div>
         )}
 
+        {/* Search, Filters & Refresh */}
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search name, reg no, or LeetCode..."
+            className="h-9 rounded-md border border-border bg-background px-3 text-xs flex-1 min-w-[200px]"
+          />
+          <select
+            value={sectionFilter}
+            onChange={(e) => setSectionFilter(e.target.value)}
+            className="h-9 rounded-md border border-border bg-background px-2.5 text-xs"
+          >
+            <option value="">All Sections</option>
+            {availableSections.map((sec) => (
+              <option key={sec} value={sec}>{sec}</option>
+            ))}
+          </select>
+          <select
+            value={groupFilter}
+            onChange={(e) => setGroupFilter(e.target.value)}
+            className="h-9 rounded-md border border-border bg-background px-2.5 text-xs"
+          >
+            <option value="">All Groups</option>
+            {availableGroups.map((g) => (
+              <option key={g} value={g}>{g}</option>
+            ))}
+          </select>
+          <Button size="sm" variant="outline" onClick={() => refetch()} disabled={isFetching}>
+            {isFetching ? "Refreshing..." : "Refresh"}
+          </Button>
+        </div>
+
         {/* Ranked section */}
         <div className="space-y-6">
           <h2 className="text-lg font-semibold flex items-center gap-2">
@@ -109,6 +159,7 @@ export function LeetCodeLeaderboard() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead>S.No.</TableHead>
                 <TableHead>Rank</TableHead>
                 <TableHead>Registration No</TableHead>
                 <TableHead>Student Name</TableHead>
@@ -130,6 +181,7 @@ export function LeetCodeLeaderboard() {
                 const issue = syncIssue(entry);
                 return (
                   <TableRow key={entry.studentId || idx}>
+                    <TableCell className="font-mono text-xs text-muted-foreground">{(page - 1) * PAGE_SIZE + idx + 1}</TableCell>
                     <TableCell className="font-mono text-xs font-semibold">{entry.rank}</TableCell>
                     <TableCell className="font-mono text-xs">{entry.registrationNumber}</TableCell>
                     <TableCell className="text-sm">{entry.studentName}</TableCell>
@@ -210,6 +262,7 @@ export function LeetCodeLeaderboard() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead>S.No.</TableHead>
                 <TableHead>Registration No</TableHead>
                 <TableHead>Student Name</TableHead>
                 <TableHead>Section</TableHead>
@@ -219,8 +272,9 @@ export function LeetCodeLeaderboard() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {unranked.map((entry: any) => (
+              {unranked.map((entry: any, idx: number) => (
                 <TableRow key={entry.studentId}>
+                  <TableCell className="font-mono text-xs text-muted-foreground">{idx + 1}</TableCell>
                   <TableCell className="font-mono text-xs">{entry.registrationNumber}</TableCell>
                   <TableCell className="text-sm">{entry.studentName}</TableCell>
                   <TableCell className="text-sm">{entry.section}</TableCell>
