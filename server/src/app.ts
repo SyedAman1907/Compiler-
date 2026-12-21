@@ -175,11 +175,26 @@ export function createApp(): AppWithIO {
         buildTime = buildInfo.buildTime || buildTime;
       }
     } catch {}
-    // Runtime fallback: Railway injects RAILWAY_GIT_COMMIT at deploy time,
-    // which is the actual deployed source commit. Use it when the build-time
-    // capture was unavailable. Never use the stale manual COMMIT_SHA var.
-    if (commit === "unknown" && process.env.RAILWAY_GIT_COMMIT) {
-      commit = process.env.RAILWAY_GIT_COMMIT.trim();
+    // Runtime fallback: the deploy platform injects the actual source commit
+    // via an environment variable. Use it when build-time capture was
+    // unavailable. Never use the stale manual COMMIT_SHA var.
+    if (commit === "unknown") {
+      const runtimeCommitCandidates = [
+        "RAILWAY_GIT_COMMIT",
+        "RAILWAY_GIT_COMMIT_SHA",
+        "GIT_COMMIT",
+        "SOURCE_VERSION",
+        "RENDER_GIT_COMMIT",
+        "VERCEL_GIT_COMMIT",
+        "COMMIT",
+      ];
+      for (const name of runtimeCommitCandidates) {
+        const value = process.env[name];
+        if (value && value.trim()) {
+          commit = value.trim();
+          break;
+        }
+      }
     }
     res.json({
       service: "cynex-codearena-backend",

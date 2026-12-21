@@ -11,23 +11,37 @@ import { fileURLToPath } from "url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 try {
-  // Capture the ACTUAL deployment commit. Prefer Railway's injected
-  // RAILWAY_GIT_COMMIT (set by Railway at build/deploy time). Fall back to
-  // `git rev-parse HEAD` for local/CI builds where a .git checkout exists.
-  // Never fall back to a manually configured COMMIT_SHA env var — that is
-  // what caused the stale /api/version on production.
+  // Capture the ACTUAL deployment commit. Prefer the CI/deploy platform's
+  // injected commit variable, then `git rev-parse HEAD` for local/CI builds
+  // where a .git checkout exists. Never fall back to a manually configured
+  // COMMIT_SHA env var — that is what caused the stale /api/version on
+  // production.
+  const commitEnvCandidates = [
+    "RAILWAY_GIT_COMMIT",
+    "RAILWAY_GIT_COMMIT_SHA",
+    "GIT_COMMIT",
+    "SOURCE_VERSION",
+    "RENDER_GIT_COMMIT",
+    "VERCEL_GIT_COMMIT",
+    "COMMIT",
+  ];
   let commitSha = "unknown";
   let commitSource = "none";
-  try {
-    if (process.env.RAILWAY_GIT_COMMIT) {
-      commitSha = process.env.RAILWAY_GIT_COMMIT.trim();
-      commitSource = "RAILWAY_GIT_COMMIT";
-    } else {
+  for (const name of commitEnvCandidates) {
+    const value = process.env[name];
+    if (value && value.trim()) {
+      commitSha = value.trim();
+      commitSource = name;
+      break;
+    }
+  }
+  if (commitSha === "unknown") {
+    try {
       commitSha = execSync("git rev-parse HEAD", { encoding: "utf8" }).trim();
       commitSource = "git rev-parse HEAD";
+    } catch {
+      // git may not be available in all environments
     }
-  } catch {
-    // git may not be available in all environments
   }
   console.log(`[Build] Commit source: ${commitSource}`);
 
