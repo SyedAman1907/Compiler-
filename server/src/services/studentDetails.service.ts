@@ -33,13 +33,17 @@ export async function getStudentPublicDetails(
   const clean = decodeURIComponent(identifier || "").trim();
   if (!clean) throw new ApiError("Student identifier is required", 400);
 
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clean);
+
   const user = await prisma.user.findFirst({
-    where: {
-      OR: [
-        { id: clean },
-        { registrationNumber: { equals: clean, mode: "insensitive" } },
-      ],
-    },
+    where: isUuid
+      ? {
+          OR: [
+            { id: clean },
+            { registrationNumber: { equals: clean, mode: "insensitive" } },
+          ],
+        }
+      : { registrationNumber: { equals: clean, mode: "insensitive" } },
     select: {
       id: true,
       registrationNumber: true,
