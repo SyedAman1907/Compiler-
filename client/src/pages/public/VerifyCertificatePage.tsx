@@ -133,7 +133,7 @@ export function VerifyCertificatePage() {
               ref={iframeRef}
               title="Canonical Template 4 Certificate"
               src={pdfInlineUrl}
-              className="w-full h-[640px] rounded-lg border border-[#DFE4DE]"
+              className="w-full h-[820px] rounded-lg border border-[#DFE4DE]"
             />
           </div>
         )}

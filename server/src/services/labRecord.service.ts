@@ -24,8 +24,16 @@ const STORAGE_DIR =
   path.resolve(__dirname, "../../storage/lab-records");
 
 const BRANDING_DIR = path.resolve(__dirname, "../../assets/branding");
+const FONTS_DIR = path.resolve(__dirname, "../../assets/fonts");
 const RGMCET_LOGO_PATH = path.join(BRANDING_DIR, "rgmcet-logo.jpg");
 const CSE_LOGO_PATH = path.join(BRANDING_DIR, "cse-logo.png");
+const FONT_PATHS = {
+  playfairBold: path.join(FONTS_DIR, "PlayfairDisplay-Bold.ttf"),
+  libreBaskervilleBold: path.join(FONTS_DIR, "LibreBaskerville-Bold.ttf"),
+  sourceSerifRegular: path.join(FONTS_DIR, "SourceSerif4-Regular.ttf"),
+  sourceSerifBold: path.join(FONTS_DIR, "SourceSerif4-Bold.ttf"),
+  sourceSerifItalic: path.join(FONTS_DIR, "SourceSerif4-Italic.ttf"),
+};
 
 const inflightPdfPromises = new Map<string, Promise<{ record: any; buffer: Buffer }>>();
 
@@ -103,9 +111,10 @@ function stripMarkdownToPlain(input: string): string {
 }
 
 const CERT_PALETTE = {
-  maroon: "#6B1D2F",
-  gold: "#B48A3E",
-  ivory: "#FCFBF7",
+  maroon: "#750D29",
+  gold: "#B68D40",
+  ivory: "#FFFCF3",
+  tableBg: "#FAF6EA",
   ink: "#1F2937",
   muted: "#4B5563",
 };
@@ -121,10 +130,87 @@ interface Template4CertificateInput {
   subjectCode: string;
   subjectName: string;
   academicYear: string;
+  completedPrograms: number;
+  totalPrograms: number;
+  completionPct: number;
+}
+
+interface CertFonts {
+  heading: string;
+  studentName: string;
+  body: string;
+  bodyBold: string;
+  bodyItalic: string;
+}
+
+function registerCertificateFonts(doc: any, available: Record<keyof typeof FONT_PATHS, boolean>): CertFonts {
+  const fonts: CertFonts = {
+    heading: "Times-Bold",
+    studentName: "Times-Bold",
+    body: "Times-Roman",
+    bodyBold: "Times-Bold",
+    bodyItalic: "Times-Italic",
+  };
+  try {
+    if (available.playfairBold) {
+      doc.registerFont("PlayfairBold", FONT_PATHS.playfairBold);
+      fonts.heading = "PlayfairBold";
+    }
+    if (available.libreBaskervilleBold) {
+      doc.registerFont("LibreBaskervilleBold", FONT_PATHS.libreBaskervilleBold);
+      fonts.studentName = "LibreBaskervilleBold";
+    }
+    if (available.sourceSerifRegular) {
+      doc.registerFont("SourceSerif", FONT_PATHS.sourceSerifRegular);
+      fonts.body = "SourceSerif";
+    }
+    if (available.sourceSerifBold) {
+      doc.registerFont("SourceSerifBold", FONT_PATHS.sourceSerifBold);
+      fonts.bodyBold = "SourceSerifBold";
+    }
+    if (available.sourceSerifItalic) {
+      doc.registerFont("SourceSerifItalic", FONT_PATHS.sourceSerifItalic);
+      fonts.bodyItalic = "SourceSerifItalic";
+    }
+  } catch (err: any) {
+    logger.warn("[LabRecordPDF] Font registration fallback to Times", { error: err?.message });
+  }
+  return fonts;
+}
+
+function drawGoldenLaurel(doc: any, cx: number, cy: number, direction: 1 | -1) {
+  doc.save();
+  doc.strokeColor(CERT_PALETTE.gold).fillColor(CERT_PALETTE.gold).lineWidth(1.1);
+  doc
+    .moveTo(cx, cy + 16)
+    .bezierCurveTo(cx + direction * 12, cy + 6, cx + direction * 14, cy - 6, cx + direction * 4, cy - 18)
+    .stroke();
+  const leafPts: Array<[number, number, number]> = [
+    [cx + direction * 4, cy + 10, direction * -25],
+    [cx + direction * 9, cy + 3, direction * -30],
+    [cx + direction * 10, cy - 5, direction * -20],
+    [cx + direction * 7, cy - 13, direction * -10],
+  ];
+  for (const [lx, ly, angle] of leafPts) {
+    doc.save();
+    doc.translate(lx, ly);
+    doc.rotate(angle);
+    doc.ellipse(0, 0, 5.2, 2.1).fill();
+    doc.restore();
+  }
+  doc.restore();
+}
+
+function drawCornerOrnament(doc: any, x: number, y: number, dx: 1 | -1, dy: 1 | -1) {
+  doc.save();
+  doc.strokeColor(CERT_PALETTE.gold).fillColor(CERT_PALETTE.gold).lineWidth(1);
+  doc.moveTo(x, y + dy * 14).lineTo(x, y).lineTo(x + dx * 14, y).stroke();
+  doc.circle(x + dx * 5, y + dy * 5, 2.2).fill();
+  doc.restore();
 }
 
 /**
- * Canonical Template 4 — Classic University A4 Landscape Bonafide Certificate.
+ * Canonical A4 Portrait (210 x 297 mm) Classic University Certificate Renderer.
  * Used identically for both Page 1 of the Laboratory Record PDF and the
  * standalone 1-page Certificate PDF.
  */
@@ -133,149 +219,203 @@ function renderTemplate4CertificatePage(
   cert: Template4CertificateInput,
   qrBuffer: Buffer,
   hasRgmcetLogo: boolean,
-  hasCseLogo: boolean
+  hasCseLogo: boolean,
+  fonts: CertFonts
 ) {
-  const { width, height } = doc.page; // A4 landscape: 841.89 x 595.28
+  const { width, height } = doc.page; // A4 portrait: 595.28 x 841.89
+  const prevBottom = doc.page.margins.bottom;
+  doc.page.margins.bottom = 0;
 
-  // Ivory background
-  doc.save();
-  doc.fillColor(CERT_PALETTE.ivory).rect(0, 0, width, height).fill();
+  try {
+    // Ivory background (#FFFCF3)
+    doc.save();
+    doc.fillColor(CERT_PALETTE.ivory).rect(0, 0, width, height).fill();
 
-  // Classic Maroon & Gold Double Border
-  doc.strokeColor(CERT_PALETTE.maroon).lineWidth(3).rect(22, 22, width - 44, height - 44).stroke();
-  doc.strokeColor(CERT_PALETTE.gold).lineWidth(1.2).rect(29, 29, width - 58, height - 58).stroke();
-  doc.strokeColor(CERT_PALETTE.maroon).lineWidth(0.5).rect(33, 33, width - 66, height - 66).stroke();
-  doc.restore();
+    // Maroon & Antique Gold Double Borders
+    doc.strokeColor(CERT_PALETTE.maroon).lineWidth(2.6).rect(22, 22, width - 44, height - 44).stroke();
+    doc.strokeColor(CERT_PALETTE.gold).lineWidth(1.2).rect(29, 29, width - 58, height - 58).stroke();
+    doc.strokeColor(CERT_PALETTE.maroon).lineWidth(0.5).rect(33, 33, width - 66, height - 66).stroke();
+    doc.restore();
 
-  // Original Institutional Logos (top-left RGMCET, top-right CSE)
-  if (hasRgmcetLogo) {
-    doc.image(RGMCET_LOGO_PATH, 54, 48, { fit: [68, 68] });
-  }
-  if (hasCseLogo) {
-    doc.image(CSE_LOGO_PATH, width - 124, 48, { fit: [70, 68] });
-  }
+    // Gold corner ornaments inside border
+    drawCornerOrnament(doc, 38, 38, 1, 1);
+    drawCornerOrnament(doc, width - 38, 38, -1, 1);
+    drawCornerOrnament(doc, 38, height - 38, 1, -1);
+    drawCornerOrnament(doc, width - 38, height - 38, -1, -1);
 
-  // Centered University & Department Header
-  doc.font("Times-Bold").fontSize(15).fillColor(CERT_PALETTE.maroon).text(
-    "RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY",
-    130,
-    50,
-    { width: width - 260, align: "center" }
-  );
-  doc.font("Times-Roman").fontSize(9.5).fillColor(CERT_PALETTE.muted).text(
-    "(AUTONOMOUS)  •  NANDYAL - 518501, ANDHRA PRADESH, INDIA",
-    130,
-    doc.y + 3,
-    { width: width - 260, align: "center" }
-  );
-  doc.font("Times-Bold").fontSize(11).fillColor(CERT_PALETTE.ink).text(
-    "DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING",
-    130,
-    doc.y + 4,
-    { width: width - 260, align: "center" }
-  );
+    // Original Institutional Logos (top-left RGMCET, top-right CSE)
+    if (hasRgmcetLogo) {
+      doc.image(RGMCET_LOGO_PATH, 48, 48, { fit: [60, 60] });
+    }
+    if (hasCseLogo) {
+      doc.image(CSE_LOGO_PATH, width - 110, 48, { fit: [62, 60] });
+    }
 
-  // Decorative Gold Rule
-  const ruleY = 128;
-  doc.save();
-  doc.strokeColor(CERT_PALETTE.gold).lineWidth(1.2).moveTo(110, ruleY).lineTo(width - 110, ruleY).stroke();
-  doc.restore();
-
-  // Large Serif Certificate Heading & Subtitle
-  doc.font("Times-Bold").fontSize(25).fillColor(CERT_PALETTE.maroon).text(
-    "BONAFIDE CERTIFICATE",
-    60,
-    144,
-    { width: width - 120, align: "center" }
-  );
-  doc.font("Times-Bold").fontSize(11.5).fillColor(CERT_PALETTE.gold).text(
-    "LABORATORY RECORD",
-    60,
-    176,
-    { width: width - 120, align: "center", characterSpacing: 2 }
-  );
-
-  // Certificate Body (explicit centered lines — avoids PDFKit continued+center overlap)
-  const deptName = cert.department || "Computer Science and Engineering";
-  const bodyX = 76;
-  const bodyW = width - 152;
-  doc.font("Times-Roman").fontSize(12).fillColor(CERT_PALETTE.ink).text(
-    "This is to certify that this is the bonafide laboratory record of practical work carried out by",
-    bodyX,
-    206,
-    { width: bodyW, align: "center" }
-  );
-  doc.font("Times-Bold").fontSize(16.5).fillColor(CERT_PALETTE.maroon).text(
-    cert.studentName || cert.registrationNumber,
-    bodyX,
-    230,
-    { width: bodyW, align: "center" }
-  );
-  doc.font("Times-Bold").fontSize(11.5).fillColor(CERT_PALETTE.ink).text(
-    `Registration No: ${cert.registrationNumber}`,
-    bodyX,
-    254,
-    { width: bodyW, align: "center" }
-  );
-  doc.font("Times-Roman").fontSize(11.5).fillColor(CERT_PALETTE.ink).text(
-    `studying in Year ${cert.year}, Semester ${cert.semester}, Section ${cert.section || "-"}, Group ${cert.group}, Department of ${deptName},`,
-    bodyX,
-    278,
-    { width: bodyW, align: "center" }
-  );
-  doc.font("Times-Roman").fontSize(11.5).fillColor(CERT_PALETTE.ink).text(
-    "in the laboratory subject",
-    bodyX,
-    300,
-    { width: bodyW, align: "center" }
-  );
-  doc.font("Times-Bold").fontSize(13.5).fillColor(CERT_PALETTE.ink).text(
-    `${cert.subjectName} (${cert.subjectCode})`,
-    bodyX,
-    320,
-    { width: bodyW, align: "center" }
-  );
-  doc.font("Times-Roman").fontSize(11.5).fillColor(CERT_PALETTE.ink).text(
-    `during the Academic Year ${cert.academicYear}.`,
-    bodyX,
-    344,
-    { width: bodyW, align: "center" }
-  );
-
-  // Functional QR Code at bottom-left with quiet zone & "Scan Certificate" label
-  const qrBoxX = 56;
-  const qrBoxY = height - 150;
-  doc.save();
-  doc.fillColor("#FFFFFF").rect(qrBoxX - 4, qrBoxY - 4, 88, 88).fill();
-  doc.strokeColor(CERT_PALETTE.gold).lineWidth(0.8).rect(qrBoxX - 4, qrBoxY - 4, 88, 88).stroke();
-  doc.restore();
-  doc.image(qrBuffer, qrBoxX, qrBoxY, { width: 80 });
-  doc.font("Times-Roman").fontSize(8).fillColor(CERT_PALETTE.muted).text(
-    "Scan Certificate",
-    qrBoxX - 6,
-    qrBoxY + 87,
-    { width: 92, align: "center", lineBreak: false }
-  );
-
-  // Three Signature Spaces (bottom)
-  const sigY = height - 92;
-  const sigCols: Array<{ label: string; x: number }> = [
-    { label: "Faculty In-Charge", x: 205 },
-    { label: "Head of Department", x: 435 },
-    { label: "External Examiner", x: 645 },
-  ];
-  doc.save();
-  doc.strokeColor(CERT_PALETTE.ink).lineWidth(0.8);
-  for (const col of sigCols) {
-    doc.moveTo(col.x, sigY).lineTo(col.x + 145, sigY).stroke();
-    doc.font("Times-Bold").fontSize(10).fillColor(CERT_PALETTE.ink).text(
-      col.label,
-      col.x,
-      sigY + 8,
-      { width: 145, align: "center", lineBreak: false }
+    // Centered University & Department Header
+    doc.font(fonts.bodyBold).fontSize(11).fillColor(CERT_PALETTE.maroon).text(
+      "RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY",
+      116,
+      50,
+      { width: width - 232, align: "center" }
     );
+    doc.font(fonts.body).fontSize(8).fillColor(CERT_PALETTE.muted).text(
+      "(AUTONOMOUS)  •  NANDYAL - 518501, ANDHRA PRADESH, INDIA",
+      116,
+      doc.y + 3,
+      { width: width - 232, align: "center" }
+    );
+    doc.font(fonts.bodyBold).fontSize(9.2).fillColor(CERT_PALETTE.ink).text(
+      "DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING",
+      116,
+      doc.y + 3,
+      { width: width - 232, align: "center" }
+    );
+
+    // Decorative Gold Rule with center diamond
+    const ruleY = 128;
+    doc.save();
+    doc.strokeColor(CERT_PALETTE.gold).lineWidth(1.1).moveTo(75, ruleY).lineTo(width - 75, ruleY).stroke();
+    doc.fillColor(CERT_PALETTE.gold);
+    doc.polygon([width / 2, ruleY - 4], [width / 2 + 5, ruleY], [width / 2, ruleY + 4], [width / 2 - 5, ruleY]).fill();
+    doc.restore();
+
+    // Playfair Display Bold Heading & Subtitle
+    doc.font(fonts.heading).fontSize(24).fillColor(CERT_PALETTE.maroon).text(
+      "BONAFIDE CERTIFICATE",
+      48,
+      144,
+      { width: width - 96, align: "center" }
+    );
+    doc.font(fonts.bodyBold).fontSize(10.5).fillColor(CERT_PALETTE.gold).text(
+      "LABORATORY RECORD",
+      48,
+      180,
+      { width: width - 96, align: "center", characterSpacing: 2.2 }
+    );
+
+    // Italic Serif Certification Statement
+    doc.font(fonts.bodyItalic).fontSize(11.2).fillColor(CERT_PALETTE.ink).text(
+      "This is to certify that this is the bonafide laboratory record of practical work carried out by",
+      60,
+      212,
+      { width: width - 120, align: "center" }
+    );
+
+    // Student Full Name (Libre Baskerville Bold) prominently between golden laurel decorations
+    const displayName = (cert.studentName || cert.registrationNumber).trim();
+    const nameBoxX = 118;
+    const nameBoxW = width - 236;
+    doc.font(fonts.studentName).fontSize(16.5);
+    const nameH = doc.heightOfString(displayName, { width: nameBoxW, align: "center" });
+    const nameY = 246;
+    const nameCenterY = nameY + nameH / 2;
+
+    drawGoldenLaurel(doc, 92, nameCenterY, -1);
+    drawGoldenLaurel(doc, width - 92, nameCenterY, 1);
+
+    doc.font(fonts.studentName).fontSize(16.5).fillColor(CERT_PALETTE.maroon).text(
+      displayName,
+      nameBoxX,
+      nameY,
+      { width: nameBoxW, align: "center" }
+    );
+
+    // Two-column aligned dynamic student information table with measured row heights
+    const tableX = 62;
+    const tableW = width - 124;
+    const labelX = tableX + 16;
+    const labelW = 148;
+    const colonX = labelX + labelW + 4;
+    const valueX = colonX + 14;
+    const valueW = tableX + tableW - valueX - 14;
+
+    const rows: Array<[string, string]> = [
+      ["Registration Number", cert.registrationNumber],
+      ["Department", cert.department || "Computer Science and Engineering"],
+      ["Year & Semester", `Year ${cert.year} / Semester ${cert.semester}`],
+      ["Section & Group", `Section ${cert.section || "-"} / Group ${cert.group}`],
+      ["Laboratory Subject", `${cert.subjectName} (${cert.subjectCode})`],
+      ["Academic Year", cert.academicYear],
+      ["Experiments Completed", `${cert.completedPrograms} / ${cert.totalPrograms} (${cert.completionPct}%)`],
+    ];
+
+    const rowHeights: number[] = rows.map(([lbl, val]) => {
+      doc.font(fonts.bodyBold).fontSize(10);
+      const lH = doc.heightOfString(lbl, { width: labelW });
+      doc.font(fonts.body).fontSize(10);
+      const vH = doc.heightOfString(val, { width: valueW });
+      return Math.max(24, Math.ceil(Math.max(lH, vH)) + 10);
+    });
+
+    const tableTop = Math.max(308, nameY + nameH + 26);
+    const totalTableH = rowHeights.reduce((a, b) => a + b, 0) + 16;
+
+    doc.save();
+    doc.fillColor(CERT_PALETTE.tableBg).roundedRect(tableX, tableTop, tableW, totalTableH, 6).fill();
+    doc.strokeColor(CERT_PALETTE.gold).lineWidth(0.9).roundedRect(tableX, tableTop, tableW, totalTableH, 6).stroke();
+    doc.restore();
+
+    let curY = tableTop + 10;
+    rows.forEach(([lbl, val], idx) => {
+      const rH = rowHeights[idx];
+      if (idx > 0) {
+        doc.save();
+        doc.strokeColor("#E5DEC9").lineWidth(0.5).moveTo(tableX + 12, curY - 4).lineTo(tableX + tableW - 12, curY - 4).stroke();
+        doc.restore();
+      }
+      doc.font(fonts.bodyBold).fontSize(10).fillColor(CERT_PALETTE.maroon).text(lbl, labelX, curY, {
+        width: labelW,
+      });
+      doc.font(fonts.bodyBold).fontSize(10).fillColor(CERT_PALETTE.maroon).text(":", colonX, curY, {
+        width: 10,
+        lineBreak: false,
+      });
+      doc.font(fonts.body).fontSize(10).fillColor(CERT_PALETTE.ink).text(val, valueX, curY, {
+        width: valueW,
+      });
+      curY += rH;
+    });
+
+    // Three Equally Spaced Signature Lines
+    const sigY = height - 208;
+    const sigLabels = ["Faculty In-Charge", "Head of Department", "External Examiner"];
+    const sigBoxW = 140;
+    const marginX = 52;
+    const usableW = width - marginX * 2;
+    const step = (usableW - sigBoxW) / 2;
+
+    doc.save();
+    doc.strokeColor(CERT_PALETTE.ink).lineWidth(0.8);
+    sigLabels.forEach((label, idx) => {
+      const sx = marginX + idx * step;
+      doc.moveTo(sx, sigY).lineTo(sx + sigBoxW, sigY).stroke();
+      doc.font(fonts.bodyBold).fontSize(9.5).fillColor(CERT_PALETTE.ink).text(
+        label,
+        sx,
+        sigY + 7,
+        { width: sigBoxW, align: "center", lineBreak: false }
+      );
+    });
+    doc.restore();
+
+    // Bottom-Center QR Code + "Scan Certificate" label
+    const qrSize = 76;
+    const qrX = (width - qrSize) / 2;
+    const qrY = height - 144;
+    doc.save();
+    doc.fillColor("#FFFFFF").rect(qrX - 4, qrY - 4, qrSize + 8, qrSize + 8).fill();
+    doc.strokeColor(CERT_PALETTE.gold).lineWidth(0.8).rect(qrX - 4, qrY - 4, qrSize + 8, qrSize + 8).stroke();
+    doc.restore();
+    doc.image(qrBuffer, qrX, qrY, { width: qrSize });
+    doc.font(fonts.body).fontSize(8.2).fillColor(CERT_PALETTE.muted).text(
+      "Scan Certificate",
+      qrX - 18,
+      qrY + qrSize + 6,
+      { width: qrSize + 36, align: "center", lineBreak: false }
+    );
+  } finally {
+    doc.page.margins.bottom = prevBottom;
   }
-  doc.restore();
 }
 
 /**
@@ -818,10 +958,31 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
       color: { dark: "#000000", light: "#FFFFFF" },
     });
 
-    const [hasRgmcetLogo, hasCseLogo] = await Promise.all([
+    const [
+      hasRgmcetLogo,
+      hasCseLogo,
+      hasPlayfairBold,
+      hasLibreBold,
+      hasSourceReg,
+      hasSourceBold,
+      hasSourceItalic,
+    ] = await Promise.all([
       fileExists(RGMCET_LOGO_PATH),
       fileExists(CSE_LOGO_PATH),
+      fileExists(FONT_PATHS.playfairBold),
+      fileExists(FONT_PATHS.libreBaskervilleBold),
+      fileExists(FONT_PATHS.sourceSerifRegular),
+      fileExists(FONT_PATHS.sourceSerifBold),
+      fileExists(FONT_PATHS.sourceSerifItalic),
     ]);
+
+    const fontAvailability = {
+      playfairBold: hasPlayfairBold,
+      libreBaskervilleBold: hasLibreBold,
+      sourceSerifRegular: hasSourceReg,
+      sourceSerifBold: hasSourceBold,
+      sourceSerifItalic: hasSourceItalic,
+    };
 
     const facultyName = alloc.faculty
       ? formatFacultyName(alloc.faculty.title, alloc.faculty.fullName)
@@ -838,31 +999,43 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
       subjectCode: record.subjectCode,
       subjectName: record.subjectName,
       academicYear: record.academicYear,
+      completedPrograms: record.completedPrograms,
+      totalPrograms: record.totalPrograms,
+      completionPct: displayPct,
     };
 
     const PDFDocument = loadPDFDocument();
 
-    // Build canonical 1-page landscape standalone certificate PDF and store immutable snapshot
-    const standaloneCertDoc = new PDFDocument({ size: "A4", layout: "landscape", margin: 36 });
+    // Build canonical 1-page A4 Portrait standalone certificate PDF and store immutable snapshot
+    const standaloneCertDoc = new PDFDocument({ size: "A4", layout: "portrait", margin: 36 });
+    const standaloneFonts = registerCertificateFonts(standaloneCertDoc, fontAvailability);
     const certChunks: Buffer[] = [];
     standaloneCertDoc.on("data", (c: Buffer) => certChunks.push(c));
-    renderTemplate4CertificatePage(standaloneCertDoc, certInput, qrBuffer, hasRgmcetLogo, hasCseLogo);
+    renderTemplate4CertificatePage(
+      standaloneCertDoc,
+      certInput,
+      qrBuffer,
+      hasRgmcetLogo,
+      hasCseLogo,
+      standaloneFonts
+    );
     const standaloneCertBuffer: Buffer = await new Promise((resolve, reject) => {
       standaloneCertDoc.on("end", () => resolve(Buffer.concat(certChunks)));
       standaloneCertDoc.on("error", reject);
       standaloneCertDoc.end();
     });
 
-    // Build full Laboratory Record PDF:
-    // Page 1: Landscape Template 4 Certificate
+    // Build full Laboratory Record PDF (all A4 Portrait):
+    // Page 1: Portrait Bonafide Certificate
     // Page 2: Portrait Index of Laboratory Experiments
     // Page 3+: Portrait Completed Programs, followed by Pending Experiments (if any)
-    const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 36, bufferPages: true });
+    const doc = new PDFDocument({ size: "A4", layout: "portrait", margin: 36, bufferPages: true });
+    const docFonts = registerCertificateFonts(doc, fontAvailability);
     const chunks: Buffer[] = [];
     doc.on("data", (c: Buffer) => chunks.push(c));
 
-    // PAGE 1 — TEMPLATE 4 LANDSCAPE BONAFIDE CERTIFICATE
-    renderTemplate4CertificatePage(doc, certInput, qrBuffer, hasRgmcetLogo, hasCseLogo);
+    // PAGE 1 — PORTRAIT BONAFIDE CERTIFICATE
+    renderTemplate4CertificatePage(doc, certInput, qrBuffer, hasRgmcetLogo, hasCseLogo, docFonts);
 
     // PAGE 2 — PORTRAIT INDEX OF LABORATORY EXPERIMENTS (completed first, pending at end)
     doc.addPage({ size: "A4", layout: "portrait", margin: 45 });
