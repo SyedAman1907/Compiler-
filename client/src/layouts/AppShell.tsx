@@ -282,8 +282,8 @@ export function AppShell() {
   function renderSidebarContent(isMobile = false) {
     const showLabels = isMobile || !collapsed;
     return (
-      <div className="flex h-full flex-col bg-card text-card-foreground">
-        <div className="flex h-13 shrink-0 items-center justify-between border-b border-border px-3 py-2.5">
+      <div className="flex h-full flex-col bg-[#063D32] text-white">
+        <div className="flex h-13 shrink-0 items-center justify-between border-b border-white/10 px-3 py-2.5">
           {showLabels && (
             <div className="flex items-center gap-2.5 min-w-0">
               <img
@@ -292,11 +292,11 @@ export function AppShell() {
                 width={32}
                 height={32}
                 decoding="async"
-                className="h-8 w-8 shrink-0 rounded-md object-contain bg-white p-0.5 border border-border"
+                className="h-8 w-8 shrink-0 rounded-md object-contain bg-white p-0.5 border border-white/20"
               />
               <div className="min-w-0">
-                <p className="text-sm font-bold tracking-tight truncate">RGMCSE Compiler</p>
-                <p className="text-[11px] text-muted-foreground truncate">Academic Platform</p>
+                <p className="text-sm font-bold tracking-tight truncate text-white">RGMCSE Compiler</p>
+                <p className="text-[11px] text-white/70 truncate">Academic Platform</p>
               </div>
             </div>
           )}
@@ -304,7 +304,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary/60"
+              className="rounded-md p-1.5 text-white/75 hover:bg-[#064E3B] hover:text-white"
               aria-label="Close navigation"
             >
               <X className="h-4 w-4" />
@@ -313,7 +313,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
-              className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary/60"
+              className="rounded-md p-1.5 text-white/75 hover:bg-[#064E3B] hover:text-white"
               aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
               title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             >
@@ -330,7 +330,7 @@ export function AppShell() {
           {navGroups.map((group) => (
             <div key={group.title} className="space-y-1">
               {showLabels && (
-                <p className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-white/55">
                   {group.title}
                 </p>
               )}
@@ -345,8 +345,8 @@ export function AppShell() {
                         cn(
                           "flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm font-medium transition-colors",
                           isActive
-                            ? "bg-accent text-accent-foreground font-semibold"
-                            : "text-foreground/85 hover:bg-secondary/70 hover:text-foreground",
+                            ? "bg-[#F58220] text-white font-semibold shadow-sm"
+                            : "text-white/80 hover:bg-[#064E3B] hover:text-white",
                           !showLabels && "justify-center px-2"
                         )
                       }
@@ -356,7 +356,7 @@ export function AppShell() {
                     </NavLink>
 
                     {showLabels && item.children && item.children.length > 0 && (
-                      <div className="ml-4 mt-0.5 space-y-0.5 border-l border-border/70 pl-2">
+                      <div className="ml-4 mt-0.5 space-y-0.5 border-l border-white/15 pl-2">
                         {item.children.map((child) => (
                           <NavLink
                             key={child.href}
@@ -365,8 +365,8 @@ export function AppShell() {
                               cn(
                                 "flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors",
                                 isActive
-                                  ? "bg-accent text-accent-foreground font-semibold"
-                                  : "text-foreground/70 hover:bg-secondary/70 hover:text-foreground"
+                                  ? "bg-[#F58220] text-white font-semibold"
+                                  : "text-white/75 hover:bg-[#064E3B] hover:text-white"
                               )
                             }
                           >
@@ -383,21 +383,21 @@ export function AppShell() {
           ))}
         </nav>
 
-        <div className="border-t border-border p-3">
+        <div className="border-t border-white/10 p-3">
           {showLabels ? (
             <div className="space-y-0.5">
-              <p className="text-xs font-semibold truncate">{user?.fullName || "User"}</p>
-              <p className="text-[11px] text-muted-foreground truncate">
+              <p className="text-xs font-semibold truncate text-white">{user?.fullName || "User"}</p>
+              <p className="text-[11px] text-white/70 truncate">
                 {student?.registrationNumber || user?.registrationNumber || user?.email}
               </p>
-              <p className="text-[11px] text-muted-foreground capitalize">
+              <p className="text-[11px] text-white/60 capitalize">
                 {String(user?.role || "").toLowerCase().replace("_", " ")}
                 {student?.group ? ` • Group ${student.group}` : ""}
               </p>
             </div>
           ) : (
             <div className="flex justify-center">
-              <User className="h-4 w-4 text-muted-foreground" />
+              <User className="h-4 w-4 text-white/70" />
             </div>
           )}
         </div>
@@ -429,7 +429,7 @@ export function AppShell() {
       {/* Desktop Sidebar */}
       <aside
         className={cn(
-          "hidden md:block shrink-0 border-r border-border transition-all duration-200",
+          "hidden md:block shrink-0 border-r border-[#064E3B] transition-all duration-200",
           collapsed ? "w-16" : "w-60"
         )}
       >

@@ -42,6 +42,7 @@ const InteractiveTerminal = lazy(() =>
 
 const LANGUAGES = [
   { id: "PYTHON", label: "Python 3", ext: "py", apiLang: "python" },
+  { id: "PYTHON_ML", label: "Python ML", ext: "py", apiLang: "python" },
   { id: "CPP", label: "C++ 17", ext: "cpp", apiLang: "c++" },
   { id: "C", label: "C (GCC)", ext: "c", apiLang: "c" },
   { id: "JAVA", label: "Java 21", ext: "java", apiLang: "java" },
