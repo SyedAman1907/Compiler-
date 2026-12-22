@@ -23,6 +23,16 @@ import {
   revokeFacultySessions,
 } from "../services/portal.service";
 import {
+  getFacultyAnalyticsOverview,
+  getFacultyExperimentStudents,
+  addAcademicSupportNote,
+  getStudent360Profile,
+  previewAndSendFacultyReminder,
+  getHodAcademicIntelligence,
+  getDataIntegrityReport,
+  runSafeDataRepair,
+} from "../services/academicIntelligence.service";
+import {
   syncStudentLabCompletions,
   getAuthorizedLabRecordPdf,
   enqueueLabRecordPdfGeneration,
@@ -746,6 +756,13 @@ export async function syncStudentLeetCodeHandler(req: AuthRequest, res: Response
   try {
     const profile = await getStudentCodingProfile(req.user!.id);
     if (!profile) throw new ApiError("No LeetCode profile linked yet", 404);
+    if (
+      profile.lastSyncStatus === "SUCCESS" &&
+      profile.lastSyncedAt &&
+      Date.now() - new Date(profile.lastSyncedAt).getTime() < 15_000
+    ) {
+      throw new ApiError("Please wait a few seconds before syncing again", 429);
+    }
     const data = await syncSingleCodingProfile(profile.id);
     res.json({ success: true, data });
   } catch (err) {
@@ -889,6 +906,103 @@ export async function getMlRoteQuestionHandler(req: AuthRequest, res: Response, 
         hiddenTestCaseCount: 5, // TC04-TC08 are hidden; never exposed to students
       },
     });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function facultyAnalyticsOverviewHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getFacultyAnalyticsOverview(req.user!.id, {
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      year: req.query.year ? Number(req.query.year) : undefined,
+      semester: req.query.semester ? Number(req.query.semester) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      experimentId: req.query.experimentId ? String(req.query.experimentId) : undefined,
+      facultyId: req.query.facultyId ? String(req.query.facultyId) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function facultyExperimentStudentsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getFacultyExperimentStudents(req.user!.id, req.params.experimentId, {
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      status: req.query.status ? String(req.query.status) : undefined,
+      facultyId: req.query.facultyId ? String(req.query.facultyId) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function addAcademicSupportNoteHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const { registrationNumber, actionTaken, note } = req.body || {};
+    if (!registrationNumber) throw new ApiError("registrationNumber is required", 400);
+    const data = await addAcademicSupportNote(req.user!.id, String(registrationNumber), {
+      actionTaken: String(actionTaken || "Follow-up"),
+      note: String(note || ""),
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function student360ProfileHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getStudent360Profile(req.user!.id, req.user!.role, req.params.registrationNumber);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function facultyReminderHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await previewAndSendFacultyReminder(req.user!.id, req.body || {});
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodAcademicIntelligenceHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodAcademicIntelligence({
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodDataIntegrityReportHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getDataIntegrityReport();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodDataIntegrityRepairHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const action = req.body?.action;
+    if (!action) throw new ApiError("Repair action is required", 400);
+    const data = await runSafeDataRepair(req.user!.id, action);
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

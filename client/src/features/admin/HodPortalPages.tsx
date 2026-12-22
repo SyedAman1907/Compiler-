@@ -23,6 +23,7 @@ import {
 } from "recharts";
 import { api } from "@/services/api";
 import { toast } from "@/components/ui/sonner";
+import { HodAcademicIntelligencePanel } from "@/components/academic/AcademicIntelligencePanels";
 import { HodAllocationsWorkspace } from "./HodAllocationsWorkspace";
 import { DashboardSkeleton, TableSkeleton } from "@/components/skeletons/Skeletons";
 import { EmptyState, ErrorState } from "@/components/feedback/States";
@@ -234,6 +235,8 @@ export function HodDashboardPage() {
           </div>
         )}
       </div>
+
+      <HodAcademicIntelligencePanel />
     </div>
   );
 }

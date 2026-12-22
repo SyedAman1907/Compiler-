@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { PageShell } from "@/components/PageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -45,6 +46,7 @@ interface Profile {
 }
 
 export function MyProfile() {
+  const queryClient = useQueryClient();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -286,9 +288,12 @@ export function MyProfile() {
                 try {
                   const res = await api.post("/portal/student/coding-profile/link", { usernameOrUrl: lcInput });
                   setCodingProfile(res.data?.data);
+                  void queryClient.invalidateQueries({ queryKey: ["unified-leaderboard"] });
+                  void queryClient.invalidateQueries({ queryKey: ["leetcode-leaderboard"] });
+                  void queryClient.invalidateQueries({ queryKey: ["student-dashboard"] });
                   toast.success("LeetCode profile linked and synced");
                 } catch (err: any) {
-                  toast.error(err?.response?.data?.message || "Failed to link LeetCode profile");
+                  toast.error(err?.response?.data?.error || err?.response?.data?.message || "Failed to link LeetCode profile");
                 } finally {
                   setLcBusy(false);
                 }
@@ -308,9 +313,12 @@ export function MyProfile() {
                     try {
                       const res = await api.post("/portal/student/coding-profile/sync");
                       setCodingProfile(res.data?.data);
+                      void queryClient.invalidateQueries({ queryKey: ["unified-leaderboard"] });
+                      void queryClient.invalidateQueries({ queryKey: ["leetcode-leaderboard"] });
+                      void queryClient.invalidateQueries({ queryKey: ["student-dashboard"] });
                       toast.success("LeetCode statistics synchronized");
                     } catch (err: any) {
-                      toast.error(err?.response?.data?.message || "Sync failed");
+                      toast.error(err?.response?.data?.error || err?.response?.data?.message || "Sync failed");
                     } finally {
                       setLcBusy(false);
                     }
@@ -329,6 +337,9 @@ export function MyProfile() {
                       await api.delete("/portal/student/coding-profile");
                       setCodingProfile(null);
                       setLcInput("");
+                      void queryClient.invalidateQueries({ queryKey: ["unified-leaderboard"] });
+                      void queryClient.invalidateQueries({ queryKey: ["leetcode-leaderboard"] });
+                      void queryClient.invalidateQueries({ queryKey: ["student-dashboard"] });
                       toast.success("LeetCode profile unlinked");
                     } catch {
                       toast.error("Failed to unlink profile");

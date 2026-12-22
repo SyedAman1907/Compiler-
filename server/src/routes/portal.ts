@@ -62,6 +62,14 @@ import {
   getHodLeetCodeScoringHandler,
   updateHodLeetCodeScoringHandler,
   getMlRoteQuestionHandler,
+  facultyAnalyticsOverviewHandler,
+  facultyExperimentStudentsHandler,
+  addAcademicSupportNoteHandler,
+  student360ProfileHandler,
+  facultyReminderHandler,
+  hodAcademicIntelligenceHandler,
+  hodDataIntegrityReportHandler,
+  hodDataIntegrityRepairHandler,
 } from "../controllers/portal.controller";
 
 const router = Router();
@@ -205,5 +213,23 @@ router.put("/hod/overall-weights", authorize("ADMIN", "SUPER_ADMIN"), async (req
 });
 router.get("/hod/leetcode-scoring", authorize("ADMIN", "SUPER_ADMIN"), getHodLeetCodeScoringHandler);
 router.put("/hod/leetcode-scoring", authorize("ADMIN", "SUPER_ADMIN"), updateHodLeetCodeScoringHandler);
+
+// Academic Intelligence, Faculty Analytics, Student 360, Reminders & Data Integrity
+router.get("/faculty/analytics", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), facultyAnalyticsOverviewHandler);
+router.get(
+  "/faculty/experiments/:experimentId/students",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  facultyExperimentStudentsHandler
+);
+router.post("/faculty/support-note", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), addAcademicSupportNoteHandler);
+router.post("/faculty/reminders", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), facultyReminderHandler);
+router.get(
+  "/students/:registrationNumber/360",
+  authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"),
+  student360ProfileHandler
+);
+router.get("/hod/academic-intelligence", authorize("ADMIN", "SUPER_ADMIN"), hodAcademicIntelligenceHandler);
+router.get("/hod/data-integrity", authorize("ADMIN", "SUPER_ADMIN"), hodDataIntegrityReportHandler);
+router.post("/hod/data-integrity/repair", authorize("ADMIN", "SUPER_ADMIN"), hodDataIntegrityRepairHandler);
 
 export default router;

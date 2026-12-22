@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { SearchField } from "@/components/ui/search-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { FacultyAnalyticsPanel } from "@/components/academic/AcademicIntelligencePanels";
 
 export function FacultyDashboardPage() {
   const { data, isLoading, isError, refetch } = useQuery({
@@ -194,6 +195,8 @@ export function FacultyDashboardPage() {
           </div>
         </div>
       )}
+
+      <FacultyAnalyticsPanel />
     </div>
   );
 }

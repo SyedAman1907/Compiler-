@@ -292,34 +292,6 @@ export async function ensureDraftLabSubjectsAndPrograms(): Promise<void> {
       });
     }
 
-    const existingMlCount = await prisma.question.count({
-      where: { subjectId: mlSub.id },
-    });
-
-    if (existingMlCount === 0) {
-      for (const p of ML_DRAFT_PROGRAMS) {
-        const exists = await prisma.question.findUnique({ where: { slug: p.slug } });
-        if (!exists) {
-          await prisma.question.create({
-            data: {
-              title: p.title,
-              slug: p.slug,
-              description: `${p.description}\n\nStarter Code:\n\`\`\`python\n${p.starterCode}\n\`\`\``,
-              inputFormat: p.sampleInput || "None (self-contained or stdin)",
-              outputFormat: p.expectedOutput,
-              constraints: `Program #${p.number} • Max Marks: ${p.marks} • Draft for Faculty Review`,
-              difficulty: p.difficulty,
-              source: "MANUAL",
-              subjectId: mlSub.id,
-              marks: p.marks,
-              isPublished: false,
-              isApproved: false,
-            },
-          });
-        }
-      }
-    }
-
     bootstrapped = true;
   } catch {
     // Non-fatal if DB is temporarily unreachable at startup
@@ -330,7 +302,12 @@ export function isLegitimateLabExperiment(q: { title: string; slug?: string | nu
   const title = (q.title || "").trim().toLowerCase();
   const slug = (q.slug || "").trim().toLowerCase();
   if (!title) return false;
-  if (title === "two sum" || slug === "two-sum" || slug.startsWith("practice-")) {
+  if (
+    title === "two sum" ||
+    slug === "two-sum" ||
+    slug.startsWith("practice-") ||
+    slug.startsWith("demo-")
+  ) {
     return false;
   }
   return true;

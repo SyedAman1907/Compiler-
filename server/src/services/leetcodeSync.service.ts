@@ -98,6 +98,8 @@ export async function updateLeetCodeScoringConfig(
     },
   });
 
+  await invalidateCachePrefix("leaderboard:").catch(() => {});
+
   return next;
 }
 
@@ -270,6 +272,7 @@ export async function unlinkStudentLeetCodeProfile(userId: string) {
   if (!student) throw new ApiError("Student profile not found", 404);
 
   await prisma.codingProfile.deleteMany({ where: { studentId: student.id } });
+  await invalidateCachePrefix("leaderboard:").catch(() => {});
   return { unlinked: true };
 }
 
@@ -350,6 +353,8 @@ export async function syncSingleCodingProfile(codingProfileId: string) {
         codingPoints,
       },
     });
+
+    await invalidateCachePrefix("leaderboard:").catch(() => {});
 
     return updated;
   })().finally(() => {

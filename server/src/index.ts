@@ -12,7 +12,6 @@ import { startSubmissionWorker } from "./workers/submission.worker";
 import { startCompilerWorker } from "./workers/compiler.worker";
 import { shutdownQueues } from "./queues/connection";
 import { ensureDefaultInstitutionalPolicy } from "./services/assessmentPolicy.service";
-import { ensureMlRoteLearningQuestion } from "./services/mlRoteQuestion.service";
 import bcrypt from "bcryptjs";
 
 async function ensureAdminSeeded() {
@@ -62,13 +61,6 @@ async function bootstrap() {
     await ensureDefaultInstitutionalPolicy();
   } catch (err) {
     logger.error("[RGMCSE] Policy bootstrap failed", {
-      error: err instanceof Error ? err.message : String(err),
-    });
-  }
-  try {
-    await ensureMlRoteLearningQuestion();
-  } catch (err) {
-    logger.error("[RGMCSE] ML Rote question initialization failed (non-fatal)", {
       error: err instanceof Error ? err.message : String(err),
     });
   }
