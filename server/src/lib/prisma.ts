@@ -8,8 +8,9 @@ function buildPooledUrl(): string | undefined {
   const raw = process.env.DATABASE_URL;
   if (!raw) return undefined;
   if (raw.includes("connection_limit=")) return raw;
+  const limit = Math.max(5, Number(process.env.DB_CONNECTION_LIMIT || 10) || 10);
   const sep = raw.includes("?") ? "&" : "?";
-  return `${raw}${sep}connection_limit=2&connect_timeout=30&pool_timeout=30`;
+  return `${raw}${sep}connection_limit=${limit}&connect_timeout=30&pool_timeout=30`;
 }
 
 const datasourceUrl = buildPooledUrl();

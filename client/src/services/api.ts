@@ -65,9 +65,14 @@ api.interceptors.response.use(
       original._retry = true;
       try {
         const newAccessToken = await refreshAccessTokenSingleFlight();
-        if (newAccessToken) {
-          original.headers.Authorization = `Bearer ${newAccessToken}`;
+        if (!newAccessToken) {
+          useAuthStore.getState().clearAuth();
+          if (window.location.pathname !== "/login" && window.location.pathname !== "/") {
+            window.location.replace("/login");
+          }
+          return Promise.reject(err);
         }
+        original.headers.Authorization = `Bearer ${newAccessToken}`;
         return api(original);
       } catch {
         useAuthStore.getState().clearAuth();

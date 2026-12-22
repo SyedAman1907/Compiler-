@@ -673,7 +673,8 @@ export function CompilerWorkspacePage() {
               setRunning(false);
               setExecState("Infrastructure Error");
               setExecError(
-                pollErr?.response?.data?.message ||
+                pollErr?.response?.data?.error ||
+                  pollErr?.response?.data?.message ||
                   "Lost connection to compiler engine while streaming output."
               );
               return;

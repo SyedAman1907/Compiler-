@@ -48,12 +48,25 @@ interface E2bInteractiveSession {
   outputBytes: number;
   exitCode: number | null;
   startedAt: number;
+  lastActivityAt: number;
   timeoutTimer: NodeJS.Timeout;
+  disconnectGraceTimer?: NodeJS.Timeout;
   finalized: boolean;
   socketIds: Set<string>;
 }
 
+interface CompletedSessionSnapshot {
+  userId: string;
+  status: E2bInteractiveSession["status"];
+  chunks: E2bInteractiveChunk[];
+  exitCode: number | null;
+  executionTimeMs: number;
+}
+
 const activeSessions = new Map<string, E2bInteractiveSession>();
+const completedSessions = new Map<string, CompletedSessionSnapshot>();
+const COMPLETED_SESSION_TTL_MS = 5 * 60_000;
+const SOCKET_DISCONNECT_GRACE_MS = 25_000;
 let socketIoRef: IOServer | null = null;
 let totalCompletedSessions = 0;
 let totalFailedSessions = 0;
@@ -291,6 +304,7 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
         outputBytes: 0,
         exitCode: null,
         startedAt: Date.now(),
+        lastActivityAt: Date.now(),
         finalized: false,
         socketIds: new Set(),
         timeoutTimer: setTimeout(() => {
@@ -387,28 +401,69 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
   }
 
   getSessionOutput(sessionId: string, userId: string, cursor = 0) {
-    const session = activeSessions.get(sessionId);
-    if (!session || session.userId !== userId) {
-      throw new ApiError("Interactive session not found or expired", 404);
+    const active = activeSessions.get(sessionId);
+    if (active) {
+      if (active.userId !== userId) {
+        throw new ApiError("Unauthorized access to interactive session", 403);
+      }
+      active.lastActivityAt = Date.now();
+      if (active.disconnectGraceTimer) {
+        clearTimeout(active.disconnectGraceTimer);
+        active.disconnectGraceTimer = undefined;
+      }
+      const safeCursor = Math.max(0, Math.min(cursor, active.chunks.length));
+      return {
+        sessionId,
+        status: active.status,
+        chunks: active.chunks.slice(safeCursor),
+        nextCursor: active.chunks.length,
+        exitCode: active.exitCode,
+        executionTimeMs: Date.now() - active.startedAt,
+      };
     }
-    const safeCursor = Math.max(0, Math.min(cursor, session.chunks.length));
-    return {
-      sessionId,
-      status: session.status,
-      chunks: session.chunks.slice(safeCursor),
-      nextCursor: session.chunks.length,
-      exitCode: session.exitCode,
-      executionTimeMs: Date.now() - session.startedAt,
-    };
+
+    const completed = completedSessions.get(sessionId);
+    if (completed) {
+      if (completed.userId !== userId) {
+        throw new ApiError("Unauthorized access to interactive session", 403);
+      }
+      const safeCursor = Math.max(0, Math.min(cursor, completed.chunks.length));
+      return {
+        sessionId,
+        status: completed.status,
+        chunks: completed.chunks.slice(safeCursor),
+        nextCursor: completed.chunks.length,
+        exitCode: completed.exitCode,
+        executionTimeMs: completed.executionTimeMs,
+      };
+    }
+
+    throw new ApiError("Interactive session not found or expired", 404);
   }
 
   async sendSessionStdin(sessionId: string, userId: string, input: string, eof = false) {
     const session = activeSessions.get(sessionId);
-    if (!session || session.userId !== userId) {
+    if (!session) {
+      const completed = completedSessions.get(sessionId);
+      if (completed) {
+        if (completed.userId !== userId) {
+          throw new ApiError("Unauthorized access to interactive session", 403);
+        }
+        throw new ApiError(`Interactive process has already finished (${completed.status})`, 409);
+      }
       throw new ApiError("Interactive session not found or expired", 404);
     }
+    if (session.userId !== userId) {
+      throw new ApiError("Unauthorized access to interactive session", 403);
+    }
     if (session.status !== "RUNNING" || !session.ptyHandle) {
-      throw new ApiError("Interactive process is no longer running", 409);
+      throw new ApiError(`Interactive process is no longer running (${session.status})`, 409);
+    }
+
+    session.lastActivityAt = Date.now();
+    if (session.disconnectGraceTimer) {
+      clearTimeout(session.disconnectGraceTimer);
+      session.disconnectGraceTimer = undefined;
     }
 
     // Refresh inactivity timeout on every runtime input so multi-input programs do not time out while waiting for user input
@@ -508,10 +563,30 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
     }, 1_500).unref?.();
   }
 
+  private scheduleDisconnectGrace(sessionId: string) {
+    const session = activeSessions.get(sessionId);
+    if (!session || session.status !== "RUNNING" || session.disconnectGraceTimer) return;
+    const scheduledAt = Date.now();
+    session.disconnectGraceTimer = setTimeout(() => {
+      const current = activeSessions.get(sessionId);
+      if (!current || current.status !== "RUNNING") return;
+      // Only terminate if no socket rejoined and no HTTP polling/stdin occurred during the grace window
+      if (current.socketIds.size === 0 && current.lastActivityAt <= scheduledAt) {
+        void this.terminateSession(sessionId, "STOPPED");
+      }
+    }, SOCKET_DISCONNECT_GRACE_MS);
+    session.disconnectGraceTimer.unref?.();
+  }
+
   trackSocket(sessionId: string, socketId: string) {
     const session = activeSessions.get(sessionId);
     if (session) {
       session.socketIds.add(socketId);
+      session.lastActivityAt = Date.now();
+      if (session.disconnectGraceTimer) {
+        clearTimeout(session.disconnectGraceTimer);
+        session.disconnectGraceTimer = undefined;
+      }
     }
   }
 
@@ -520,23 +595,22 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
     if (session) {
       session.socketIds.delete(socketId);
       if (session.socketIds.size === 0 && session.status === "RUNNING") {
-        // Client disconnected with no other subscribers: clean up the sandbox
-        // so abandoned E2B sessions do not linger.
-        void this.terminateSession(sessionId, "STOPPED");
+        // Allow a grace window for Socket.IO reconnects / HTTP polling fallback
+        this.scheduleDisconnectGrace(sessionId);
       }
     }
   }
 
   /**
    * Called when a Socket.IO socket disconnects. Removes the socket from every
-   * session it subscribed to and terminates any session that no longer has
-   * subscribers, preventing abandoned E2B sandboxes.
+   * session it subscribed to and schedules a grace cleanup if no subscribers
+   * or HTTP fallback polls remain active.
    */
   socketDisconnected(socketId: string) {
     for (const [sessionId, session] of activeSessions) {
       session.socketIds.delete(socketId);
       if (session.socketIds.size === 0 && session.status === "RUNNING") {
-        void this.terminateSession(sessionId, "STOPPED");
+        this.scheduleDisconnectGrace(sessionId);
       }
     }
   }
@@ -564,9 +638,23 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
     const session = activeSessions.get(sessionId);
     if (!session) return;
     clearTimeout(session.timeoutTimer);
+    if (session.disconnectGraceTimer) {
+      clearTimeout(session.disconnectGraceTimer);
+      session.disconnectGraceTimer = undefined;
+    }
     if (session.status === "RUNNING") {
       session.status = finalStatus;
     }
+    completedSessions.set(sessionId, {
+      userId: session.userId,
+      status: session.status,
+      chunks: session.chunks,
+      exitCode: session.exitCode,
+      executionTimeMs: Date.now() - session.startedAt,
+    });
+    setTimeout(() => {
+      completedSessions.delete(sessionId);
+    }, COMPLETED_SESSION_TTL_MS).unref?.();
     try {
       await session.sandbox.kill();
     } catch (err) {

@@ -96,12 +96,17 @@ async function bootstrap() {
   });
 
   process.on("unhandledRejection", (err) => {
-    logger.error("Unhandled rejection", { error: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined });
-    process.exit(1);
+    logger.error("Unhandled rejection (non-fatal)", {
+      error: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
+    });
   });
 
   process.on("uncaughtException", (err) => {
-    logger.error("Uncaught exception", { error: err instanceof Error ? err.message : String(err), stack: err instanceof Error ? err.stack : undefined });
+    logger.error("Uncaught exception", {
+      error: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
+    });
     process.exit(1);
   });
 

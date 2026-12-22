@@ -37,7 +37,7 @@ import {
   Target,
   GitBranch,
 } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { api } from "@/services/api";
 import { useAuthStore } from "@/stores/authStore";
@@ -233,6 +233,7 @@ export function AppShell() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { user, student, clearAuth } = useAuthStore();
   const { theme, toggleTheme } = useThemeStore();
   const isProtectedBattleActive = useBattleUiStore((s) => s.isProtectedBattleActive);
@@ -261,6 +262,7 @@ export function AppShell() {
       }
     },
     refetchInterval: 30000,
+    refetchIntervalInBackground: false,
     enabled: Boolean(user),
   });
 
@@ -270,6 +272,8 @@ export function AppShell() {
     } catch {
       // Proceed with client logout even if network call fails
     } finally {
+      await queryClient.cancelQueries();
+      queryClient.clear();
       clearAuth();
       navigate("/login", { replace: true });
     }

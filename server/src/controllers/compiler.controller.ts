@@ -796,14 +796,18 @@ export async function interactiveOutputHandler(req: Request, res: Response, next
     const userId = authReq.user?.id;
     if (!userId) throw new ApiError("Authentication required", 401);
     const { sessionId } = req.params;
-    if (interactiveOwners.get(sessionId) !== userId) {
-      throw new ApiError("Session not found or unauthorized", 403);
+    const knownOwner = interactiveOwners.get(sessionId);
+    if (knownOwner && knownOwner !== userId) {
+      throw new ApiError("Unauthorized access to interactive session", 403);
     }
     const cursor = Number(req.query.cursor || 0);
     if (getExecutionProvider().name === "e2b") {
       const out = e2bCompiler.getSessionOutput(sessionId, userId, cursor);
       res.json({ success: true, data: out });
       return;
+    }
+    if (!knownOwner) {
+      throw new ApiError("Interactive session not found or expired", 404);
     }
     const { url, key } = getEngineBaseAndKey();
     let resp: globalThis.Response;
@@ -831,8 +835,9 @@ export async function interactiveStdinHandler(req: Request, res: Response, next:
     const userId = authReq.user?.id;
     if (!userId) throw new ApiError("Authentication required", 401);
     const { sessionId } = req.params;
-    if (interactiveOwners.get(sessionId) !== userId) {
-      throw new ApiError("Session not found or unauthorized", 403);
+    const knownOwner = interactiveOwners.get(sessionId);
+    if (knownOwner && knownOwner !== userId) {
+      throw new ApiError("Unauthorized access to interactive session", 403);
     }
     const input = String(req.body?.input ?? "");
     if (input.length > 16384) throw new ApiError("Input too large", 400);
@@ -845,6 +850,9 @@ export async function interactiveStdinHandler(req: Request, res: Response, next:
       );
       res.json({ success: true, data: result });
       return;
+    }
+    if (!knownOwner) {
+      throw new ApiError("Interactive session not found or expired", 404);
     }
     const { url, key } = getEngineBaseAndKey();
     const resp = await fetch(`${url}/interactive/${sessionId}/stdin`, {
