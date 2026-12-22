@@ -7,6 +7,7 @@ import { ForgotPassword } from "@/pages/auth/ForgotPassword";
 import { ResetPassword } from "@/pages/auth/ResetPassword";
 import { VerifyEmail } from "@/pages/auth/VerifyEmail";
 import { VerifyCertificatePage } from "@/pages/public/VerifyCertificatePage";
+import { StudentFeedbackPage } from "@/pages/student/StudentFeedbackPage";
 import { ProfileComplete } from "@/pages/student/ProfileComplete";
 import { PageSkeleton } from "@/components/skeletons/Skeletons";
 
@@ -295,6 +296,7 @@ const router = createBrowserRouter([
               { path: "/student/leetcode-leaderboard", element: <UnifiedLeaderboardPage defaultTab="leetcode" /> },
               { path: "/student/attendance", element: <StudentAttendancePage /> },
               { path: "/student/performance", element: <StudentPerformancePage /> },
+              { path: "/student/feedback", element: <StudentFeedbackPage /> },
               { path: "/student/profile", element: <MyProfile /> },
             ],
           },

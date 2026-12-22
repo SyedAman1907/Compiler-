@@ -12,6 +12,15 @@ import { toast } from "sonner";
 export function AdminFeedback() {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<any>(null);
+  const [platformFeedback, setPlatformFeedback] = useState<any[]>([]);
+  const [statusFilter, setStatusFilter] = useState("ALL");
+
+  const loadPlatformFeedback = () => {
+    api
+      .get(`/portal/hod/platform-feedback?status=${statusFilter}`)
+      .then((res) => setPlatformFeedback(res.data?.data || []))
+      .catch(() => {});
+  };
 
   useEffect(() => {
     api
@@ -20,6 +29,20 @@ export function AdminFeedback() {
       .catch(() => toast.error("Failed to load HOD feedback analytics"))
       .finally(() => setLoading(false));
   }, []);
+
+  useEffect(() => {
+    loadPlatformFeedback();
+  }, [statusFilter]);
+
+  const handleUpdateIssueStatus = async (id: string, status: string, hodResponse?: string) => {
+    try {
+      await api.patch(`/portal/hod/platform-feedback/${id}`, { status, hodResponse });
+      toast.success(`Updated status to ${status}`);
+      loadPlatformFeedback();
+    } catch {
+      toast.error("Failed to update feedback status");
+    }
+  };
 
   const handleDownload = async (format: "pdf" | "csv" | "xlsx") => {
     try {
@@ -150,6 +173,54 @@ export function AdminFeedback() {
                     ))}
                   </TableBody>
                 </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <CardTitle className="text-base">Bug Reports & Platform Feedback</CardTitle>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="rounded-md border border-input bg-background px-2.5 py-1 text-xs"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="OPEN">Open</option>
+              <option value="IN_PROGRESS">In Progress</option>
+              <option value="RESOLVED">Resolved</option>
+              <option value="CLOSED">Closed</option>
+            </select>
+          </CardHeader>
+          <CardContent>
+            {platformFeedback.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No platform feedback or bug reports for this filter.</p>
+            ) : (
+              <div className="space-y-2.5">
+                {platformFeedback.map((item: any) => (
+                  <div key={item.id} className="rounded-lg border border-border p-3 text-xs space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold">{item.subject}</span>
+                        <span className="ml-2 text-muted-foreground">
+                          ({item.category}{item.registrationNumber ? ` • ${item.registrationNumber}` : ""})
+                        </span>
+                      </div>
+                      <select
+                        value={item.status}
+                        onChange={(e) => void handleUpdateIssueStatus(item.id, e.target.value)}
+                        className="rounded border border-input bg-background px-2 py-1 text-xs"
+                      >
+                        <option value="OPEN">OPEN</option>
+                        <option value="IN_PROGRESS">IN_PROGRESS</option>
+                        <option value="RESOLVED">RESOLVED</option>
+                        <option value="CLOSED">CLOSED</option>
+                      </select>
+                    </div>
+                    <p className="text-foreground/90">{item.comments}</p>
+                  </div>
+                ))}
               </div>
             )}
           </CardContent>

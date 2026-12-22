@@ -32,6 +32,8 @@ describe("Academic Intelligence & Default Question Guards", () => {
       ["get", "/api/portal/students/24091A0514/360"],
       ["get", "/api/portal/hod/academic-intelligence"],
       ["get", "/api/portal/hod/data-integrity"],
+      ["get", "/api/portal/student/platform-feedback"],
+      ["get", "/api/portal/hod/platform-feedback"],
     ];
 
     for (const [method, path] of endpoints) {

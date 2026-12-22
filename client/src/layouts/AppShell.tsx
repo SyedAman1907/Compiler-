@@ -114,6 +114,7 @@ const STUDENT_NAV: NavGroup[] = [
     items: [
       { label: "Attendance", href: "/student/attendance", icon: CalendarCheck },
       { label: "Performance", href: "/student/performance", icon: Activity },
+      { label: "Feedback", href: "/student/feedback", icon: MessageSquare },
       { label: "Notifications", href: "/notifications", icon: Bell },
       { label: "My Profile", href: "/student/profile", icon: User },
     ],

@@ -360,6 +360,25 @@ export async function ensureAdditiveSchema(): Promise<void> {
     `CREATE INDEX IF NOT EXISTS "LabRecordCertificate_laboratoryRecordId_idx" ON "LabRecordCertificate"("laboratoryRecordId")`,
     `CREATE INDEX IF NOT EXISTS "LabRecordCertificate_studentMasterId_idx" ON "LabRecordCertificate"("studentMasterId")`,
     `CREATE INDEX IF NOT EXISTS "LabRecordCertificate_status_idx" ON "LabRecordCertificate"("status")`,
+    `CREATE TABLE IF NOT EXISTS "PlatformFeedback" (
+      "id" TEXT NOT NULL,
+      "userId" TEXT NOT NULL,
+      "registrationNumber" TEXT,
+      "category" TEXT NOT NULL,
+      "rating" INTEGER,
+      "subject" TEXT NOT NULL,
+      "comments" TEXT NOT NULL,
+      "status" TEXT NOT NULL DEFAULT 'OPEN',
+      "hodResponse" TEXT,
+      "reviewedBy" TEXT,
+      "reviewedAt" TIMESTAMP(3),
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "PlatformFeedback_pkey" PRIMARY KEY ("id")
+    )`,
+    `CREATE INDEX IF NOT EXISTS "PlatformFeedback_userId_idx" ON "PlatformFeedback"("userId")`,
+    `CREATE INDEX IF NOT EXISTS "PlatformFeedback_category_idx" ON "PlatformFeedback"("category")`,
+    `CREATE INDEX IF NOT EXISTS "PlatformFeedback_status_idx" ON "PlatformFeedback"("status")`,
   ];
 
   for (const sql of statements) {

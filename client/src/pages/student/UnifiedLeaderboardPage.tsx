@@ -25,7 +25,7 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
   const sortBy =
     tab === "leetcode" ? "leetcode" : tab === "contest" ? "contest" : tab === "community" ? "community" : "overall";
 
-  const { data, isLoading, refetch, isFetching } = useQuery({
+  const { data, isLoading, isError, refetch, isFetching } = useQuery({
     queryKey: ["unified-leaderboard", page, search, section, group, sortBy],
     queryFn: async () => {
       const res = await api.get("/portal/leaderboard/unified", {
@@ -83,10 +83,64 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
     onError: (err: any) => toast.error(err?.response?.data?.error || "Weights must sum to 100%"),
   });
 
+  const podium: any[] = data?.podium || [];
   const topFive: any[] = data?.topFive || [];
   const currentStudent = data?.currentStudent;
+  const summary = data?.summary;
   const rows: any[] = data?.rows || [];
   const pagination = data?.pagination || { page: 1, totalPages: 1, total: 0 };
+
+  function handleExportCsv() {
+    if (!rows.length) return;
+    const headers = [
+      "S.No",
+      "Rank",
+      "Student Name",
+      "Reg. No",
+      "Section",
+      "Group",
+      "LC Easy",
+      "LC Medium",
+      "LC Hard",
+      "LC Total",
+      "Contest Pts",
+      "Contests",
+      "Approved Contrib",
+      "Community Pts",
+      "Overall Score",
+    ];
+    const lines = [
+      headers.join(","),
+      ...rows.map((r, i) =>
+        [
+          (pagination.page - 1) * 25 + i + 1,
+          r.rank ?? "Unranked",
+          `"${String(r.studentName || "").replace(/"/g, '""')}"`,
+          r.registrationNumber,
+          r.section,
+          r.group,
+          r.leetcodeEasy,
+          r.leetcodeMedium,
+          r.leetcodeHard,
+          r.leetcodeTotal,
+          r.contestPoints,
+          r.contestsParticipated,
+          r.approvedContributions,
+          r.communityPoints,
+          r.overallScore,
+        ].join(",")
+      ),
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `RGMCSE_Unified_Leaderboard_p${pagination.page}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <div className="space-y-5">
@@ -117,6 +171,11 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
               <SlidersHorizontal className="h-3.5 w-3.5 mr-1.5" /> Configure Weights
             </Button>
           )}
+          {(isHod || user?.role === "FACULTY") && rows.length > 0 && (
+            <Button size="sm" variant="outline" onClick={handleExportCsv}>
+              Export CSV
+            </Button>
+          )}
           <Button size="sm" variant="outline" onClick={() => void refetch()} disabled={isFetching}>
             <RefreshCw className={`h-3.5 w-3.5 mr-1.5 ${isFetching ? "animate-spin" : ""}`} />
             Refresh
@@ -144,13 +203,59 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
         </div>
       )}
 
-      {/* Top 5 + Current Student Position */}
+      {/* Top-3 Podium + Current Student Standing + Quick Stats */}
+      {podium.length > 0 && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          {/* 2nd Place (Left, Silver) */}
+          {podium[1] ? (
+            <div className="rounded-xl border border-slate-300 bg-gradient-to-b from-slate-50 to-white p-4 text-center shadow-sm">
+              <span className="inline-block rounded-full bg-slate-200 text-slate-800 px-2.5 py-0.5 text-[11px] font-bold">
+                #2 Silver
+              </span>
+              <p className="font-bold text-sm mt-2 truncate">{podium[1].studentName}</p>
+              <p className="text-[11px] font-mono text-muted-foreground">
+                {podium[1].registrationNumber} • Sec {podium[1].section} / Grp {podium[1].group}
+              </p>
+              <p className="text-lg font-bold font-mono text-slate-700 mt-1">{podium[1].overallScore} pts</p>
+            </div>
+          ) : (
+            <div />
+          )}
+          {/* 1st Place (Center, Gold) */}
+          <div className="rounded-xl border-2 border-amber-400 bg-gradient-to-b from-amber-50 to-white p-5 text-center shadow-md">
+            <span className="inline-block rounded-full bg-amber-400 text-amber-950 px-3 py-0.5 text-xs font-bold">
+              #1 Gold Champion
+            </span>
+            <p className="font-bold text-base mt-2 truncate">{podium[0].studentName}</p>
+            <p className="text-xs font-mono text-muted-foreground">
+              {podium[0].registrationNumber} • Sec {podium[0].section} / Grp {podium[0].group}
+            </p>
+            <p className="text-2xl font-extrabold font-mono text-amber-700 mt-1">{podium[0].overallScore} pts</p>
+          </div>
+          {/* 3rd Place (Right, Bronze) */}
+          {podium[2] ? (
+            <div className="rounded-xl border border-orange-300 bg-gradient-to-b from-orange-50 to-white p-4 text-center shadow-sm">
+              <span className="inline-block rounded-full bg-orange-200 text-orange-900 px-2.5 py-0.5 text-[11px] font-bold">
+                #3 Bronze
+              </span>
+              <p className="font-bold text-sm mt-2 truncate">{podium[2].studentName}</p>
+              <p className="text-[11px] font-mono text-muted-foreground">
+                {podium[2].registrationNumber} • Sec {podium[2].section} / Grp {podium[2].group}
+              </p>
+              <p className="text-lg font-bold font-mono text-orange-800 mt-1">{podium[2].overallScore} pts</p>
+            </div>
+          ) : (
+            <div />
+          )}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
-        <div className="lg:col-span-8 rounded-xl border border-border bg-card p-3">
+        <div className="lg:col-span-6 rounded-xl border border-border bg-card p-3">
           <p className="text-xs font-semibold mb-2 text-muted-foreground">Top 5 Overall Rankings</p>
           {topFive.length === 0 ? (
             <p className="text-xs text-muted-foreground py-3">
-              No students have qualifying activity yet. Complete contests, LeetCode sync, or approved contributions to appear here.
+              No students have ranked points yet; showing the official StudentMaster roster below.
             </p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
@@ -168,8 +273,30 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
           )}
         </div>
 
+        <div className="lg:col-span-3 rounded-xl border border-border bg-card p-3 flex flex-col justify-between text-xs">
+          <p className="font-semibold text-muted-foreground">Roster Quick Stats</p>
+          <div className="grid grid-cols-2 gap-2 mt-1.5">
+            <div>
+              <span className="text-[10px] text-muted-foreground block">Eligible Students</span>
+              <span className="font-bold font-mono text-sm">{summary?.totalEligibleStudents ?? pagination.total}</span>
+            </div>
+            <div>
+              <span className="text-[10px] text-muted-foreground block">LC Solved</span>
+              <span className="font-bold font-mono text-sm">{summary?.totalLeetCodeSolved ?? 0}</span>
+            </div>
+            <div>
+              <span className="text-[10px] text-muted-foreground block">Contest Pts</span>
+              <span className="font-bold font-mono text-sm">{summary?.totalContestPoints ?? 0}</span>
+            </div>
+            <div>
+              <span className="text-[10px] text-muted-foreground block">Community Pts</span>
+              <span className="font-bold font-mono text-sm">{summary?.totalCommunityPoints ?? 0}</span>
+            </div>
+          </div>
+        </div>
+
         {currentStudent && (
-          <div className="lg:col-span-4 rounded-xl border border-emerald-700/40 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 flex flex-col justify-between">
+          <div className="lg:col-span-3 rounded-xl border border-emerald-700/40 bg-emerald-50/40 dark:bg-emerald-950/20 p-3 flex flex-col justify-between">
             <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">Your Actual Standing</p>
             <div className="flex items-baseline justify-between mt-1">
               <span className="text-2xl font-bold font-mono">
@@ -178,7 +305,9 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
               <span className="text-sm font-bold font-mono">{currentStudent.overallScore} pts</span>
             </div>
             <p className="text-[11px] text-muted-foreground mt-1">
-              LC: {currentStudent.leetcodeTotal} • Contests: {currentStudent.contestPoints} • Community: {currentStudent.communityPoints}
+              LC: {currentStudent.leetcodeTotal} • Contests: {currentStudent.contestPoints} • Comm: {currentStudent.communityPoints}
+              {currentStudent.percentile ? ` • Top ${100 - currentStudent.percentile + 1}%` : ""}
+              {currentStudent.pointsToNextRank > 0 ? ` • +${currentStudent.pointsToNextRank} to next` : ""}
             </p>
           </div>
         )}
@@ -303,6 +432,13 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
           <tbody className="divide-y divide-border">
             {isLoading ? (
               <tr><td colSpan={15} className="p-6 text-center text-muted-foreground">Loading leaderboard...</td></tr>
+            ) : isError ? (
+              <tr>
+                <td colSpan={15} className="p-6 text-center text-destructive space-y-2">
+                  <div>Failed to load leaderboard data. Please try again.</div>
+                  <Button size="sm" variant="outline" onClick={() => void refetch()}>Retry</Button>
+                </td>
+              </tr>
             ) : rows.length === 0 ? (
               <tr><td colSpan={15} className="p-6 text-center text-muted-foreground">No matching students.</td></tr>
             ) : (

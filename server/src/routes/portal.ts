@@ -155,6 +155,114 @@ router.get("/faculty/feedback-dashboard", authorize("FACULTY"), facultyFeedbackD
 router.get("/hod/feedback-dashboard", authorize("ADMIN", "SUPER_ADMIN"), hodFeedbackDashboardHandler);
 router.get("/feedback/export", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), exportFeedbackReportHandler);
 
+// Student General Feedback & Bug Reporting (PostgreSQL-backed)
+router.get("/student/platform-feedback", authorize("STUDENT"), async (req: any, res, next) => {
+  try {
+    const { prisma } = require("../lib/prisma");
+    const rows = await prisma.platformFeedback.findMany({
+      where: { userId: req.user!.id },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    });
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/student/platform-feedback", authorize("STUDENT"), async (req: any, res, next) => {
+  try {
+    const { prisma } = require("../lib/prisma");
+    const { ApiError } = require("../middleware/error");
+    const category = String(req.body?.category || "").trim().toUpperCase();
+    const subject = String(req.body?.subject || "").trim().slice(0, 140);
+    const comments = String(req.body?.comments || "").trim().slice(0, 2000);
+    const rating = req.body?.rating !== undefined && req.body?.rating !== null ? Number(req.body.rating) : null;
+    if (!category || !subject || !comments) {
+      throw new ApiError("Category, subject, and comments are required", 400);
+    }
+    if (rating !== null && (rating < 1 || rating > 5)) {
+      throw new ApiError("Rating must be between 1 and 5", 400);
+    }
+    const tenMinAgo = new Date(Date.now() - 10 * 60 * 1000);
+    const dup = await prisma.platformFeedback.findFirst({
+      where: { userId: req.user!.id, category, subject, createdAt: { gte: tenMinAgo } },
+      select: { id: true },
+    });
+    if (dup) {
+      throw new ApiError("Duplicate feedback submitted recently. Please wait before resubmitting.", 409);
+    }
+    const u = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { registrationNumber: true },
+    });
+    const created = await prisma.platformFeedback.create({
+      data: {
+        userId: req.user!.id,
+        registrationNumber: u?.registrationNumber || null,
+        category,
+        rating,
+        subject,
+        comments,
+        status: "OPEN",
+      },
+    });
+    res.status(201).json({ success: true, data: created });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/hod/platform-feedback", authorize("ADMIN", "SUPER_ADMIN"), async (req: any, res, next) => {
+  try {
+    const { prisma } = require("../lib/prisma");
+    const where: any = {};
+    if (req.query.category && req.query.category !== "ALL") where.category = String(req.query.category);
+    if (req.query.status && req.query.status !== "ALL") where.status = String(req.query.status);
+    const rows = await prisma.platformFeedback.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+      take: 200,
+    });
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch("/hod/platform-feedback/:id", authorize("ADMIN", "SUPER_ADMIN"), async (req: any, res, next) => {
+  try {
+    const { prisma } = require("../lib/prisma");
+    const { ApiError } = require("../middleware/error");
+    const status = String(req.body?.status || "").toUpperCase();
+    if (!["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"].includes(status)) {
+      throw new ApiError("Invalid status", 400);
+    }
+    const hodResponse = req.body?.hodResponse !== undefined ? String(req.body.hodResponse).slice(0, 1000) : undefined;
+    const updated = await prisma.platformFeedback.update({
+      where: { id: req.params.id },
+      data: {
+        status,
+        ...(hodResponse !== undefined ? { hodResponse } : {}),
+        reviewedBy: req.user!.id,
+        reviewedAt: new Date(),
+      },
+    });
+    await prisma.auditLog.create({
+      data: {
+        actorId: req.user!.id,
+        action: "PLATFORM_FEEDBACK_UPDATED",
+        resource: "PlatformFeedback",
+        resourceId: updated.id,
+        details: { status, hodResponse: hodResponse || null },
+      },
+    });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // Student LeetCode Coding Profile & 3-Tab Community Leaderboard
 router.get("/student/coding-profile", authorize("STUDENT"), getStudentCodingProfileHandler);
 router.post("/student/coding-profile/link", authorize("STUDENT"), linkStudentLeetCodeHandler);
@@ -168,6 +276,16 @@ router.get("/leaderboard/unified", async (req: any, res, next) => {
   try {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { getUnifiedLeaderboard } = require("../services/leetcodeSync.service");
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { prisma } = require("../lib/prisma");
+    let viewerReg: string | null = req.user?.registrationNumber || null;
+    if (!viewerReg && req.user?.id) {
+      const u = await prisma.user.findUnique({
+        where: { id: req.user.id },
+        select: { registrationNumber: true },
+      });
+      viewerReg = u?.registrationNumber || null;
+    }
     const data = await getUnifiedLeaderboard({
       page: Number(req.query.page) || 1,
       limit: Number(req.query.limit) || 25,
@@ -175,7 +293,7 @@ router.get("/leaderboard/unified", async (req: any, res, next) => {
       section: req.query.section ? String(req.query.section) : undefined,
       group: req.query.group ? String(req.query.group) : undefined,
       sortBy: req.query.sortBy ? String(req.query.sortBy) : undefined,
-      viewerRegistrationNumber: req.user?.registrationNumber || null,
+      viewerRegistrationNumber: viewerReg,
       viewerRole: req.user?.role || null,
     });
     res.json({ success: true, data });

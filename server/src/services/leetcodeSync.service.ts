@@ -1067,7 +1067,23 @@ export async function getUnifiedLeaderboard(params: {
           },
         }),
         prisma.codingProfile.findMany({
-          include: { student: { select: { userId: true, registrationNumber: true } } },
+          include: {
+            student: {
+              select: {
+                userId: true,
+                registrationNumber: true,
+                user: {
+                  select: {
+                    registrationNumber: true,
+                    role: true,
+                    email: true,
+                    isSuspended: true,
+                    deletedAt: true,
+                  },
+                },
+              },
+            },
+          },
         }),
         prisma.contestParticipant.findMany({
           where: { contest: { status: { in: ["COMPLETED", "RESULTS_PUBLISHED"] } } },
@@ -1093,7 +1109,9 @@ export async function getUnifiedLeaderboard(params: {
 
     const profileByReg = new Map<string, (typeof profiles)[0]>();
     for (const p of profiles) {
-      const norm = normalizeRegistrationNumber(p.student?.registrationNumber);
+      if (p.student?.user && isExcludedLeaderboardAccount(p.student.user)) continue;
+      const rawReg = p.student?.user?.registrationNumber || p.student?.registrationNumber;
+      const norm = normalizeRegistrationNumber(rawReg);
       if (norm) profileByReg.set(norm, p);
     }
 
@@ -1163,19 +1181,46 @@ export async function getUnifiedLeaderboard(params: {
 
   const { weights, lastSyncedAt, ranked } = snapshot;
   const topFive = ranked.filter((r) => r.rank !== null).slice(0, 5);
+  const podium = topFive.slice(0, 3);
   const viewerNorm = normalizeRegistrationNumber(params.viewerRegistrationNumber);
-  const currentStudent = viewerNorm
+  const currentStudentRaw = viewerNorm
     ? ranked.find((r) => normalizeRegistrationNumber(r.registrationNumber) === viewerNorm) || null
     : null;
 
+  const rankedCount = ranked.filter((r) => r.rank !== null).length;
+  let currentStudent: any = currentStudentRaw;
+  if (currentStudentRaw) {
+    const percentile =
+      currentStudentRaw.rank && ranked.length > 0
+        ? Math.max(1, Math.round(((ranked.length - currentStudentRaw.rank + 1) / ranked.length) * 100))
+        : null;
+    const prevRankRow =
+      currentStudentRaw.rank && currentStudentRaw.rank > 1
+        ? ranked.find((r) => r.rank === currentStudentRaw.rank! - 1)
+        : null;
+    const pointsToNextRank = prevRankRow
+      ? Number(Math.max(0, prevRankRow.overallScore - currentStudentRaw.overallScore).toFixed(2))
+      : 0;
+    currentStudent = { ...currentStudentRaw, percentile, pointsToNextRank };
+  }
+
   const isStudentViewer = String(params.viewerRole || "").toUpperCase() === "STUDENT";
-  let filtered = isStudentViewer
-    ? ranked.filter(
-        (r) =>
-          topFive.some((t) => t.registrationNumber === r.registrationNumber) ||
-          (currentStudent && r.registrationNumber === currentStudent.registrationNumber)
-      )
-    : ranked;
+  const hasFilters =
+    Boolean(params.search?.trim()) ||
+    (Boolean(params.section) && params.section !== "ALL") ||
+    (Boolean(params.group) && params.group !== "ALL");
+
+  // Preserve student top-5 + own-rank policy when ranked activity exists and no browse filters are active;
+  // when no students have activity yet (topFive.length === 0), show the official StudentMaster roster
+  // rather than rendering an empty "0 students" table.
+  let filtered =
+    isStudentViewer && topFive.length > 0 && !hasFilters
+      ? ranked.filter(
+          (r) =>
+            topFive.some((t) => t.registrationNumber === r.registrationNumber) ||
+            (currentStudent && r.registrationNumber === currentStudent.registrationNumber)
+        )
+      : ranked;
 
   if (params.section && params.section !== "ALL") {
     filtered = filtered.filter((r) => r.section.toUpperCase() === params.section!.toUpperCase());
@@ -1194,22 +1239,43 @@ export async function getUnifiedLeaderboard(params: {
   }
 
   if (params.sortBy === "leetcode") {
-    filtered = [...filtered].sort((a, b) => b.leetcodeTotal - a.leetcodeTotal || (a.rank ?? 999999) - (b.rank ?? 999999));
+    filtered = [...filtered].sort(
+      (a, b) =>
+        b.leetcodeTotal - a.leetcodeTotal ||
+        b.leetcodeHard - a.leetcodeHard ||
+        b.leetcodeMedium - a.leetcodeMedium ||
+        a.registrationNumber.localeCompare(b.registrationNumber)
+    );
   } else if (params.sortBy === "contest") {
-    filtered = [...filtered].sort((a, b) => b.contestPoints - a.contestPoints || (a.rank ?? 999999) - (b.rank ?? 999999));
+    filtered = [...filtered].sort(
+      (a, b) => b.contestPoints - a.contestPoints || (a.rank ?? 999999) - (b.rank ?? 999999)
+    );
   } else if (params.sortBy === "community") {
-    filtered = [...filtered].sort((a, b) => b.communityPoints - a.communityPoints || (a.rank ?? 999999) - (b.rank ?? 999999));
+    filtered = [...filtered].sort(
+      (a, b) => b.communityPoints - a.communityPoints || (a.rank ?? 999999) - (b.rank ?? 999999)
+    );
   }
 
   const total = filtered.length;
   const start = (safePage - 1) * safeLimit;
   const rows = filtered.slice(start, start + safeLimit);
 
+  const summary = {
+    totalEligibleStudents: ranked.length,
+    rankedStudentsCount: rankedCount,
+    linkedLeetCodeCount: ranked.filter((r) => r.leetcodeStatus === "LINKED").length,
+    totalLeetCodeSolved: ranked.reduce((acc, r) => acc + r.leetcodeTotal, 0),
+    totalContestPoints: ranked.reduce((acc, r) => acc + r.contestPoints, 0),
+    totalCommunityPoints: ranked.reduce((acc, r) => acc + r.communityPoints, 0),
+  };
+
   return {
     weights,
     lastSyncedAt,
+    podium,
     topFive,
     currentStudent,
+    summary,
     rows,
     pagination: {
       page: safePage,
