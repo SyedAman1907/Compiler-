@@ -6,6 +6,7 @@ import { Login } from "@/pages/auth/Login";
 import { ForgotPassword } from "@/pages/auth/ForgotPassword";
 import { ResetPassword } from "@/pages/auth/ResetPassword";
 import { VerifyEmail } from "@/pages/auth/VerifyEmail";
+import { VerifyCertificatePage } from "@/pages/public/VerifyCertificatePage";
 import { ProfileComplete } from "@/pages/student/ProfileComplete";
 import { PageSkeleton } from "@/components/skeletons/Skeletons";
 
@@ -250,6 +251,7 @@ const router = createBrowserRouter([
   { path: "/forgot-password", element: <ForgotPassword /> },
   { path: "/reset-password", element: <ResetPassword /> },
   { path: "/verify-email", element: <VerifyEmail /> },
+  { path: "/verify/certificate/:verificationId", element: <VerifyCertificatePage /> },
 
   // Student first-time profile completion gate
   {

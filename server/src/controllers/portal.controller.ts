@@ -35,6 +35,7 @@ import {
 import {
   syncStudentLabCompletions,
   getAuthorizedLabRecordPdf,
+  getAuthorizedStandaloneCertificatePdf,
   enqueueLabRecordPdfGeneration,
   listFacultyLabRecords,
   listHodLabRecords,
@@ -379,6 +380,30 @@ export async function togglePracticeBookmarkHandler(req: AuthRequest, res: Respo
 export async function downloadLabRecordPdfHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const { buffer, downloadName } = await getAuthorizedLabRecordPdf(
+      req.params.recordId,
+      req.user!.id,
+      req.user!.role
+    );
+    const inline = req.query.inline === "1";
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader(
+      "Content-Disposition",
+      `${inline ? "inline" : "attachment"}; filename="${downloadName}"`
+    );
+    res.send(buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function downloadLabRecordCertificateHandler(
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    const { buffer, downloadName } = await getAuthorizedStandaloneCertificatePdf(
       req.params.recordId,
       req.user!.id,
       req.user!.role

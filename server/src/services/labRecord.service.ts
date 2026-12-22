@@ -68,6 +68,192 @@ function sanitizeFacultyEmail(email?: string | null): string | null {
   return email;
 }
 
+export function buildLabRecordFilenames(registrationNumber: string, fullName: string) {
+  const reg =
+    (registrationNumber || "STUDENT")
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9_-]/g, "") || "STUDENT";
+  const name =
+    (fullName || "STUDENT")
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, "_")
+      .replace(/[^A-Z0-9_-]/g, "")
+      .replace(/_+/g, "_")
+      .replace(/^_+|_+$/g, "") || "STUDENT";
+  return {
+    recordFilename: `${reg}_${name}.pdf`,
+    certificateFilename: `${reg}_${name}_CERTIFICATE.pdf`,
+  };
+}
+
+function stripMarkdownToPlain(input: string): string {
+  if (!input) return "";
+  return input
+    .replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-zA-Z0-9_-]*\n?/g, "").replace(/```/g, ""))
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/__(.*?)__/g, "$1")
+    .replace(/\*(.*?)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1 ($2)")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+const CERT_PALETTE = {
+  maroon: "#6B1D2F",
+  gold: "#B48A3E",
+  ivory: "#FCFBF7",
+  ink: "#1F2937",
+  muted: "#4B5563",
+};
+
+interface Template4CertificateInput {
+  studentName: string;
+  registrationNumber: string;
+  department: string;
+  year: number;
+  semester: number;
+  section: string | null;
+  group: string;
+  subjectCode: string;
+  subjectName: string;
+  academicYear: string;
+}
+
+/**
+ * Canonical Template 4 — Classic University A4 Landscape Bonafide Certificate.
+ * Used identically for both Page 1 of the Laboratory Record PDF and the
+ * standalone 1-page Certificate PDF.
+ */
+function renderTemplate4CertificatePage(
+  doc: any,
+  cert: Template4CertificateInput,
+  qrBuffer: Buffer,
+  hasRgmcetLogo: boolean,
+  hasCseLogo: boolean
+) {
+  const { width, height } = doc.page; // A4 landscape: 841.89 x 595.28
+
+  // Ivory background
+  doc.save();
+  doc.fillColor(CERT_PALETTE.ivory).rect(0, 0, width, height).fill();
+
+  // Classic Maroon & Gold Double Border
+  doc.strokeColor(CERT_PALETTE.maroon).lineWidth(3).rect(22, 22, width - 44, height - 44).stroke();
+  doc.strokeColor(CERT_PALETTE.gold).lineWidth(1.2).rect(29, 29, width - 58, height - 58).stroke();
+  doc.strokeColor(CERT_PALETTE.maroon).lineWidth(0.5).rect(33, 33, width - 66, height - 66).stroke();
+  doc.restore();
+
+  // Original Institutional Logos (top-left RGMCET, top-right CSE)
+  if (hasRgmcetLogo) {
+    doc.image(RGMCET_LOGO_PATH, 54, 48, { fit: [68, 68] });
+  }
+  if (hasCseLogo) {
+    doc.image(CSE_LOGO_PATH, width - 124, 48, { fit: [70, 68] });
+  }
+
+  // Centered University & Department Header
+  doc.font("Times-Bold").fontSize(15).fillColor(CERT_PALETTE.maroon).text(
+    "RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY",
+    130,
+    50,
+    { width: width - 260, align: "center" }
+  );
+  doc.font("Times-Roman").fontSize(9.5).fillColor(CERT_PALETTE.muted).text(
+    "(AUTONOMOUS)  •  NANDYAL - 518501, ANDHRA PRADESH, INDIA",
+    130,
+    doc.y + 3,
+    { width: width - 260, align: "center" }
+  );
+  doc.font("Times-Bold").fontSize(11).fillColor(CERT_PALETTE.ink).text(
+    "DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING",
+    130,
+    doc.y + 4,
+    { width: width - 260, align: "center" }
+  );
+
+  // Decorative Gold Rule
+  const ruleY = 128;
+  doc.save();
+  doc.strokeColor(CERT_PALETTE.gold).lineWidth(1.2).moveTo(110, ruleY).lineTo(width - 110, ruleY).stroke();
+  doc.restore();
+
+  // Large Serif Certificate Heading & Subtitle
+  doc.font("Times-Bold").fontSize(25).fillColor(CERT_PALETTE.maroon).text(
+    "BONAFIDE CERTIFICATE",
+    60,
+    144,
+    { width: width - 120, align: "center" }
+  );
+  doc.font("Times-Bold").fontSize(11.5).fillColor(CERT_PALETTE.gold).text(
+    "LABORATORY RECORD",
+    60,
+    176,
+    { width: width - 120, align: "center", characterSpacing: 2 }
+  );
+
+  // Certificate Body
+  const deptName = cert.department || "Computer Science and Engineering";
+  const bodyX = 82;
+  const bodyW = width - 164;
+  doc.font("Times-Roman").fontSize(12.5).fillColor(CERT_PALETTE.ink).text(
+    "This is to certify that this is the bonafide laboratory record of practical work carried out by ",
+    bodyX,
+    218,
+    { width: bodyW, align: "center", lineGap: 7, continued: true }
+  );
+  doc.font("Times-Bold").text(cert.studentName || cert.registrationNumber, { continued: true });
+  doc.font("Times-Roman").text(" (Registration No: ", { continued: true });
+  doc.font("Times-Bold").text(cert.registrationNumber, { continued: true });
+  doc.font("Times-Roman").text("), studying in ", { continued: true });
+  doc.font("Times-Bold").text(
+    `Year ${cert.year}, Semester ${cert.semester}, Section ${cert.section || "-"}, Group ${cert.group}`,
+    { continued: true }
+  );
+  doc.font("Times-Roman").text(`, Department of ${deptName}, in the laboratory subject `, { continued: true });
+  doc.font("Times-Bold").text(`${cert.subjectName} (${cert.subjectCode})`, { continued: true });
+  doc.font("Times-Roman").text(" during the Academic Year ", { continued: true });
+  doc.font("Times-Bold").text(`${cert.academicYear}.`, { continued: false });
+
+  // Functional QR Code at bottom-left with quiet zone & "Scan Certificate" label
+  const qrBoxX = 56;
+  const qrBoxY = height - 150;
+  doc.save();
+  doc.fillColor("#FFFFFF").rect(qrBoxX - 4, qrBoxY - 4, 88, 88).fill();
+  doc.strokeColor(CERT_PALETTE.gold).lineWidth(0.8).rect(qrBoxX - 4, qrBoxY - 4, 88, 88).stroke();
+  doc.restore();
+  doc.image(qrBuffer, qrBoxX, qrBoxY, { width: 80 });
+  doc.font("Times-Roman").fontSize(8).fillColor(CERT_PALETTE.muted).text(
+    "Scan Certificate",
+    qrBoxX - 6,
+    qrBoxY + 87,
+    { width: 92, align: "center", lineBreak: false }
+  );
+
+  // Three Signature Spaces (bottom)
+  const sigY = height - 92;
+  const sigCols: Array<{ label: string; x: number }> = [
+    { label: "Faculty In-Charge", x: 205 },
+    { label: "Head of Department", x: 435 },
+    { label: "External Examiner", x: 645 },
+  ];
+  doc.save();
+  doc.strokeColor(CERT_PALETTE.ink).lineWidth(0.8);
+  for (const col of sigCols) {
+    doc.moveTo(col.x, sigY).lineTo(col.x + 145, sigY).stroke();
+    doc.font("Times-Bold").fontSize(10).fillColor(CERT_PALETTE.ink).text(
+      col.label,
+      col.x,
+      sigY + 8,
+      { width: 145, align: "center", lineBreak: false }
+    );
+  }
+  doc.restore();
+}
+
 /**
  * Pure eligibility evaluator: strictly greater than 70% using unrounded percentage.
  */
@@ -594,211 +780,68 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
 
     const generatedAt = new Date();
     const nextVersion = record.storageKey ? record.recordVersion + 1 : record.recordVersion;
-    const recordRef = `RGMCET-${record.subjectCode}-${student.registrationNumber}-V${nextVersion}`;
-    const qrPayload = JSON.stringify({
-      ref: recordRef,
-      recordId: record.id,
-      regNo: student.registrationNumber,
-      subject: record.subjectCode,
-      completionPct: displayPct,
-      version: nextVersion,
-    });
+    const verificationId = crypto.randomBytes(16).toString("hex");
+    const publicBaseUrl = (
+      process.env.PUBLIC_APP_URL || "https://compiler-production-91fef1f5.up.railway.app"
+    ).replace(/\/+$/, "");
+    const verificationUrl = `${publicBaseUrl}/verify/certificate/${verificationId}`;
 
     const QRCode = loadQRCode();
-    const qrDataUrl = await QRCode.toDataURL(qrPayload, { width: 96, margin: 1 });
-    const qrBuffer = Buffer.from(qrDataUrl.split(",")[1], "base64");
+    const qrBuffer: Buffer = await QRCode.toBuffer(verificationUrl, {
+      width: 240,
+      margin: 2,
+      errorCorrectionLevel: "M",
+      color: { dark: "#000000", light: "#FFFFFF" },
+    });
 
     const [hasRgmcetLogo, hasCseLogo] = await Promise.all([
       fileExists(RGMCET_LOGO_PATH),
       fileExists(CSE_LOGO_PATH),
     ]);
 
-    const PDFDocument = loadPDFDocument();
-    const doc = new PDFDocument({ size: "A4", margin: 45, bufferPages: true });
-    const chunks: Buffer[] = [];
-    doc.on("data", (c: Buffer) => chunks.push(c));
-
-    let pageNum = 1;
-    doc.on("pageAdded", () => {
-      pageNum++;
-    });
-
     const facultyName = alloc.faculty
       ? formatFacultyName(alloc.faculty.title, alloc.faculty.fullName)
       : "Not Available";
 
-    // =========================================================================
-    // PAGE 1 — COVER PAGE
-    // =========================================================================
-    doc.save();
-    doc.strokeColor(THEME.forest).lineWidth(2).rect(28, 28, doc.page.width - 56, doc.page.height - 76).stroke();
-    doc.strokeColor(THEME.gold).lineWidth(0.8).rect(33, 33, doc.page.width - 66, doc.page.height - 86).stroke();
-    doc.restore();
+    const certInput: Template4CertificateInput = {
+      studentName: student.fullName || student.registrationNumber,
+      registrationNumber: student.registrationNumber,
+      department: student.department || "Computer Science and Engineering",
+      year: student.year,
+      semester: record.semester,
+      section: student.section || null,
+      group: student.group,
+      subjectCode: record.subjectCode,
+      subjectName: record.subjectName,
+      academicYear: record.academicYear,
+    };
 
-    const headerY = 52;
-    if (hasRgmcetLogo) {
-      doc.image(RGMCET_LOGO_PATH, 52, headerY, { fit: [68, 68] });
-    }
-    if (hasCseLogo) {
-      doc.image(CSE_LOGO_PATH, doc.page.width - 122, headerY, { fit: [70, 68] });
-    }
+    const PDFDocument = loadPDFDocument();
 
-    doc.font("Helvetica-Bold").fontSize(12).fillColor(THEME.forest).text(
-      "RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY",
-      125,
-      54,
-      { width: doc.page.width - 250, align: "center" }
-    );
-    doc.font("Helvetica").fontSize(8.5).fillColor(THEME.muted).text(
-      "(AUTONOMOUS) • NANDYAL - 518501, ANDHRA PRADESH, INDIA",
-      125,
-      doc.y + 2,
-      { width: doc.page.width - 250, align: "center" }
-    );
-    doc.font("Helvetica-Bold").fontSize(10).fillColor(THEME.charcoal).text(
-      "DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING",
-      125,
-      doc.y + 4,
-      { width: doc.page.width - 250, align: "center" }
-    );
-
-    doc.moveDown(2.2);
-    doc.save();
-    doc.fillColor(THEME.forest).rect(75, doc.y, doc.page.width - 150, 34).fill();
-    doc.font("Helvetica-Bold").fontSize(14).fillColor(THEME.white).text(
-      "LABORATORY RECORD",
-      75,
-      doc.y + 9,
-      { width: doc.page.width - 150, align: "center" }
-    );
-    doc.restore();
-
-    doc.y += 52;
-    doc.font("Helvetica-Bold").fontSize(16).fillColor(THEME.charcoal).text(record.subjectName, 45, doc.y, {
-      width: doc.page.width - 90,
-      align: "center",
-    });
-    doc.font("Helvetica-Bold").fontSize(11).fillColor(THEME.gold).text(
-      `Subject Code: ${record.subjectCode}  |  Academic Year: ${record.academicYear}`,
-      45,
-      doc.y + 4,
-      { width: doc.page.width - 90, align: "center" }
-    );
-
-    doc.moveDown(1.5);
-    const cardTop = doc.y;
-    doc.save();
-    doc.fillColor(THEME.forestLight).roundedRect(55, cardTop, doc.page.width - 110, 225, 6).fill();
-    doc.strokeColor(THEME.forest).lineWidth(0.8).roundedRect(55, cardTop, doc.page.width - 110, 225, 6).stroke();
-    doc.restore();
-
-    const coverRows: Array<[string, string]> = [
-      ["Student Name", student.fullName || "Not Available"],
-      ["Registration Number", student.registrationNumber],
-      ["Department", student.department || "Computer Science & Engineering"],
-      ["Year & Semester", `Year ${student.year} / Semester ${record.semester}`],
-      ["Section & Group", `Section ${student.section || "-"} / Group ${student.group}`],
-      ["Assigned Faculty", facultyName],
-      ["Experiments Completed", `${record.completedPrograms} / ${record.totalPrograms} (${displayPct}%)`],
-      ["Record Completeness", isComplete ? "Complete Laboratory Record (100%)" : `Partially Completed Record (${displayPct}%)`],
-      ["Record Reference", recordRef],
-      ["Generated On", formatIst(generatedAt)],
-    ];
-
-    let rowY = cardTop + 14;
-    for (const [label, val] of coverRows) {
-      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text(`${label}:`, 72, rowY, {
-        width: 145,
-      });
-      doc.font("Helvetica").fontSize(9.5).fillColor(THEME.charcoal).text(val, 220, rowY, {
-        width: doc.page.width - 375,
-      });
-      rowY += 20;
-    }
-
-    doc.image(qrBuffer, doc.page.width - 155, cardTop + 18, { width: 82 });
-
-    // Signature spaces on Cover Page
-    const sigY = doc.page.height - 115;
-    doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.charcoal);
-    doc.text("__________________________", 70, sigY);
-    doc.text("Faculty In-Charge", 85, sigY + 15);
-    doc.text("__________________________", doc.page.width - 230, sigY);
-    doc.text("Head of Department (CSE)", doc.page.width - 222, sigY + 15);
-
-    // =========================================================================
-    // PAGE 2 — BONAFIDE CERTIFICATE
-    // =========================================================================
-    doc.addPage();
-    if (hasRgmcetLogo) doc.image(RGMCET_LOGO_PATH, 52, 46, { fit: [52, 52] });
-    if (hasCseLogo) doc.image(CSE_LOGO_PATH, doc.page.width - 106, 46, { fit: [54, 52] });
-
-    doc.font("Helvetica-Bold").fontSize(12).fillColor(THEME.forest).text(
-      "RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY",
-      115,
-      48,
-      { width: doc.page.width - 230, align: "center" }
-    );
-    doc.font("Helvetica").fontSize(9).fillColor(THEME.muted).text(
-      "Department of Computer Science and Engineering",
-      115,
-      doc.y + 3,
-      { width: doc.page.width - 230, align: "center" }
-    );
-
-    doc.moveDown(2.5);
-    doc.font("Helvetica-Bold").fontSize(15).fillColor(THEME.forest).text("BONAFIDE CERTIFICATE", 45, doc.y, {
-      width: doc.page.width - 90,
-      align: "center",
-      underline: true,
+    // Build canonical 1-page landscape standalone certificate PDF and store immutable snapshot
+    const standaloneCertDoc = new PDFDocument({ size: "A4", layout: "landscape", margin: 36 });
+    const certChunks: Buffer[] = [];
+    standaloneCertDoc.on("data", (c: Buffer) => certChunks.push(c));
+    renderTemplate4CertificatePage(standaloneCertDoc, certInput, qrBuffer, hasRgmcetLogo, hasCseLogo);
+    const standaloneCertBuffer: Buffer = await new Promise((resolve, reject) => {
+      standaloneCertDoc.on("end", () => resolve(Buffer.concat(certChunks)));
+      standaloneCertDoc.on("error", reject);
+      standaloneCertDoc.end();
     });
 
-    doc.moveDown(1.8);
-    doc.font("Helvetica").fontSize(11).fillColor(THEME.charcoal).text(
-      `This is to certify that this is the bonafide laboratory record of work carried out by ` +
-        `${student.fullName || student.registrationNumber} (Reg. No: ${student.registrationNumber}), ` +
-        `studying in Year ${student.year}, Semester ${record.semester}, Section ${student.section || "-"}, Group ${student.group}, ` +
-        `Department of Computer Science and Engineering, in the subject "${record.subjectName}" (${record.subjectCode}) ` +
-        `during the Academic Year ${record.academicYear}.`,
-      60,
-      doc.y,
-      { width: doc.page.width - 120, align: "justify", lineGap: 5 }
-    );
+    // Build full Laboratory Record PDF:
+    // Page 1: Landscape Template 4 Certificate
+    // Page 2: Portrait Index of Laboratory Experiments
+    // Page 3+: Portrait Completed Programs, followed by Pending Experiments (if any)
+    const doc = new PDFDocument({ size: "A4", layout: "landscape", margin: 36, bufferPages: true });
+    const chunks: Buffer[] = [];
+    doc.on("data", (c: Buffer) => chunks.push(c));
 
-    doc.moveDown(1.5);
-    const certBoxY = doc.y;
-    doc.save();
-    doc.fillColor(THEME.codeBg).roundedRect(60, certBoxY, doc.page.width - 120, 105, 5).fill();
-    doc.strokeColor(THEME.border).roundedRect(60, certBoxY, doc.page.width - 120, 105, 5).stroke();
-    doc.restore();
+    // PAGE 1 — TEMPLATE 4 LANDSCAPE BONAFIDE CERTIFICATE
+    renderTemplate4CertificatePage(doc, certInput, qrBuffer, hasRgmcetLogo, hasCseLogo);
 
-    const approvalLabel =
-      record.approvalStatus === "APPROVED"
-        ? `Approved (${formatIst(record.approvedAt)})`
-        : record.approvalStatus === "CORRECTIONS_REQUESTED"
-        ? "Corrections Requested by Faculty"
-        : "Pending Faculty Verification";
-
-    doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Academic Record Summary", 75, certBoxY + 12);
-    doc.font("Helvetica").fontSize(9.5).fillColor(THEME.charcoal);
-    doc.text(`Completed Experiments: ${record.completedPrograms} of ${record.totalPrograms} (${displayPct}%)`, 75, certBoxY + 32);
-    doc.text(`Assigned Faculty: ${facultyName}`, 75, certBoxY + 50);
-    doc.text(`Verification / Approval Status: ${approvalLabel}`, 75, certBoxY + 68);
-    doc.text(`Record Reference: ${recordRef}`, 75, certBoxY + 86);
-
-    const certSigY = doc.page.height - 150;
-    doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.charcoal);
-    doc.text("_____________________", 60, certSigY);
-    doc.text("Faculty In-Charge", 68, certSigY + 16);
-    doc.text("_____________________", 230, certSigY);
-    doc.text("Head of Department", 236, certSigY + 16);
-    doc.text("_____________________", 400, certSigY);
-    doc.text("External Examiner", 412, certSigY + 16);
-
-    // =========================================================================
-    // PAGE 3 — EXPERIMENT INDEX (page numbers populated after rendering experiments)
-    // =========================================================================
-    doc.addPage();
+    // PAGE 2 — PORTRAIT INDEX OF LABORATORY EXPERIMENTS (completed first, pending at end)
+    doc.addPage({ size: "A4", layout: "portrait", margin: 45 });
     const indexPageIndex = doc.bufferedPageRange().count - 1;
     doc.font("Helvetica-Bold").fontSize(13).fillColor(THEME.forest).text("INDEX OF LABORATORY EXPERIMENTS", 45, 48, {
       width: doc.page.width - 90,
@@ -806,7 +849,11 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
     });
     doc.moveDown(0.8);
 
-    // Draw index table header
+    const orderedExperiments = [
+      ...experiments.filter((e) => acceptedByCanonical.has(e.canonicalId)),
+      ...experiments.filter((e) => !acceptedByCanonical.has(e.canonicalId)),
+    ];
+
     const idxTableTop = doc.y;
     doc.save();
     doc.fillColor(THEME.forest).rect(45, idxTableTop, doc.page.width - 90, 20).fill();
@@ -814,18 +861,21 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
     doc.text("S.No", 49, idxTableTop + 6, { width: 26 });
     doc.text("Exp", 77, idxTableTop + 6, { width: 26 });
     doc.text("Experiment Title", 105, idxTableTop + 6, { width: 175 });
-    doc.text("Date", 282, idxTableTop + 6, { width: 80 });
-    doc.text("Status", 364, idxTableTop + 6, { width: 65 });
-    doc.text("Marks", 431, idxTableTop + 6, { width: 42 });
-    doc.text("Pg", 475, idxTableTop + 6, { width: 25 });
-    doc.text("Sign", 502, idxTableTop + 6, { width: 45 });
+    doc.text("Date", 282, idxTableTop + 6, { width: 75 });
+    doc.text("Status", 359, idxTableTop + 6, { width: 68 });
+    doc.text("Marks", 429, idxTableTop + 6, { width: 42 });
+    doc.text("Pg", 473, idxTableTop + 6, { width: 25 });
+    doc.text("Sign", 500, idxTableTop + 6, { width: 45 });
     doc.restore();
 
-    const indexRowPositions: Array<{ expId: string; y: number }> = [];
+    const indexRowPositions: Array<{ expId: string; pageIdx: number; y: number }> = [];
     let idxY = idxTableTop + 22;
-    experiments.forEach((exp, i) => {
-      if (idxY > doc.page.height - 70) {
-        doc.addPage();
+    orderedExperiments.forEach((exp, i) => {
+      doc.font("Helvetica").fontSize(7.5);
+      const titleH = doc.heightOfString(exp.title, { width: 172 });
+      const rowH = Math.max(20, Math.ceil(titleH) + 6);
+      if (idxY + rowH > doc.page.height - 65) {
+        doc.addPage({ size: "A4", layout: "portrait", margin: 45 });
         idxY = 50;
       }
       const accepted = acceptedByCanonical.get(exp.canonicalId);
@@ -836,36 +886,39 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
 
       doc.save();
       if (i % 2 === 1) {
-        doc.fillColor(THEME.codeBg).rect(45, idxY - 2, doc.page.width - 90, 20).fill();
+        doc.fillColor(THEME.codeBg).rect(45, idxY - 2, doc.page.width - 90, rowH).fill();
       }
       doc.font("Helvetica").fontSize(7.5).fillColor(THEME.charcoal);
       doc.text(String(i + 1), 49, idxY + 2, { width: 26 });
       doc.text(`#${exp.experimentNumber}`, 77, idxY + 2, { width: 26 });
-      doc.text(exp.title.slice(0, 44), 105, idxY + 2, { width: 175 });
-      doc.text(dateStr, 282, idxY + 2, { width: 80 });
-      doc.fillColor(accepted ? THEME.greenText : THEME.amber).text(statusStr, 364, idxY + 2, { width: 65 });
-      doc.fillColor(THEME.charcoal).text(`${accepted ? awarded : "—"}/${exp.maxMarks}`, 431, idxY + 2, { width: 42 });
-      doc.text("—", 475, idxY + 2, { width: 25 });
-      doc.text(entry?.facultyRemarks ? "Reviewed" : "______", 502, idxY + 2, { width: 45 });
+      doc.text(exp.title, 105, idxY + 2, { width: 172 });
+      doc.text(dateStr, 282, idxY + 2, { width: 75 });
+      doc.fillColor(accepted ? THEME.greenText : THEME.amber).text(statusStr, 359, idxY + 2, { width: 68 });
+      doc.fillColor(THEME.charcoal).text(`${accepted ? awarded : "—"}/${exp.maxMarks}`, 429, idxY + 2, { width: 42 });
+      doc.text("—", 473, idxY + 2, { width: 25 });
+      doc.text(entry?.facultyRemarks ? "Reviewed" : "______", 500, idxY + 2, { width: 45 });
       doc.restore();
 
-      if (doc.bufferedPageRange().count - 1 === indexPageIndex) {
-        indexRowPositions.push({ expId: exp.canonicalId, y: idxY + 2 });
-      }
-      idxY += 20;
+      indexRowPositions.push({
+        expId: exp.canonicalId,
+        pageIdx: doc.bufferedPageRange().count - 1,
+        y: idxY + 2,
+      });
+      idxY += rowH;
     });
+    void indexPageIndex;
 
     // =========================================================================
-    // COMPLETED EXPERIMENT PAGES
+    // COMPLETED EXPERIMENT PAGES (PORTRAIT)
     // =========================================================================
-    const completedExperiments = experiments.filter((e) => acceptedByCanonical.has(e.canonicalId));
-    const pendingExperiments = experiments.filter((e) => !acceptedByCanonical.has(e.canonicalId));
+    const completedExperiments = orderedExperiments.filter((e) => acceptedByCanonical.has(e.canonicalId));
+    const pendingExperiments = orderedExperiments.filter((e) => !acceptedByCanonical.has(e.canonicalId));
     const experimentStartPages = new Map<string, number>();
 
     for (const exp of completedExperiments) {
       const sub = acceptedByCanonical.get(exp.canonicalId);
       const entry = entryByExpNo.get(exp.experimentNumber);
-      doc.addPage();
+      doc.addPage({ size: "A4", layout: "portrait", margin: 45 });
       const startPageNo = doc.bufferedPageRange().count;
       experimentStartPages.set(exp.canonicalId, startPageNo);
 
@@ -877,27 +930,30 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
       );
       const awarded = sub.score > 0 ? Math.min(exp.maxMarks, sub.score) : exp.maxMarks;
       doc.font("Helvetica").fontSize(8.5).fillColor(THEME.muted).text(
-        `Language: ${sub.language}  |  Result: ACCEPTED  |  Awarded Marks: ${awarded}/${exp.maxMarks}  |  Submitted: ${formatIst(sub.submittedAt)}`,
+        `Language: ${sub.language}  |  Result: ACCEPTED  |  Awarded Marks: ${awarded}/${exp.maxMarks}  |  Date: ${formatIst(sub.submittedAt)}`,
         45,
         doc.y + 3,
         { width: doc.page.width - 90 }
       );
       doc.moveDown(0.6);
 
-      // Aim & Problem Statement
+      const cleanAim = stripMarkdownToPlain(entry?.aim || exp.description || "Not Available");
       doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Aim & Problem Statement:");
-      doc.font("Helvetica").fontSize(8.8).fillColor(THEME.charcoal).text(
-        entry?.aim || exp.description || "Not Available",
-        { width: doc.page.width - 90 }
-      );
+      doc.font("Helvetica").fontSize(8.8).fillColor(THEME.charcoal).text(cleanAim, {
+        width: doc.page.width - 90,
+      });
       doc.moveDown(0.4);
 
-      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Algorithm / Procedure:");
-      doc.font("Helvetica").fontSize(8.5).fillColor(THEME.charcoal).text(
-        entry?.algorithm || extractAlgorithmText(exp.description || ""),
-        { width: doc.page.width - 90 }
-      );
-      doc.moveDown(0.5);
+      const cleanAlgo = entry?.algorithm
+        ? stripMarkdownToPlain(entry.algorithm)
+        : extractAlgorithmText(stripMarkdownToPlain(exp.description || ""));
+      if (cleanAlgo) {
+        doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Algorithm / Procedure:");
+        doc.font("Helvetica").fontSize(8.5).fillColor(THEME.charcoal).text(cleanAlgo, {
+          width: doc.page.width - 90,
+        });
+        doc.moveDown(0.5);
+      }
 
       // Student's Actual Submitted Source Code
       doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Student Submitted Source Code:");
@@ -907,31 +963,33 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
       });
       doc.font("Helvetica").moveDown(0.5);
 
-      // Recorded Input & Output (public sample only, never hidden test cases)
+      // Actual corresponding recorded input & output from this submission
       const recordedInput = entry?.sampleInput || exp.sampleInput || "(No standard input required)";
-      const recordedOutput =
-        entry?.actualOutput ||
+      const matchedOutput =
         sub.testResults?.find((tr: any) => tr.output)?.output ||
+        entry?.actualOutput ||
         "All assigned test cases passed.";
       doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Recorded Input & Output:");
-      doc.font("Courier").fontSize(8).fillColor(THEME.charcoal).text(`Input:\n${recordedInput}\n\nOutput:\n${recordedOutput}`, {
+      doc.font("Courier").fontSize(8).fillColor(THEME.charcoal).text(`Input:\n${recordedInput}\n\nOutput:\n${matchedOutput}`, {
         width: doc.page.width - 90,
       });
       doc.font("Helvetica").moveDown(0.5);
 
-      // Test-case Evaluation Summary & Faculty Remarks
+      // Evaluation Summary & Faculty Remarks
       doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Evaluation Summary & Faculty Remarks:");
       doc.font("Helvetica").fontSize(8.5).fillColor(THEME.charcoal).text(
         `Result: ACCEPTED (${sub.passedTestCases}/${sub.totalTestCases} test cases passed)  |  Execution Time: ${sub.executionTime ?? "N/A"} ms  |  Awarded Marks: ${awarded}/${exp.maxMarks}`
       );
-      doc.text(`Faculty Remarks: ${entry?.facultyRemarks || "Not yet reviewed by faculty"}`);
+      if (entry?.facultyRemarks) {
+        doc.text(`Faculty Remarks: ${entry.facultyRemarks}`);
+      }
     }
 
     // =========================================================================
-    // FINAL PAGES — PENDING EXPERIMENTS (only when < 100%)
+    // FINAL PAGES — PENDING EXPERIMENTS (PORTRAIT, only when < 100%)
     // =========================================================================
     if (pendingExperiments.length > 0) {
-      doc.addPage();
+      doc.addPage({ size: "A4", layout: "portrait", margin: 45 });
       const pendingPageNo = doc.bufferedPageRange().count;
 
       doc.save();
@@ -965,25 +1023,24 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
       });
     }
 
-    // Populate actual page numbers into the Index page
-    if (indexRowPositions.length > 0) {
-      doc.switchToPage(indexPageIndex);
-      for (const row of indexRowPositions) {
-        const pg = experimentStartPages.get(row.expId);
-        if (pg) {
-          doc.save();
-          doc.fillColor(THEME.white).rect(474, row.y - 1, 26, 12).fill();
-          doc.font("Helvetica-Bold").fontSize(7.5).fillColor(THEME.forest).text(String(pg), 475, row.y, {
-            width: 25,
-          });
-          doc.restore();
-        }
+    // Populate actual page numbers into the Index page(s)
+    for (const row of indexRowPositions) {
+      const pg = experimentStartPages.get(row.expId);
+      if (pg) {
+        doc.switchToPage(row.pageIdx);
+        doc.save();
+        doc.fillColor(THEME.white).rect(472, row.y - 1, 26, 12).fill();
+        doc.font("Helvetica-Bold").fontSize(7.5).fillColor(THEME.forest).text(String(pg), 473, row.y, {
+          width: 25,
+        });
+        doc.restore();
       }
     }
 
-    // Draw watermark, header, and footer across all buffered pages in a single safe pass
+    // Draw portrait header & footer ONLY on Page 2+ (skip Page 1 Template 4 Certificate completely!)
     const pageRange = doc.bufferedPageRange();
-    for (let i = pageRange.start; i < pageRange.start + pageRange.count; i++) {
+    const recordRef = `RGMCET-${record.subjectCode}-${student.registrationNumber}`;
+    for (let i = pageRange.start + 1; i < pageRange.start + pageRange.count; i++) {
       doc.switchToPage(i);
       drawPageChrome(
         doc,
@@ -1003,8 +1060,8 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
     });
 
     const checksumSha256 = crypto.createHash("sha256").update(pdfBuffer).digest("hex");
-    const filename = `RGMCET_${student.registrationNumber}_${record.subjectCode}_v${nextVersion}.pdf`;
-    const filePath = path.join(STORAGE_DIR, filename);
+    const { recordFilename } = buildLabRecordFilenames(student.registrationNumber, student.fullName);
+    const filePath = path.join(STORAGE_DIR, recordFilename);
     try {
       await ensureStorageDir();
       await fs.writeFile(filePath, pdfBuffer);
@@ -1015,11 +1072,44 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
       });
     }
 
+    // Supersede older active certificates for this record and persist the immutable new certificate snapshot
+    await prisma.labRecordCertificate.updateMany({
+      where: { laboratoryRecordId: recordId, status: "ACTIVE" },
+      data: { status: "SUPERSEDED" },
+    });
+    await prisma.labRecordCertificate.create({
+      data: {
+        verificationId,
+        laboratoryRecordId: recordId,
+        studentMasterId: student.id,
+        labAllocationId: alloc.id,
+        registrationNumber: student.registrationNumber,
+        studentName: student.fullName || student.registrationNumber,
+        department: student.department || "Computer Science and Engineering",
+        year: student.year,
+        semester: record.semester,
+        section: student.section || null,
+        group: student.group,
+        subjectCode: record.subjectCode,
+        subjectName: record.subjectName,
+        academicYear: record.academicYear,
+        facultyName,
+        recordVersion: nextVersion,
+        completedPrograms: record.completedPrograms,
+        totalPrograms: record.totalPrograms,
+        completionPct: displayPct,
+        verificationUrl,
+        certificatePdfB64: standaloneCertBuffer.toString("base64"),
+        status: "ACTIVE",
+        issuedAt: generatedAt,
+      },
+    });
+
     const updatedRecord = await prisma.laboratoryRecord.update({
       where: { id: recordId },
       data: {
         pdfStatus: "READY",
-        storageKey: filename,
+        storageKey: recordFilename,
         checksumSha256,
         recordVersion: nextVersion,
         generatedAt,
@@ -1042,7 +1132,7 @@ export async function getAuthorizedLabRecordPdf(recordId: string, userId: string
 
   const student = await prisma.studentMaster.findUnique({
     where: { id: record.studentMasterId },
-    select: { registrationNumber: true },
+    select: { registrationNumber: true, fullName: true },
   });
   const alloc = await prisma.labAllocation.findUnique({
     where: { id: record.labAllocationId },
@@ -1089,10 +1179,19 @@ export async function getAuthorizedLabRecordPdf(recordId: string, userId: string
     );
   }
 
-  const downloadName = `RGMCET_${student?.registrationNumber || "STUDENT"}_${record.subjectCode}_Lab_Record.pdf`;
+  const { recordFilename: downloadName } = buildLabRecordFilenames(
+    student?.registrationNumber || "STUDENT",
+    student?.fullName || "STUDENT"
+  );
+
+  // Ensure an active certificate snapshot exists for the current record revision
+  const activeCert = await prisma.labRecordCertificate.findFirst({
+    where: { laboratoryRecordId: record.id, status: "ACTIVE" },
+    select: { id: true, certificatePdfB64: true },
+  });
 
   const filePath = record.storageKey ? path.join(STORAGE_DIR, record.storageKey) : null;
-  if (filePath && record.pdfStatus === "READY" && (await fileExists(filePath))) {
+  if (filePath && record.pdfStatus === "READY" && activeCert?.certificatePdfB64 && (await fileExists(filePath))) {
     const buffer = await fs.readFile(filePath);
     return { buffer, downloadName, record };
   }
@@ -1100,6 +1199,95 @@ export async function getAuthorizedLabRecordPdf(recordId: string, userId: string
   // Generate dynamically (deduplicated) and stream directly without relying on ephemeral disk
   const generated = await generateLabRecordPdfWithBuffer(record.id);
   return { buffer: generated.buffer, downloadName, record: generated.record };
+}
+
+export async function getAuthorizedStandaloneCertificatePdf(recordId: string, userId: string, role: string) {
+  const { record } = await getAuthorizedLabRecordPdf(recordId, userId, role);
+  const student = await prisma.studentMaster.findUnique({
+    where: { id: record.studentMasterId },
+    select: { registrationNumber: true, fullName: true },
+  });
+  let cert = await prisma.labRecordCertificate.findFirst({
+    where: { laboratoryRecordId: record.id, status: "ACTIVE" },
+    orderBy: { issuedAt: "desc" },
+  });
+  if (!cert || !cert.certificatePdfB64) {
+    await generateLabRecordPdfWithBuffer(record.id);
+    cert = await prisma.labRecordCertificate.findFirst({
+      where: { laboratoryRecordId: record.id, status: "ACTIVE" },
+      orderBy: { issuedAt: "desc" },
+    });
+  }
+  if (!cert || !cert.certificatePdfB64) {
+    throw new ApiError("Certificate snapshot could not be generated", 500);
+  }
+  const { certificateFilename } = buildLabRecordFilenames(
+    student?.registrationNumber || cert.registrationNumber,
+    student?.fullName || cert.studentName
+  );
+  return {
+    buffer: Buffer.from(cert.certificatePdfB64, "base64"),
+    downloadName: certificateFilename,
+    verificationId: cert.verificationId,
+    verificationUrl: cert.verificationUrl,
+  };
+}
+
+export async function getPublicCertificateVerification(verificationId: string) {
+  const cert = await prisma.labRecordCertificate.findUnique({
+    where: { verificationId: (verificationId || "").trim() },
+    select: {
+      verificationId: true,
+      status: true,
+      issuedAt: true,
+      revokedAt: true,
+      recordVersion: true,
+      registrationNumber: true,
+      studentName: true,
+      department: true,
+      year: true,
+      semester: true,
+      section: true,
+      group: true,
+      subjectCode: true,
+      subjectName: true,
+      academicYear: true,
+      facultyName: true,
+      completedPrograms: true,
+      totalPrograms: true,
+      completionPct: true,
+      verificationUrl: true,
+    },
+  });
+  if (!cert) {
+    throw new ApiError("Certificate not found or invalid verification identifier", 404);
+  }
+  return cert;
+}
+
+export async function getPublicCertificatePdf(verificationId: string) {
+  const cert = await prisma.labRecordCertificate.findUnique({
+    where: { verificationId: (verificationId || "").trim() },
+    select: {
+      verificationId: true,
+      status: true,
+      registrationNumber: true,
+      studentName: true,
+      certificatePdfB64: true,
+    },
+  });
+  if (!cert || !cert.certificatePdfB64) {
+    throw new ApiError("Certificate PDF not found", 404);
+  }
+  if (cert.status === "REVOKED") {
+    throw new ApiError("This certificate has been revoked", 410);
+  }
+  const { certificateFilename } = buildLabRecordFilenames(cert.registrationNumber, cert.studentName);
+  return {
+    buffer: Buffer.from(cert.certificatePdfB64, "base64"),
+    downloadName: certificateFilename,
+    status: cert.status,
+  };
 }
 
 export async function listFacultyLabRecords(userId: string) {

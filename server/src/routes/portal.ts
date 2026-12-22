@@ -24,6 +24,7 @@ import {
   revokeFacultySessionsHandler,
   studentLabRecordsHandler,
   downloadLabRecordPdfHandler,
+  downloadLabRecordCertificateHandler,
   retryLabRecordPdfHandler,
   facultyLabRecordsHandler,
   approveLabRecordHandler,
@@ -118,6 +119,7 @@ router.get("/reports/export", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), expo
 // Laboratory Records & PDF generation
 router.get("/student/lab-records", authorize("STUDENT"), studentLabRecordsHandler);
 router.get("/lab-records/:recordId/download", authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"), downloadLabRecordPdfHandler);
+router.get("/lab-records/:recordId/certificate", authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"), downloadLabRecordCertificateHandler);
 router.post("/lab-records/:recordId/retry", authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"), retryLabRecordPdfHandler);
 router.get("/faculty/lab-records", authorize("FACULTY"), facultyLabRecordsHandler);
 router.post("/lab-records/:recordId/approve", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), approveLabRecordHandler);

@@ -117,6 +117,8 @@ export function createApp(): AppWithIO {
           ...helmet.contentSecurityPolicy.getDefaultDirectives(),
           "worker-src": ["'self'", "blob:"],
           "img-src": ["'self'", "data:", "blob:"],
+          "frame-src": ["'self'", "blob:"],
+          "object-src": ["'self'", "blob:"],
         },
       },
     })

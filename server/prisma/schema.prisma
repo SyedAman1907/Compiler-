@@ -3334,3 +3334,36 @@ model LabRecordApproval {
   @@index([entryId])
   @@index([status])
 }
+
+model LabRecordCertificate {
+  id                 String    @id @default(uuid())
+  verificationId     String    @unique
+  laboratoryRecordId String
+  studentMasterId    String
+  labAllocationId    String
+  registrationNumber String
+  studentName        String
+  department         String
+  year               Int
+  semester           Int
+  section            String?
+  group              String
+  subjectCode        String
+  subjectName        String
+  academicYear       String
+  facultyName        String
+  recordVersion      Int
+  completedPrograms  Int
+  totalPrograms      Int
+  completionPct      Int
+  verificationUrl    String
+  certificatePdfB64  String?   @db.Text
+  status             String    @default("ACTIVE")
+  issuedAt           DateTime  @default(now())
+  revokedAt          DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([laboratoryRecordId])
+  @@index([studentMasterId])
+  @@index([status])
+}

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll } from "vitest";
 import request from "supertest";
 import type { Application } from "express";
 import { isLegitimateLabExperiment } from "../src/services/labProgramLibrary.service";
+import { buildLabRecordFilenames } from "../src/services/labRecord.service";
 import { createApp } from "../src/app";
 
 describe("Academic Intelligence & Default Question Guards", () => {
@@ -16,6 +17,12 @@ describe("Academic Intelligence & Default Question Guards", () => {
     expect(isLegitimateLabExperiment({ title: "Practice Question", slug: "practice-array-1" })).toBe(false);
     expect(isLegitimateLabExperiment({ title: "Demo Problem", slug: "demo-ml-1" })).toBe(false);
     expect(isLegitimateLabExperiment({ title: "Linear Regression Lab", slug: "ml-linear-reg" })).toBe(true);
+  });
+
+  it("formats dynamic lab record and certificate filenames from StudentMaster", () => {
+    const names = buildLabRecordFilenames("24091a0514", "Syed Aman Mirzanullah");
+    expect(names.recordFilename).toBe("24091A0514_SYED_AMAN_MIRZANULLAH.pdf");
+    expect(names.certificateFilename).toBe("24091A0514_SYED_AMAN_MIRZANULLAH_CERTIFICATE.pdf");
   });
 
   it("registers all academic intelligence routes with authentication guards (no 404)", async () => {

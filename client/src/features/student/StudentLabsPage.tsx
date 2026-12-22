@@ -99,14 +99,14 @@ export function StudentLabsPage() {
     onError: (err: any) => toast.error(err?.response?.data?.error || "Regeneration failed"),
   });
 
-  async function handlePdf(recordId: string, inline: boolean, filename: string) {
+  async function handlePdf(recordId: string, inline: boolean, filename: string, isCertificate = false) {
     if (pdfBusyId === recordId) return;
     setPdfBusyId(recordId);
     try {
-      const res = await api.get(
-        `/portal/lab-records/${recordId}/download?inline=${inline ? "1" : "0"}`,
-        { responseType: "blob" }
-      );
+      const endpoint = isCertificate
+        ? `/portal/lab-records/${recordId}/certificate?inline=${inline ? "1" : "0"}`
+        : `/portal/lab-records/${recordId}/download?inline=${inline ? "1" : "0"}`;
+      const res = await api.get(endpoint, { responseType: "blob" });
       const url = window.URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
       if (inline) {
         window.open(url, "_blank", "noopener,noreferrer");
@@ -250,7 +250,15 @@ export function StudentLabsPage() {
                 : pdfState === "ELIGIBLE"
                 ? "Eligible (>70%) — click Preview or Download to generate."
                 : "Complete >70% to unlock PDF.";
-            const fileName = `RGMCET_${student.registrationNumber}_${lab.subjectCode}_Lab_Record.pdf`;
+            const safeName = (student.fullName || "STUDENT")
+              .trim()
+              .toUpperCase()
+              .replace(/\s+/g, "_")
+              .replace(/[^A-Z0-9_-]/g, "")
+              .replace(/_+/g, "_") || "STUDENT";
+            const safeReg = (student.registrationNumber || "STUDENT").trim().toUpperCase();
+            const fileName = `${safeReg}_${safeName}.pdf`;
+            const certFileName = `${safeReg}_${safeName}_CERTIFICATE.pdf`;
             const facultyDisplay =
               formatFacultyName(lab.faculty?.title, lab.faculty?.fullName) ||
               rec?.facultyName ||
@@ -390,6 +398,26 @@ export function StudentLabsPage() {
                       >
                         <Download className="h-3.5 w-3.5 mr-1" />
                         Download Lab Record PDF
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={pdfBusyId === rec.id}
+                        onClick={() => handlePdf(rec.id, true, certFileName, true)}
+                      >
+                        <Eye className="h-3.5 w-3.5 mr-1" />
+                        View Certificate
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={pdfBusyId === rec.id}
+                        onClick={() => handlePdf(rec.id, false, certFileName, true)}
+                      >
+                        <Download className="h-3.5 w-3.5 mr-1" />
+                        Download Certificate
                       </Button>
                       {(pdfStatus === "UPDATE_AVAILABLE" || pdfStatus === "FAILED" || pdfState === "GENERATING") && (
                         <Button
