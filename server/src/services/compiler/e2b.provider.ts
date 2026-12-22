@@ -201,9 +201,11 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
         }
       }
 
-      const cmd = req.stdin
-        ? `printf %s ${JSON.stringify(req.stdin)} | ${runCmd}`
-        : runCmd;
+      let cmd = runCmd;
+      if (req.stdin) {
+        await sandbox.files.write("/home/user/__stdin.txt", req.stdin);
+        cmd = `${runCmd} < /home/user/__stdin.txt`;
+      }
       const runRes = await sandbox.commands.run(cmd, {
         cwd: "/home/user",
         timeoutMs,
