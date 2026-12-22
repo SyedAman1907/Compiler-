@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Calendar } from "lucide-react";
+import { Calendar, Eye, EyeOff } from "lucide-react";
 import { Input } from "./input";
 import { cn } from "@/lib/utils";
 
@@ -25,8 +25,34 @@ function dmyToIso(dmy: string): string {
   return `${m[3]}-${m[2]}-${m[1]}`;
 }
 
+export function isValidCalendarDmy(dmy: string): { valid: boolean; reason?: string } {
+  const m = dmy.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return { valid: false, reason: "Please enter Date of Birth in DD/MM/YYYY format." };
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  const year = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 1940) {
+    return { valid: false, reason: "Please enter a valid calendar Date of Birth." };
+  }
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  if (
+    dt.getUTCFullYear() !== year ||
+    dt.getUTCMonth() !== month - 1 ||
+    dt.getUTCDate() !== day
+  ) {
+    return { valid: false, reason: "Please enter a valid calendar Date of Birth." };
+  }
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  if (dt.getTime() > todayUtc) {
+    return { valid: false, reason: "Date of Birth cannot be in the future." };
+  }
+  return { valid: true };
+}
+
 /**
- * DateInput supports both DD/MM/YYYY keyboard input and native date picker.
+ * DateInput supports masked DD/MM/YYYY keyboard input (with slash auto-insertion),
+ * optional visibility toggle, and a synchronized native date picker without browser autofill history.
  */
 export function DateInput({
   id,
@@ -38,6 +64,7 @@ export function DateInput({
   ...props
 }: DateInputProps) {
   const hiddenPickerRef = React.useRef<HTMLInputElement>(null);
+  const [visible, setVisible] = React.useState(false);
 
   const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     let raw = e.target.value.replace(/[^\d/]/g, "");
@@ -69,18 +96,24 @@ export function DateInput({
     }
   };
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+
   return (
     <div className={cn("relative flex items-center", className)}>
       <Input
         id={id}
-        type="text"
+        name="rgmcse_student_dob_secret"
+        type={visible ? "text" : "password"}
         inputMode="numeric"
+        autoComplete="new-password"
+        data-lpignore="true"
+        data-form-type="other"
         value={value}
         onChange={handleTextChange}
         placeholder={placeholder}
         disabled={disabled}
         maxLength={10}
-        className="pr-10 h-11"
+        className="pr-16 h-11 font-mono"
         {...props}
       />
       <input
@@ -88,11 +121,22 @@ export function DateInput({
         type="date"
         tabIndex={-1}
         aria-hidden="true"
+        autoComplete="off"
+        max={todayIso}
         value={dmyToIso(value)}
         onChange={handlePickerChange}
         disabled={disabled}
         className="sr-only"
       />
+      <button
+        type="button"
+        onClick={() => setVisible((v) => !v)}
+        disabled={disabled}
+        aria-label={visible ? "Hide Date of Birth" : "Show Date of Birth"}
+        className="absolute right-9 p-1 text-muted-foreground hover:text-foreground rounded focus:outline-none focus:ring-2 focus:ring-ring"
+      >
+        {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
       <button
         type="button"
         onClick={openPicker}

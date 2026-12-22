@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
-import { DateInput } from "@/components/ui/date-input";
+import { DateInput, isValidCalendarDmy } from "@/components/ui/date-input";
 import { Alert } from "@/components/ui/alert";
 import { cn } from "@/lib/utils";
 
@@ -76,6 +76,10 @@ export function Login() {
   function handleRoleChange(nextRole: RoleTab) {
     setRole(nextRole);
     setAuthError(null);
+    if (nextRole !== "student") {
+      setRegistrationNumber("");
+      setDateOfBirth("");
+    }
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -85,12 +89,13 @@ export function Login() {
     if (role === "student") {
       const reg = registrationNumber.trim().toUpperCase();
       const dob = dateOfBirth.trim();
-      if (!reg) {
-        setAuthError("Registration number is required.");
+      if (!reg || !/^[0-9A-Z]{6,16}$/.test(reg)) {
+        setAuthError("Please enter a valid Registration Number (e.g. 24091A0514).");
         return;
       }
-      if (!dob || !/^\d{2}\/\d{2}\/\d{4}$|^\d{4}-\d{2}-\d{2}$/.test(dob)) {
-        setAuthError("Please enter your Date of Birth in DD/MM/YYYY format.");
+      const dobCheck = isValidCalendarDmy(dob);
+      if (!dobCheck.valid) {
+        setAuthError(dobCheck.reason || "Please enter a valid Date of Birth in DD/MM/YYYY format.");
         return;
       }
 
@@ -105,6 +110,9 @@ export function Login() {
           setAuthError("Unexpected response from authentication server.");
           return;
         }
+        // Clear sensitive form state immediately upon successful login
+        setRegistrationNumber("");
+        setDateOfBirth("");
         setAuth(payload.user, payload.token, payload.student || null);
         if (payload.student && payload.student.profileCompleted === false) {
           navigate("/student/profile/complete", { replace: true });
@@ -198,7 +206,12 @@ export function Login() {
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+        <form
+          onSubmit={handleSubmit}
+          noValidate
+          autoComplete={role === "student" ? "off" : "on"}
+          className="space-y-4"
+        >
           {role === "student" ? (
             <>
               <div className="space-y-1.5">
@@ -207,11 +220,14 @@ export function Login() {
                 </Label>
                 <Input
                   id="reg-number"
+                  name="rgmcse_student_reg_field"
                   type="text"
-                  autoComplete="username"
+                  autoComplete="off"
+                  data-lpignore="true"
+                  data-form-type="other"
                   placeholder="24091A05XX"
                   value={registrationNumber}
-                  onChange={(e) => setRegistrationNumber(e.target.value.toUpperCase())}
+                  onChange={(e) => setRegistrationNumber(e.target.value.replace(/\s+/g, "").toUpperCase())}
                   disabled={loading}
                   className="h-11 font-mono uppercase"
                 />
