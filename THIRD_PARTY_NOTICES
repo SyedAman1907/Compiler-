@@ -1,0 +1,40 @@
+THIRD-PARTY SOFTWARE AND ASSET NOTICES
+RGMCSE Compiler
+
+This project incorporates third-party open-source packages, fonts, and institutional branding assets under their respective licenses:
+
+1. Core Frontend & UI Dependencies
+- React / React DOM (MIT License) — Meta Platforms, Inc.
+- Vite (MIT License) — Evan You & Vite Contributors
+- TypeScript (Apache-2.0 License) — Microsoft Corporation
+- Tailwind CSS / PostCSS / Autoprefixer (MIT License) — Tailwind Labs, Inc.
+- Radix UI Primitives (MIT License) — WorkOS
+- Monaco Editor & @monaco-editor/react (MIT License) — Microsoft Corporation / Suren Atoyan
+- xterm.js & @xterm/addon-fit (MIT License) — xterm.js authors
+- TanStack Query (MIT License) — Tanner Linsley
+- Zustand / React Hook Form / Zod / Framer Motion / Recharts / ReactFlow / Sonner (MIT License)
+- Lucide React Icons (ISC License) — Lucide Contributors
+- Axios (MIT License) — Matt Zabriskie & Axios Contributors
+- Socket.IO Client (MIT License) — Automattic / Socket.IO Contributors
+
+2. Core Backend & Infrastructure Dependencies
+- Express (MIT License) — TJ Holowaychuk & Express Contributors
+- Prisma & @prisma/client (Apache-2.0 License) — Prisma Data, Inc.
+- BullMQ & ioredis (MIT License) — Taskforce.sh / Luin
+- Socket.IO & @socket.io/redis-adapter (MIT License) — Socket.IO Contributors
+- E2B SDK (Apache-2.0 License) — E2B (FoundryLabs, Inc.)
+- PDFKit (MIT License) — Devon Govett
+- pdf-parse (MIT License) — Mehmet Kozan / Contributors
+- qrcode (MIT License) — Ryan Day
+- ExcelJS (MIT License) — Guyon Roche
+- jsonwebtoken / bcryptjs / argon2 / helmet / cors / compression / dotenv / multer / nodemailer / node-cron / swagger-jsdoc / swagger-ui-express (MIT / ISC / BSD-3-Clause)
+- csv-parse (MIT License) — Adaltas
+- Vitest / Supertest / Playwright (MIT / Apache-2.0 License)
+
+3. Bundled Certificate Fonts (server/assets/fonts/)
+- Playfair Display (SIL Open Font License 1.1) — Claus Eggers Sørensen
+- Libre Baskerville (SIL Open Font License 1.1) — Impallari Type
+- Source Serif 4 (SIL Open Font License 1.1) — Frank Grießhammer / Adobe
+
+4. Institutional Branding Assets (server/assets/branding/, client/public/assets/branding/)
+- RGMCET College Logo and Department of CSE Logo are proprietary institutional marks of Rajeev Gandhi Memorial College of Engineering & Technology (Autonomous), Nandyal, used with institutional authorization for official academic records and deployments. Third-party forks must replace these logos with their own organization's branding.

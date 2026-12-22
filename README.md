@@ -1,128 +1,147 @@
-# RGMCSE Compiler — Academic Platform
+# RGMCSE Compiler
 
-An institutional academic coding, laboratory management, and collaborative learning platform built for Rajeev Gandhi Memorial College of Engineering & Technology (RGMCET) — Department of Computer Science & Engineering.
+[![Node.js](https://img.shields.io/badge/Node.js-20%2B-064E3B?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-064E3B?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![React](https://img.shields.io/badge/React-18-064E3B?logo=react&logoColor=white)](https://react.dev/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Prisma-064E3B?logo=postgresql&logoColor=white)](https://www.prisma.io/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-F58220.svg)](./LICENSE)
+
+**RGMCSE Compiler** is an academic coding, interactive laboratory execution, competitive programming, and digital record management platform built for the Department of Computer Science and Engineering.
 
 ---
 
-## Implemented & Verified Features
+## Key Capabilities
 
-- **Role-Based Authentication & Identity Management**
-  - **Student DOB Login** (`POST /api/auth/student/dob-login`): Official registration number + Date of Birth authentication backed by PostgreSQL (`StudentMaster`, `StudentCredential`, Argon2/bcrypt + server pepper), canonical `YYYY-MM-DD` normalization, and mandatory profile completion. Public student signup is disabled.
-  - **Faculty Login**: Login via authorized email or official Employee ID (`EMP1001`–`EMP1005`), linked to `FacultyMaster` and assigned laboratories/sections/groups.
-  - **Admin / HOD Portal & Credential Management**: Administrator login, student credential Excel import (`YYYY-MM-DD` + Excel 1900/1904 serial handling), student session revocation & account suspension, and Faculty Credentials management (one-time temporary password generation, reset, activate/suspend, session revocation, reauthentication, and audit logging).
-- **Server-Authorized 3-Mode Assessment Policy (`PRACTICE`, `LAB`, `CONTEST`)**
-  - Centralized `assessmentPolicy.service.ts` enforces mode rules from the backend session and active schedules.
-  - **Practice Mode**: Unrestricted learning (copy/paste, tab switching, AI Assistant, discussions, no violation tracking).
-  - **Lab & Contest Modes**: AI Assistant and solution discussions disabled at backend (`403`) and UI levels, registration number watermark, session timer, clipboard/visibility monitoring, 3-second violation deduplication, and 3-strike policy (warning → final warning → session suspension with authorized reactivation).
-- **Redesigned Compiler & Independent Docker Execution Engine**
-  - Full-width standalone practice compiler (Monaco Editor, language selector, font size control, live compiler health badge with retry, collapsible AI Assistant panel), split-screen problem workspace, and focused restricted lab/contest workspace.
-  - Independent **Docker Compiler Execution Engine** (`compiler-engine/` on port `4000`, Express + TypeScript + `dockerode`) using 6 hardened, non-root (`UID 10001`), network-isolated (`NetworkMode: "none"`), read-only rootfs (`ReadonlyRootfs: true`) runtime images:
-    - `cynex-compiler-c` (`alpine:3.21` + `gcc musl-dev`, `252MB`)
-    - `cynex-compiler-cpp` (`alpine:3.21` + `g++ musl-dev`, `340MB`)
-    - `cynex-compiler-java` (`eclipse-temurin:21-jdk-jammy`, `675MB`)
-    - `cynex-compiler-python` (`python:3.12-slim-bookworm`, `185MB`)
-    - `cynex-compiler-javascript` (`node:22-alpine`, `239MB`)
-    - `cynex-compiler-ml` (`python:3.12-slim-bookworm` + NumPy, Pandas, Scikit-learn, Matplotlib `Agg`, Seaborn, SciPy, Joblib, OpenPyXL + PNG graph extraction, `822MB`)
-  - Bounded concurrency (`COMPILER_MAX_CONCURRENT_CONTAINERS=2`), `COMPILER_EXECUTION_ENABLED` kill switch (returns HTTP `503` when disabled), BullMQ + Redis queue integration, and guaranteed container cleanup.
-- **HOD Compiler Infrastructure Monitor (`/admin/compiler-monitoring`)**
-  - Live Docker Engine status, available runtime images, active containers, Redis BullMQ queue counts, execution metrics, and admin pause/resume kill switch.
-- **AI Coding Assistant (`POST /api/ai/explain`)**
-  - Powered by Gemini (`gemini-3.5-flash-lite` / `gemini-3.8-flash`) with Groq fallback, PII stripping, 15-minute response caching, and request deduplication.
-- **Discussion Forum & Community Leaderboard**
-  - Real-time/filtered discussions (`Latest`, `Top`, `Unanswered`, `Trending`, `Faculty Verified`) with race-safe `AbortController` filtering, verified author identities (name, registration number/faculty role, timestamp), upvotes, accepted answers, bookmarks, and community points.
-- **Laboratory Completion Tracking & Automatic Lab Record PDFs**
-  - Student-wise and laboratory-wise completion tracking (`LaboratoryRecord` Prisma model).
-  - Asynchronous A4 portrait PDF generation via BullMQ + `pdfkit` + `qrcode` + SHA-256 document checksum + diagonal registration number watermark on every page, with Student preview/download, Faculty approval/bulk ZIP download, and HOD analytics dashboard.
+### Student Portal
+- **Interactive IDE & PTY Terminal**: Monaco Editor + xterm.js connected to E2B interactive sandboxes supporting `C`, `C++`, `Java 21`, `Python 3`, `Python ML`, and `JavaScript` with real-time `stdin`/`stdout`/`stderr`, `Stop`, `EOF`, and `Restart`.
+- **My Laboratories & Digital Records**: Track assigned experiments, marks, attendance, and record completion (`>70%` eligibility) with **Preview Record**, **Download Lab Record PDF** (`REGNO_FULLNAME.pdf`), **View/Download Certificate** (A4 portrait classic university certificate with QR verification), and **Regenerate**.
+- **Coding Battles & Contests**: Fullscreen `1v1`, `2v2`, `3v3`, and `4v4` team battles with shared `BTL-*` invitation codes, FCFS team allocation, Socket.IO live scoreboards, and 3-strike anti-cheating enforcement.
+- **Unified Leaderboard & Profile**: Combined LeetCode, Contest, and Community rankings (`40/40/20` configurable weights), live LeetCode synchronization, and Student Question Contribution (`DRAFT → VALIDATED → PENDING_REVIEW → APPROVED → PUBLISHED`).
 
-## Pending / Environment-Dependent Items
+### Faculty Portal
+- **Role-Scoped Academic Intelligence**: View only officially assigned students across subjects, sections, and groups.
+- **Experiment-Wise Analytics & Student 360°**: Inspect per-experiment completion, first-attempt acceptance rates, code submissions, Students Needing Attention, academic support notes, and recipient-previewed in-app reminders.
+- **Direct Question Publishing**: Technical validation via E2B and direct publication to practice, battles, contests, or laboratories.
 
-- **Local Windows Docker Desktop**: Requires Administrator/UAC elevation to install Docker Desktop on Windows if not yet installed; once installed, run `npm run docker:build && npm run docker:start && npm run compiler:test`.
-- **Production Compiler Execution Host**: Railway standard services do not expose a Docker daemon for child containers. Deploy `compiler-engine` on a Docker-capable Linux VPS by building directly from source (`scripts/install-docker-linux.sh` + `docker compose -f docker-compose.production.yml up -d --build`) with no external registry or third-party compiler API required, then point `COMPILER_ENGINE_URL` on Railway to that HTTPS host with `COMPILER_ENGINE_API_KEY`. (Optional GHCR publishing is available via the manual `publish-ghcr.yml` workflow.)
+### HOD / Admin Portal
+- **Department-Wide Analytics & Faculty Drilldown**: Deduplicated student totals, interactive PostgreSQL-backed charts, and faculty-wise allocation management.
+- **Central Question Bank & Review**: Approve, request changes, reject, or archive student-contributed questions with version and audit history.
+- **Data Integrity Monitor & Lab Record Oversight**: Detect missing allocations, failed PDF jobs, unsynced LeetCode links, and unauthorized default questions with safe idempotent repair actions.
+
+---
+
+## System Architecture
+
+```mermaid
+flowchart LR
+  UI["React + Vite + Monaco + xterm.js"] -->|REST + JWT + CSRF| API["Express + TypeScript API"]
+  UI <-->|WebSocket| IO["Socket.IO"]
+  API --> PG[("PostgreSQL + Prisma")]
+  API --> RD[("Redis + BullMQ")]
+  API --> E2B["E2B Interactive PTY Sandboxes"]
+  API --> PDF["PDFKit + QRCode Generator"]
+```
 
 ---
 
 ## Technology Stack
 
-- **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, TanStack Query, Zustand, React Hook Form, Zod, Monaco Editor, Recharts
-- **Backend**: Node.js, Express.js, TypeScript, Prisma ORM, PostgreSQL, Redis Cloud, BullMQ, Socket.IO, JWT, PDFKit, QRCode
-- **Code Execution**: Railway Sandboxes (`railway` SDK) / Self-hosted Piston
-- **AI**: Google Gemini API & Groq API
+| Layer | Technologies |
+|---|---|
+| Frontend | React 18, TypeScript, Vite, Tailwind CSS, Radix UI, Monaco Editor, xterm.js, TanStack Query, Recharts |
+| Backend | Node.js, Express, TypeScript, Prisma ORM, BullMQ, Socket.IO, Zod, Helmet |
+| Execution & PDFs | E2B SDK (interactive PTY + batch evaluation), PDFKit, QRCode, ExcelJS, pdf-parse |
+| Data & Infra | PostgreSQL, Redis, Railway |
 
 ---
 
-## Architecture Overview
-
-```text
-Student → Railway Frontend → Railway Backend → Cloudflare Tunnel (or localhost.run SSH Fallback) → Local Docker Compiler → Execution Result
-```
-
-```text
-cynex-codearena/
-├── client/                  # React + Vite + TypeScript frontend
-│   └── src/
-│       ├── components/      # Reusable UI, tables, skeletons, feedback, auth guards
-│       ├── features/        # Role-based Student, Faculty, HOD & Compiler workspaces
-│       ├── layouts/         # AppShell (collapsible sidebar, breadcrumbs, notifications)
-│       ├── pages/           # Auth, Discussions, Profile, Shared pages
-│       ├── services/        # Axios API client & Socket.IO helpers
-│       └── stores/          # Zustand auth & UI state
-├── server/                  # Modular Express + TypeScript backend
-│   ├── prisma/              # Schema & PostgreSQL migrations
-│   ├── src/
-│   │   ├── config/          # Env, Redis, logger
-│   │   ├── controllers/     # Auth, Portal, Compiler, Forum, AI, Contests, Problems
-│   │   ├── middleware/      # JWT auth, role guards, rate limits, error handling
-│   │   ├── routes/          # REST API routes
-│   │   ├── services/        # Business logic, AssessmentPolicy, LabRecord PDF, AI, Compiler
-│   │   ├── utils/           # Date & registration normalization
-│   │   └── workers/         # BullMQ compiler & PDF workers
-│   └── tests/               # Vitest API & security guard tests
-├── railway.json             # Railway deployment configuration
-└── .env.example             # Sanitized environment variable template
-```
-
----
-
-## Local Installation
+## Local Setup & Installation
 
 ### Prerequisites
-- Node.js 22+
-- PostgreSQL 15+
-- Redis (local or Redis Cloud)
+- Node.js `>= 20`
+- PostgreSQL database
+- Redis instance (optional for local dev; required for BullMQ workers in production)
+- E2B API key (`E2B_API_KEY`) for sandbox code execution
 
-### Setup
-1. **Clone & install dependencies**:
-   ```bash
-   git clone https://github.com/SyedAman1907/Compiler-.git
-   cd Compiler-
-   npm install
-   npm install --prefix server
-   npm install --prefix client
-   ```
-2. **Configure environment**:
-   Copy `.env.example` to `server/.env` and fill in `DATABASE_URL`, `REDIS_URL`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `DOB_PEPPER`, and optional `RAILWAY_TOKEN` / `GEMINI_API_KEY`.
-3. **Run database migrations**:
-   ```bash
-   npx --prefix server prisma migrate deploy
-   npx --prefix server prisma generate
-   ```
-4. **Start development servers**:
-   ```bash
-   npm run dev
-   ```
-   - Frontend: `http://localhost:5173`
-   - Backend API: `http://localhost:5000`
-5. **Run tests & typechecks**:
-   ```bash
-   npm run typecheck
-   npm test
-   ```
+### 1. Install Dependencies
+```bash
+npm install
+npm --prefix server install
+npm --prefix client install
+```
+
+### 2. Configure Environment Variables
+Copy `.env.example` to `server/.env` (never commit real `.env` files or credentials):
+```bash
+cp .env.example server/.env
+```
+Key variables:
+- `DATABASE_URL` — PostgreSQL connection string
+- `REDIS_URL` — Redis connection string
+- `JWT_SECRET`, `JWT_REFRESH_SECRET`, `DOB_PEPPER` — authentication secrets
+- `E2B_API_KEY` — E2B sandbox API key
+- `CLIENT_URL`, `CORS_ORIGIN`, `PUBLIC_APP_URL` — frontend & public verification URL
+
+### 3. Database Setup
+```bash
+npx prisma generate --schema=server/prisma/schema.prisma
+npx prisma migrate deploy --schema=server/prisma/schema.prisma
+```
+
+### 4. Run Development Servers
+```bash
+npm run dev
+```
+- Frontend: `http://localhost:5173`
+- Backend API & Swagger Docs: `http://localhost:5000` (`/api-docs`)
+
+---
+
+## Testing & Verification
+
+```bash
+# TypeScript validation
+npm run typecheck
+
+# Backend unit & API contract tests (Vitest)
+npm test --prefix server
+
+# Production builds
+npm run --prefix server build
+npm run --prefix client build
+
+# End-to-end Playwright suite
+npx playwright test e2e/production.spec.ts --reporter=list
+```
 
 ---
 
 ## Railway Deployment
 
-1. Create a Railway project with **PostgreSQL**, **Redis** (or connect Redis Cloud), **Backend/Worker**, and **Frontend** services.
-2. Set all production environment variables from `.env.example` in the Railway service settings (including `RAILWAY_TOKEN`, `COMPILER_PROVIDER=railway`, `NODE_ENV=production`).
-3. Ensure a persistent volume is mounted for generated laboratory record PDFs if storing files locally.
-4. Build & start commands are defined in `railway.json` and `package.json` (`npm run build`, `npm run start`).
+The production application serves both the Express API and built Vite SPA from a single Railway service:
+- Build command: `npm run build`
+- Start command: `npm run start:server`
+- Health endpoints: `/health`, `/ready`, `/api/version`
+
+---
+
+## Security & Privacy
+
+- Academic records, student dates of birth, mobile numbers, private reference solutions, and hidden test cases are strictly access-controlled and never exposed on public endpoints.
+- Public QR certificate verification (`/verify/certificate/:verificationId`) exposes only non-sensitive academic verification metadata and the canonical issued certificate snapshot.
+- Please report security vulnerabilities privately to the repository maintainer rather than opening public issues.
+
+---
+
+## Contributing
+
+1. Fork the repository and create a feature branch from `main`.
+2. Ensure `npm run typecheck`, `npm test --prefix server`, and `npm run build` pass without regressions.
+3. Never commit `.env` files, database dumps, student spreadsheets, or generated PDFs.
+4. Open a pull request describing the change and verification performed.
+
+---
+
+## License & Acknowledgements
+
+Licensed under the [MIT License](./LICENSE). See [THIRD_PARTY_NOTICES](./THIRD_PARTY_NOTICES) for third-party software, font, and institutional branding notices.
