@@ -390,14 +390,27 @@ export async function retryLabRecordPdfHandler(req: AuthRequest, res: Response, 
   try {
     const record = await prisma.laboratoryRecord.findUnique({ where: { id: req.params.recordId } });
     if (!record) throw new ApiError("Record not found", 404);
+    if (String(req.user!.role).toUpperCase() === "STUDENT") {
+      const student = await prisma.studentMaster.findUnique({
+        where: { id: record.studentMasterId },
+        select: { registrationNumber: true },
+      });
+      if (!student || student.registrationNumber !== req.user!.registrationNumber) {
+        throw new ApiError("You are only authorized to regenerate your own laboratory records", 403);
+      }
+    }
     if (record.totalPrograms === 0 || (record.completedPrograms / record.totalPrograms) * 100 <= 70) {
       throw new ApiError(
         "Strictly greater than 70% laboratory completion is required before generating PDF",
         400
       );
     }
+    await prisma.laboratoryRecord.update({
+      where: { id: record.id },
+      data: { pdfStatus: "GENERATING", lastError: null },
+    });
     enqueueLabRecordPdfGeneration(record.id);
-    res.json({ success: true, data: { queued: true, recordId: record.id } });
+    res.json({ success: true, data: { queued: true, recordId: record.id, pdfStatus: "GENERATING" } });
   } catch (err) {
     next(err);
   }

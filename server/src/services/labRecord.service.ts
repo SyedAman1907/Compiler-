@@ -433,50 +433,61 @@ function drawPageChrome(
   subjectCode: string,
   labName: string,
   pageNumber: number,
+  totalPages: number,
   recordRef: string
 ) {
   const { width, height } = doc.page;
+  const prevBottom = doc.page.margins.bottom;
+  const prevX = doc.x;
+  const prevY = doc.y;
+  // Temporarily allow drawing footer/watermark below the content bottom margin without triggering PDFKit auto-pagination
+  doc.page.margins.bottom = 0;
+  try {
+    // Subtle diagonal watermark
+    doc.save();
+    doc.opacity(0.05);
+    doc.fillColor(THEME.forest);
+    doc.fontSize(22);
+    for (let y = 160; y < height - 80; y += 230) {
+      for (let x = 70; x < width - 70; x += 250) {
+        doc.save();
+        doc.translate(x, y);
+        doc.rotate(-38);
+        doc.text(regNo, 0, 0, { lineBreak: false });
+        doc.restore();
+      }
+    }
+    doc.restore();
 
-  // Subtle diagonal watermark
-  doc.save();
-  doc.opacity(0.05);
-  doc.fillColor(THEME.forest);
-  doc.fontSize(22);
-  for (let y = 160; y < height - 80; y += 230) {
-    for (let x = 70; x < width - 70; x += 250) {
+    // Top thin accent bar on content pages (page > 1)
+    if (pageNumber > 1) {
       doc.save();
-      doc.translate(x, y);
-      doc.rotate(-38);
-      doc.text(regNo, 0, 0, { lineBreak: false });
+      doc.fillColor(THEME.forest).rect(45, 24, width - 90, 1.5).fill();
+      doc.font("Helvetica").fontSize(7.5).fillColor(THEME.muted).text(
+        `RGMCET — Dept. of CSE  |  ${subjectCode}: ${labName}`,
+        45,
+        14,
+        { width: width - 90, align: "left", lineBreak: false }
+      );
+      doc.text(regNo, 45, 14, { width: width - 90, align: "right", lineBreak: false });
       doc.restore();
     }
-  }
-  doc.restore();
 
-  // Top thin accent bar on content pages (page > 1)
-  if (pageNumber > 1) {
+    // Footer
     doc.save();
-    doc.fillColor(THEME.forest).rect(45, 24, width - 90, 1.5).fill();
-    doc.fontSize(7.5).fillColor(THEME.muted).text(
-      `RGMCET — Dept. of CSE  |  ${subjectCode}: ${labName}`,
+    doc.fillColor(THEME.gold).rect(45, height - 42, width - 90, 0.8).fill();
+    doc.font("Helvetica").fontSize(7.5).fillColor(THEME.muted).text(
+      `RGMCSE Compiler  |  Ref: ${recordRef}  |  ${regNo}  |  Page ${pageNumber} of ${totalPages}`,
       45,
-      14,
-      { width: width - 90, align: "left", lineBreak: false }
+      height - 34,
+      { width: width - 90, align: "center", lineBreak: false }
     );
-    doc.text(regNo, 45, 14, { width: width - 90, align: "right", lineBreak: false });
     doc.restore();
+  } finally {
+    doc.page.margins.bottom = prevBottom;
+    doc.x = prevX;
+    doc.y = prevY;
   }
-
-  // Footer
-  doc.save();
-  doc.fillColor(THEME.gold).rect(45, height - 42, width - 90, 0.8).fill();
-  doc.fontSize(7.5).fillColor(THEME.muted).text(
-    `RGMCSE Compiler  |  Ref: ${recordRef}  |  ${regNo}  |  Page ${pageNumber}`,
-    45,
-    height - 34,
-    { width: width - 90, align: "center", lineBreak: false }
-  );
-  doc.restore();
 }
 
 function extractAlgorithmText(description: string): string {
@@ -608,10 +619,8 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
     doc.on("data", (c: Buffer) => chunks.push(c));
 
     let pageNum = 1;
-    drawPageChrome(doc, student.registrationNumber, record.subjectCode, record.subjectName, pageNum, recordRef);
     doc.on("pageAdded", () => {
       pageNum++;
-      drawPageChrome(doc, student.registrationNumber, record.subjectCode, record.subjectName, pageNum, recordRef);
     });
 
     const facultyName = alloc.faculty
@@ -970,6 +979,21 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
           doc.restore();
         }
       }
+    }
+
+    // Draw watermark, header, and footer across all buffered pages in a single safe pass
+    const pageRange = doc.bufferedPageRange();
+    for (let i = pageRange.start; i < pageRange.start + pageRange.count; i++) {
+      doc.switchToPage(i);
+      drawPageChrome(
+        doc,
+        student.registrationNumber,
+        record.subjectCode,
+        record.subjectName,
+        i - pageRange.start + 1,
+        pageRange.count,
+        recordRef
+      );
     }
 
     const pdfBuffer: Buffer = await new Promise((resolve, reject) => {

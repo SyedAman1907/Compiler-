@@ -71,7 +71,13 @@ export function StudentLabsPage() {
       const res = await api.get("/portal/student/lab-records");
       return res.data?.data || [];
     },
-    refetchInterval: 15000,
+    refetchInterval: (query) => {
+      const rows = Array.isArray(query.state.data) ? query.state.data : [];
+      return rows.some((r: any) => r.pdfStatus === "GENERATING" || r.pdfStatus === "PENDING")
+        ? 3000
+        : 15000;
+    },
+    refetchIntervalInBackground: false,
   });
 
   const { data: publishedPrograms = [] } = useQuery({
@@ -385,16 +391,16 @@ export function StudentLabsPage() {
                         <Download className="h-3.5 w-3.5 mr-1" />
                         Download Lab Record PDF
                       </Button>
-                      {(pdfStatus === "UPDATE_AVAILABLE" || pdfStatus === "FAILED") && (
+                      {(pdfStatus === "UPDATE_AVAILABLE" || pdfStatus === "FAILED" || pdfState === "GENERATING") && (
                         <Button
                           type="button"
                           size="sm"
                           variant="ghost"
-                          disabled={retryMutation.isPending}
+                          disabled={retryMutation.isPending || pdfState === "GENERATING"}
                           onClick={() => retryMutation.mutate(rec.id)}
                         >
-                          <RefreshCw className="h-3.5 w-3.5 mr-1" />
-                          Regenerate
+                          <RefreshCw className={`h-3.5 w-3.5 mr-1 ${pdfState === "GENERATING" ? "animate-spin" : ""}`} />
+                          {pdfState === "GENERATING" ? "Generating..." : "Regenerate"}
                         </Button>
                       )}
                     </>
