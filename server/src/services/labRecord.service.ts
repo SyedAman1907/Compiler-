@@ -195,28 +195,52 @@ function renderTemplate4CertificatePage(
     { width: width - 120, align: "center", characterSpacing: 2 }
   );
 
-  // Certificate Body
+  // Certificate Body (explicit centered lines — avoids PDFKit continued+center overlap)
   const deptName = cert.department || "Computer Science and Engineering";
-  const bodyX = 82;
-  const bodyW = width - 164;
-  doc.font("Times-Roman").fontSize(12.5).fillColor(CERT_PALETTE.ink).text(
-    "This is to certify that this is the bonafide laboratory record of practical work carried out by ",
+  const bodyX = 76;
+  const bodyW = width - 152;
+  doc.font("Times-Roman").fontSize(12).fillColor(CERT_PALETTE.ink).text(
+    "This is to certify that this is the bonafide laboratory record of practical work carried out by",
     bodyX,
-    218,
-    { width: bodyW, align: "center", lineGap: 7, continued: true }
+    206,
+    { width: bodyW, align: "center" }
   );
-  doc.font("Times-Bold").text(cert.studentName || cert.registrationNumber, { continued: true });
-  doc.font("Times-Roman").text(" (Registration No: ", { continued: true });
-  doc.font("Times-Bold").text(cert.registrationNumber, { continued: true });
-  doc.font("Times-Roman").text("), studying in ", { continued: true });
-  doc.font("Times-Bold").text(
-    `Year ${cert.year}, Semester ${cert.semester}, Section ${cert.section || "-"}, Group ${cert.group}`,
-    { continued: true }
+  doc.font("Times-Bold").fontSize(16.5).fillColor(CERT_PALETTE.maroon).text(
+    cert.studentName || cert.registrationNumber,
+    bodyX,
+    230,
+    { width: bodyW, align: "center" }
   );
-  doc.font("Times-Roman").text(`, Department of ${deptName}, in the laboratory subject `, { continued: true });
-  doc.font("Times-Bold").text(`${cert.subjectName} (${cert.subjectCode})`, { continued: true });
-  doc.font("Times-Roman").text(" during the Academic Year ", { continued: true });
-  doc.font("Times-Bold").text(`${cert.academicYear}.`, { continued: false });
+  doc.font("Times-Bold").fontSize(11.5).fillColor(CERT_PALETTE.ink).text(
+    `Registration No: ${cert.registrationNumber}`,
+    bodyX,
+    254,
+    { width: bodyW, align: "center" }
+  );
+  doc.font("Times-Roman").fontSize(11.5).fillColor(CERT_PALETTE.ink).text(
+    `studying in Year ${cert.year}, Semester ${cert.semester}, Section ${cert.section || "-"}, Group ${cert.group}, Department of ${deptName},`,
+    bodyX,
+    278,
+    { width: bodyW, align: "center" }
+  );
+  doc.font("Times-Roman").fontSize(11.5).fillColor(CERT_PALETTE.ink).text(
+    "in the laboratory subject",
+    bodyX,
+    300,
+    { width: bodyW, align: "center" }
+  );
+  doc.font("Times-Bold").fontSize(13.5).fillColor(CERT_PALETTE.ink).text(
+    `${cert.subjectName} (${cert.subjectCode})`,
+    bodyX,
+    320,
+    { width: bodyW, align: "center" }
+  );
+  doc.font("Times-Roman").fontSize(11.5).fillColor(CERT_PALETTE.ink).text(
+    `during the Academic Year ${cert.academicYear}.`,
+    bodyX,
+    344,
+    { width: bodyW, align: "center" }
+  );
 
   // Functional QR Code at bottom-left with quiet zone & "Scan Certificate" label
   const qrBoxX = 56;
