@@ -348,6 +348,23 @@ router.get(
   authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"),
   student360ProfileHandler
 );
+router.get(
+  "/students/:identifier/details",
+  authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"),
+  async (req: any, res, next) => {
+    try {
+      const { getStudentPublicDetails } = require("../services/studentDetails.service");
+      const data = await getStudentPublicDetails(
+        req.params.identifier,
+        req.user?.role || "STUDENT",
+        typeof req.query.battleId === "string" ? req.query.battleId : undefined
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 router.get("/hod/academic-intelligence", authorize("ADMIN", "SUPER_ADMIN"), hodAcademicIntelligenceHandler);
 router.get("/hod/data-integrity", authorize("ADMIN", "SUPER_ADMIN"), hodDataIntegrityReportHandler);
 router.post("/hod/data-integrity/repair", authorize("ADMIN", "SUPER_ADMIN"), hodDataIntegrityRepairHandler);

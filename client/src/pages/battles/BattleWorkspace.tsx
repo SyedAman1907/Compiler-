@@ -29,10 +29,13 @@ import {
   ShieldAlert,
   Square,
   Terminal,
+  Eye,
 } from "lucide-react";
+import { StudentDetailsDrawer } from "@/components/StudentDetailsDrawer";
 import { CodeEditorPane } from "@/features/student/compiler/CodeEditorPane";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { useAssessmentGuard, type AssessmentPolicyData } from "@/hooks/useAssessmentGuard";
+import { toBackendLanguage } from "@/lib/compilerLanguages";
 
 const InteractiveTerminal = lazy(() =>
   import("@/features/student/compiler/InteractiveTerminal").then((m) => ({
@@ -41,12 +44,12 @@ const InteractiveTerminal = lazy(() =>
 );
 
 const LANGUAGES = [
-  { id: "PYTHON", label: "Python 3", ext: "py", apiLang: "python" },
-  { id: "PYTHON_ML", label: "Python ML", ext: "py", apiLang: "python" },
-  { id: "CPP", label: "C++ 17", ext: "cpp", apiLang: "c++" },
-  { id: "C", label: "C (GCC)", ext: "c", apiLang: "c" },
-  { id: "JAVA", label: "Java 21", ext: "java", apiLang: "java" },
-  { id: "JAVASCRIPT", label: "JavaScript", ext: "js", apiLang: "javascript" },
+  { id: "PYTHON", label: "Python 3", ext: "py", apiLang: "PYTHON" },
+  { id: "PYTHON_ML", label: "Python ML", ext: "py", apiLang: "PYTHON" },
+  { id: "CPP", label: "C++ 17", ext: "cpp", apiLang: "CPP" },
+  { id: "C", label: "C (GCC)", ext: "c", apiLang: "C" },
+  { id: "JAVA", label: "Java 21", ext: "java", apiLang: "JAVA" },
+  { id: "JAVASCRIPT", label: "JavaScript", ext: "js", apiLang: "JAVASCRIPT" },
 ] as const;
 
 function formatClock(totalSeconds: number): string {
@@ -86,6 +89,7 @@ export function BattleWorkspace() {
   const [code, setCode] = useState("");
   const [language, setLanguage] = useState<string>("PYTHON");
   const [selectedQuestionId, setSelectedQuestionId] = useState<string | null>(null);
+  const [inspectStudentId, setInspectStudentId] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [running, setRunning] = useState(false);
@@ -288,7 +292,7 @@ export function BattleWorkspace() {
 
     try {
       const startRes = await api.post("/compiler/interactive/start", {
-        language: langSpec.apiLang,
+        language: toBackendLanguage(langSpec.apiLang),
         code,
         stdin: sampleStdin,
       });
@@ -420,7 +424,7 @@ export function BattleWorkspace() {
       const res = await api.post("/battles/submit", {
         battleId,
         problemId: currentQuestion?.questionId || currentQuestion?.id || "",
-        language,
+        language: toBackendLanguage(language),
         code,
       });
       return res.data.data;
@@ -630,6 +634,16 @@ export function BattleWorkspace() {
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-1.5 text-[10px]"
+                              onClick={() => setInspectStudentId(p.user?.registrationNumber || p.userId)}
+                              title="View Student Details"
+                              aria-label="View Student Details"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </Button>
                             {p.isReady ? (
                               <Badge variant="success" className="text-[10px] gap-1">
                                 <CheckCircle2 className="h-3 w-3" /> Ready
@@ -714,6 +728,12 @@ export function BattleWorkspace() {
             </div>
           </CardContent>
         </Card>
+
+        <StudentDetailsDrawer
+          identifier={inspectStudentId}
+          battleId={battleId}
+          onClose={() => setInspectStudentId(null)}
+        />
       </div>
     );
   }

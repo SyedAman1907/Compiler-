@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import * as battleService from "@/features/battles/battle.service";
 import { z } from "zod";
+import { normalizedExecutionLanguageSchema } from "@/utils/language";
 
 const createBattleSchema = z.object({
   title: z.string().min(3),
@@ -30,7 +31,7 @@ const joinTeamSchema = z.object({
 const submitSolutionSchema = z.object({
   battleId: z.string(),
   problemId: z.string(),
-  language: z.enum(["C", "CPP", "JAVA", "PYTHON", "JAVASCRIPT"]),
+  language: normalizedExecutionLanguageSchema,
   code: z.string().min(1),
   stdin: z.string().optional(),
 });

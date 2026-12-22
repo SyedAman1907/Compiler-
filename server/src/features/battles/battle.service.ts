@@ -663,7 +663,17 @@ export async function listBattles(filter: {
     prisma.codingBattle.count({ where }),
   ]);
 
-  return { battles, total, page, limit, totalPages: Math.ceil(total / limit) };
+  const sanitized = battles.map((b) => {
+    const isParticipant =
+      Boolean(filter.userId) &&
+      (b.creatorId === filter.userId || b.participants.some((p) => p.userId === filter.userId));
+    return {
+      ...b,
+      invitationCode: b.isPrivate && !isParticipant ? null : b.invitationCode,
+    };
+  });
+
+  return { battles: sanitized, total, page, limit, totalPages: Math.ceil(total / limit) };
 }
 
 export async function getBattle(battleId: string) {

@@ -1,5 +1,6 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { InstitutionalHeader } from "@/components/InstitutionalHeader";
 import {
   Activity,
   Award,
@@ -389,9 +390,9 @@ export function AppShell() {
           <div className="px-3 pb-2">
             <div className="relative h-16 overflow-hidden rounded-lg border border-white/15">
               <picture>
-                <source srcSet="/assets/campus/campus-4.webp" type="image/webp" />
+                <source srcSet="/assets/campus/campus-5.webp" type="image/webp" />
                 <img
-                  src="/assets/campus/campus-4.jpg"
+                  src="/assets/campus/campus-5.jpg"
                   alt="RGMCET Campus"
                   loading="lazy"
                   decoding="async"
@@ -490,6 +491,8 @@ export function AppShell() {
               <Breadcrumb items={breadcrumbs} />
             </div>
           </div>
+
+          <InstitutionalHeader compact />
 
           <div className="flex items-center gap-2 shrink-0">
             <Button

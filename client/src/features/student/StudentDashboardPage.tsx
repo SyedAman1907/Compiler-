@@ -62,7 +62,7 @@ export function StudentDashboardPage() {
   return (
     <div className="space-y-6">
       {/* Personalized Campus Welcome Banner */}
-      <div className="relative overflow-hidden rounded-xl border border-[#064E3B]/25 bg-[#063D32] text-white shadow-sm">
+      <div className="relative overflow-hidden rounded-xl border border-[#064E3B]/25 bg-[#063D32] text-white shadow-sm min-h-[116px]">
         <picture className="pointer-events-none absolute inset-0">
           <source srcSet="/assets/campus/campus-1.webp" type="image/webp" />
           <img
@@ -70,30 +70,30 @@ export function StudentDashboardPage() {
             alt="RGMCET Campus"
             loading="eager"
             decoding="async"
-            className="h-full w-full object-cover opacity-25"
+            className="h-full w-full object-cover object-center"
           />
         </picture>
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#063D32]/95 via-[#064E3B]/85 to-[#063D32]/70" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#063D32]/95 via-[#063D32]/72 via-55% to-transparent" />
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 px-5 py-5">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-200/90">
+          <div className="max-w-xl">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-200">
               RGMCET • Dept. of CSE • Code · Learn · Practice · Compete
             </p>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight mt-0.5 text-white">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight mt-0.5 text-white drop-shadow-sm">
               Welcome, {student.fullName}
             </h1>
-            <p className="text-xs text-emerald-100/90 mt-1">
+            <p className="text-xs text-emerald-50 mt-1 drop-shadow-sm">
               {student.registrationNumber} • {student.department || "CSE"} • Year {student.year} Sem {student.semester} • Section {student.section || "-"} • Group {student.group}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <Button asChild variant="secondary" size="sm" className="bg-white text-[#063D32] hover:bg-emerald-50">
+            <Button asChild variant="secondary" size="sm" className="bg-white/95 text-[#063D32] hover:bg-white shadow-sm">
               <Link to="/student/compiler">
                 <Terminal className="h-3.5 w-3.5 mr-1.5" />
                 Open Compiler
               </Link>
             </Button>
-            <Button asChild variant="orange" size="sm">
+            <Button asChild variant="orange" size="sm" className="shadow-sm">
               <Link to="/student/practice">
                 <BookOpen className="h-3.5 w-3.5 mr-1.5" />
                 Practice Problems

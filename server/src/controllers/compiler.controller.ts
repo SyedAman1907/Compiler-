@@ -21,17 +21,18 @@ import { resolveQuestion, submissionLinks } from "@/services/questionResolver.se
 import { AuthRequest } from "@/middleware/auth";
 import jwt from "jsonwebtoken";
 import { env } from "@/config/env";
+import { normalizedPrismaLanguageSchema } from "@/utils/language";
 
 const runCodeSchema = z.object({
   problemId: z.string().uuid("Invalid problem ID").optional(),
-  language: z.nativeEnum(Language),
+  language: normalizedPrismaLanguageSchema,
   code: z.string().min(1, "Code is required").max(65536, "Code too large"),
   stdin: z.string().max(65536, "Input too large").optional(),
 });
 
 const submitCodeSchema = z.object({
   problemId: z.string().uuid("Invalid problem ID"),
-  language: z.nativeEnum(Language),
+  language: normalizedPrismaLanguageSchema,
   code: z.string().min(1, "Code is required").max(65536, "Code too large"),
   stdin: z.string().max(65536, "Input too large").optional(),
 });

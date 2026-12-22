@@ -6,7 +6,8 @@ import { getSocket } from "@/services/socket";
 import { toast } from "@/components/ui/sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { RefreshCw, Search, Trophy, SlidersHorizontal } from "lucide-react";
+import { RefreshCw, Search, Trophy, SlidersHorizontal, Eye } from "lucide-react";
+import { StudentDetailsDrawer } from "@/components/StudentDetailsDrawer";
 
 type TabKey = "overall" | "leetcode" | "contest" | "community";
 
@@ -75,6 +76,7 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
   const [section, setSection] = useState("ALL");
   const [group, setGroup] = useState("ALL");
   const [showWeights, setShowWeights] = useState(false);
+  const [inspectStudentReg, setInspectStudentReg] = useState<string | null>(null);
 
   const isHod = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
 
@@ -527,10 +529,21 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
                     {r.rank ? `#${r.rank}` : <span className="text-muted-foreground font-normal">Unranked</span>}
                   </td>
                   <td className="px-2.5 py-2 font-medium">
-                    {r.studentName}
-                    {r.leetcodeStatus === "UNLINKED" && (
-                      <Badge variant="outline" className="ml-1.5 text-[9px]">LC Unlinked</Badge>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      <span>{r.studentName}</span>
+                      <button
+                        type="button"
+                        onClick={() => setInspectStudentReg(r.registrationNumber)}
+                        className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                        title="View Student Details"
+                        aria-label={`View details for ${r.studentName}`}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                      </button>
+                      {r.leetcodeStatus === "UNLINKED" && (
+                        <Badge variant="outline" className="text-[9px]">LC Unlinked</Badge>
+                      )}
+                    </div>
                   </td>
                   <td className="px-2.5 py-2 font-mono">{r.registrationNumber}</td>
                   <td className="px-2.5 py-2">{r.section}</td>
@@ -565,6 +578,10 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
           </Button>
         </div>
       </div>
+      <StudentDetailsDrawer
+        identifier={inspectStudentReg}
+        onClose={() => setInspectStudentReg(null)}
+      />
     </div>
   );
 }
