@@ -75,6 +75,7 @@ const STUDENT_NAV: NavGroup[] = [
     items: [
       { label: "Dashboard", href: "/student/dashboard", icon: LayoutDashboard },
       { label: "My Laboratories", href: "/student/labs", icon: FlaskConical },
+      { label: "Laboratory Records", href: "/student/labs#records", icon: FileText },
       { label: "Practice Problems", href: "/student/practice", icon: BookOpen },
       { label: "Compiler", href: "/student/compiler", icon: Terminal },
     ],
@@ -82,7 +83,7 @@ const STUDENT_NAV: NavGroup[] = [
   {
     title: "Competitions",
     items: [
-      { label: "Contests", href: "/student/contests", icon: Trophy },
+      { label: "Coding Contests", href: "/student/contests", icon: Trophy },
       {
         label: "Coding Battles",
         href: "/student/battles",
@@ -102,9 +103,9 @@ const STUDENT_NAV: NavGroup[] = [
   {
     title: "Community",
     items: [
+      { label: "Community", href: "/discussions", icon: MessageSquare },
+      { label: "Contributions", href: "/student/contributions", icon: Award },
       { label: "Contribute Question", href: "/student/contribute-question", icon: Plus },
-      { label: "My Contributions", href: "/student/contributions", icon: Award },
-      { label: "Discussions", href: "/discussions", icon: MessageSquare },
       { label: "My Discussions", href: "/discussions/mine", icon: FileText },
       { label: "My Bookmarks", href: "/discussions/bookmarks", icon: Bookmark },
     ],
@@ -113,9 +114,9 @@ const STUDENT_NAV: NavGroup[] = [
     title: "Academics",
     items: [
       { label: "Attendance", href: "/student/attendance", icon: CalendarCheck },
-      { label: "Performance", href: "/student/performance", icon: Activity },
+      { label: "Reports", href: "/student/performance", icon: Activity },
       { label: "Feedback", href: "/student/feedback", icon: MessageSquare },
-      { label: "Notifications", href: "/notifications", icon: Bell },
+      { label: "Help & Support", href: "/notifications", icon: Bell },
       { label: "My Profile", href: "/student/profile", icon: User },
     ],
   },
@@ -383,6 +384,26 @@ export function AppShell() {
             </div>
           ))}
         </nav>
+
+        {showLabels && (
+          <div className="px-3 pb-2">
+            <div className="relative h-16 overflow-hidden rounded-lg border border-white/15">
+              <picture>
+                <source srcSet="/assets/campus/campus-4.webp" type="image/webp" />
+                <img
+                  src="/assets/campus/campus-4.jpg"
+                  alt="RGMCET Campus"
+                  loading="lazy"
+                  decoding="async"
+                  className="h-full w-full object-cover"
+                />
+              </picture>
+              <div className="absolute inset-0 bg-gradient-to-t from-[#063D32]/90 via-transparent to-transparent flex items-end px-2 py-1">
+                <span className="text-[10px] font-medium text-white/90 truncate">RGMCET Campus • Dept. of CSE</span>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="border-t border-white/10 p-3">
           {showLabels ? (

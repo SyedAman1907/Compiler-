@@ -907,8 +907,8 @@ export interface OverallWeightConfig {
 
 const DEFAULT_OVERALL_WEIGHTS: OverallWeightConfig = {
   leetcodeWeight: 40,
-  contestWeight: 40,
-  communityWeight: 20,
+  contestWeight: 35,
+  communityWeight: 25,
 };
 
 export async function getOverallWeightConfig(): Promise<OverallWeightConfig> {

@@ -9,12 +9,26 @@ interface AuthLayoutProps {
 }
 
 export function AuthLayout({ children, title, subtitle }: AuthLayoutProps) {
+  const year = new Date().getFullYear();
+  const academicYear = `${year}-${String((year + 1) % 100).padStart(2, "0")}`;
+
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-4 py-8">
-      <div className="w-full max-w-[490px]">
+    <div className="relative min-h-screen flex items-center justify-center bg-background px-4 py-8 overflow-hidden">
+      <picture className="pointer-events-none absolute inset-0 z-0">
+        <source srcSet="/assets/campus/campus-1.webp" type="image/webp" />
+        <img
+          src="/assets/campus/campus-1.jpg"
+          alt="RGMCET Campus"
+          loading="eager"
+          decoding="async"
+          className="h-full w-full object-cover opacity-20"
+        />
+      </picture>
+      <div className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-b from-[#F5F5F0]/85 via-[#F5F5F0]/80 to-[#F5F5F0]/92" />
+      <div className="relative z-10 w-full max-w-[490px]">
         {/* Institutional Branded Header */}
         <header className="flex flex-col items-center gap-3 mb-6">
-          <div className="w-full rounded-2xl border border-border bg-card px-4 py-3 shadow-sm flex items-center justify-between gap-3">
+          <div className="w-full rounded-2xl border border-border bg-card/95 backdrop-blur-sm px-4 py-3 shadow-sm flex items-center justify-between gap-3">
             <img
               src="/assets/branding/rgmcet-logo.jpg"
               alt="RGMCET College Logo"
@@ -31,6 +45,9 @@ export function AuthLayout({ children, title, subtitle }: AuthLayoutProps) {
               </p>
               <p className="text-[11px] font-semibold text-foreground mt-0.5">
                 Dept. of Computer Science & Engineering • RGMCSE Compiler
+              </p>
+              <p className="text-[10px] font-medium text-[#064E3B] mt-0.5">
+                Code · Learn · Practice · Compete • AY {academicYear}
               </p>
             </div>
             <img

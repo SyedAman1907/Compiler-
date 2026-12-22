@@ -91,7 +91,7 @@ export function buildLabRecordFilenames(registrationNumber: string, fullName: st
       .replace(/_+/g, "_")
       .replace(/^_+|_+$/g, "") || "STUDENT";
   return {
-    recordFilename: `${reg}_${name}.pdf`,
+    recordFilename: `${reg}_${name}_LAB_RECORD.pdf`,
     certificateFilename: `${reg}_${name}_CERTIFICATE.pdf`,
   };
 }

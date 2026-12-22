@@ -257,7 +257,7 @@ export function StudentLabsPage() {
               .replace(/[^A-Z0-9_-]/g, "")
               .replace(/_+/g, "_") || "STUDENT";
             const safeReg = (student.registrationNumber || "STUDENT").trim().toUpperCase();
-            const fileName = `${safeReg}_${safeName}.pdf`;
+            const fileName = `${safeReg}_${safeName}_LAB_RECORD.pdf`;
             const certFileName = `${safeReg}_${safeName}_CERTIFICATE.pdf`;
             const facultyDisplay =
               formatFacultyName(lab.faculty?.title, lab.faculty?.fullName) ||

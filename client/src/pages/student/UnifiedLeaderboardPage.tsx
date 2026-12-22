@@ -10,6 +10,62 @@ import { RefreshCw, Search, Trophy, SlidersHorizontal } from "lucide-react";
 
 type TabKey = "overall" | "leetcode" | "contest" | "community";
 
+function getInitials(name?: string | null) {
+  const parts = String(name || "ST")
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (parts.length === 0) return "ST";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function LaurelAvatar({
+  name,
+  tier,
+}: {
+  name: string;
+  tier: "gold" | "silver" | "bronze";
+}) {
+  const ring =
+    tier === "gold"
+      ? "border-amber-400 bg-amber-100 text-amber-900"
+      : tier === "silver"
+      ? "border-slate-300 bg-slate-100 text-slate-800"
+      : "border-orange-300 bg-orange-100 text-orange-900";
+  const stroke =
+    tier === "gold" ? "#D97706" : tier === "silver" ? "#64748B" : "#C2410C";
+  return (
+    <div className="relative mx-auto mt-2 mb-1 flex h-14 w-16 items-center justify-center">
+      <svg
+        viewBox="0 0 64 56"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+        aria-hidden="true"
+      >
+        <path
+          d="M14 44 C7 36, 7 20, 16 12 M12 37 C6 33, 5 25, 11 18 M18 47 C13 44, 11 40, 13 35"
+          fill="none"
+          stroke={stroke}
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+        <path
+          d="M50 44 C57 36, 57 20, 48 12 M52 37 C58 33, 59 25, 53 18 M46 47 C51 44, 53 40, 51 35"
+          fill="none"
+          stroke={stroke}
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
+      <div
+        className={`flex h-11 w-11 items-center justify-center rounded-full border-2 text-xs font-bold shadow-sm ${ring}`}
+      >
+        {getInitials(name)}
+      </div>
+    </div>
+  );
+}
+
 export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?: TabKey }) {
   const { user, token } = useAuthStore();
   const queryClient = useQueryClient();
@@ -44,7 +100,7 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
     staleTime: 10 * 60_000,
   });
 
-  const weights = data?.weights || { leetcodeWeight: 40, contestWeight: 40, communityWeight: 20 };
+  const weights = data?.weights || { leetcodeWeight: 40, contestWeight: 35, communityWeight: 25 };
   const [wLc, setWLc] = useState(weights.leetcodeWeight);
   const [wCo, setWCo] = useState(weights.contestWeight);
   const [wCm, setWCm] = useState(weights.communityWeight);
@@ -212,7 +268,8 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
               <span className="inline-block rounded-full bg-slate-200 text-slate-800 px-2.5 py-0.5 text-[11px] font-bold">
                 #2 Silver
               </span>
-              <p className="font-bold text-sm mt-2 truncate">{podium[1].studentName}</p>
+              <LaurelAvatar name={podium[1].studentName} tier="silver" />
+              <p className="font-bold text-sm mt-1 truncate">{podium[1].studentName}</p>
               <p className="text-[11px] font-mono text-muted-foreground">
                 {podium[1].registrationNumber} • Sec {podium[1].section} / Grp {podium[1].group}
               </p>
@@ -226,7 +283,8 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
             <span className="inline-block rounded-full bg-amber-400 text-amber-950 px-3 py-0.5 text-xs font-bold">
               #1 Gold Champion
             </span>
-            <p className="font-bold text-base mt-2 truncate">{podium[0].studentName}</p>
+            <LaurelAvatar name={podium[0].studentName} tier="gold" />
+            <p className="font-bold text-base mt-1 truncate">{podium[0].studentName}</p>
             <p className="text-xs font-mono text-muted-foreground">
               {podium[0].registrationNumber} • Sec {podium[0].section} / Grp {podium[0].group}
             </p>
@@ -238,7 +296,8 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
               <span className="inline-block rounded-full bg-orange-200 text-orange-900 px-2.5 py-0.5 text-[11px] font-bold">
                 #3 Bronze
               </span>
-              <p className="font-bold text-sm mt-2 truncate">{podium[2].studentName}</p>
+              <LaurelAvatar name={podium[2].studentName} tier="bronze" />
+              <p className="font-bold text-sm mt-1 truncate">{podium[2].studentName}</p>
               <p className="text-[11px] font-mono text-muted-foreground">
                 {podium[2].registrationNumber} • Sec {podium[2].section} / Grp {podium[2].group}
               </p>
@@ -304,9 +363,28 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
               </span>
               <span className="text-sm font-bold font-mono">{currentStudent.overallScore} pts</span>
             </div>
+            <div className="mt-1.5 grid grid-cols-3 gap-1.5 text-[10px] font-mono">
+              <div className="rounded bg-white/70 px-1.5 py-1 border border-emerald-700/15">
+                <span className="block text-muted-foreground">LC / {weights.leetcodeWeight}</span>
+                <span className="font-bold text-emerald-900">
+                  {(((currentStudent.leetcodeNormalized || 0) * weights.leetcodeWeight) / 100).toFixed(2)}
+                </span>
+              </div>
+              <div className="rounded bg-white/70 px-1.5 py-1 border border-emerald-700/15">
+                <span className="block text-muted-foreground">Contest / {weights.contestWeight}</span>
+                <span className="font-bold text-emerald-900">
+                  {(((currentStudent.contestNormalized || 0) * weights.contestWeight) / 100).toFixed(2)}
+                </span>
+              </div>
+              <div className="rounded bg-white/70 px-1.5 py-1 border border-emerald-700/15">
+                <span className="block text-muted-foreground">Comm / {weights.communityWeight}</span>
+                <span className="font-bold text-emerald-900">
+                  {(((currentStudent.communityNormalized || 0) * weights.communityWeight) / 100).toFixed(2)}
+                </span>
+              </div>
+            </div>
             <p className="text-[11px] text-muted-foreground mt-1">
-              LC: {currentStudent.leetcodeTotal} • Contests: {currentStudent.contestPoints} • Comm: {currentStudent.communityPoints}
-              {currentStudent.percentile ? ` • Top ${100 - currentStudent.percentile + 1}%` : ""}
+              {currentStudent.percentile ? `Top ${100 - currentStudent.percentile + 1}%` : "Roster member"}
               {currentStudent.pointsToNextRank > 0 ? ` • +${currentStudent.pointsToNextRank} to next` : ""}
             </p>
           </div>

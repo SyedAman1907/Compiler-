@@ -21,7 +21,7 @@ describe("Academic Intelligence & Default Question Guards", () => {
 
   it("formats dynamic lab record and certificate filenames from StudentMaster", () => {
     const names = buildLabRecordFilenames("24091a0514", "Syed Aman Mirzanullah");
-    expect(names.recordFilename).toBe("24091A0514_SYED_AMAN_MIRZANULLAH.pdf");
+    expect(names.recordFilename).toBe("24091A0514_SYED_AMAN_MIRZANULLAH_LAB_RECORD.pdf");
     expect(names.certificateFilename).toBe("24091A0514_SYED_AMAN_MIRZANULLAH_CERTIFICATE.pdf");
   });
 
