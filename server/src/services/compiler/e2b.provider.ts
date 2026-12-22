@@ -410,6 +410,18 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
     if (session.status !== "RUNNING" || !session.ptyHandle) {
       throw new ApiError("Interactive process is no longer running", 409);
     }
+
+    // Refresh inactivity timeout on every runtime input so multi-input programs do not time out while waiting for user input
+    const timeoutMs = getSessionTimeoutMs();
+    clearTimeout(session.timeoutTimer);
+    session.timeoutTimer = setTimeout(() => {
+      void this.terminateSession(sessionId, "TIMED_OUT");
+    }, timeoutMs);
+    session.timeoutTimer.unref?.();
+    if (typeof (session.sandbox as any)?.setTimeout === "function") {
+      void (session.sandbox as any).setTimeout(timeoutMs + 15_000).catch(() => {});
+    }
+
     const payload = eof
       ? input
         ? input.endsWith("\n")
@@ -417,11 +429,16 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
           : `${input}\n\x04`
         : "\x04"
       : input;
-    await session.sandbox.pty.sendInput(
-      session.ptyHandle.pid,
-      Buffer.from(payload, "utf8")
-    );
-    return { sent: true };
+    try {
+      await session.sandbox.pty.sendInput(
+        session.ptyHandle.pid,
+        Buffer.from(payload, "utf8")
+      );
+      return { sent: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to write to interactive PTY";
+      throw new ApiError(`Failed to deliver stdin to running process: ${msg}`, 502);
+    }
   }
 
   verifySessionOwner(sessionId: string, userId: string): boolean {

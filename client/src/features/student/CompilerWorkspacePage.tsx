@@ -591,6 +591,18 @@ export function CompilerWorkspacePage() {
         stopSocketStreaming();
         finalizeRun({ ...ev, chunks: [] });
       };
+      const onSockError = (ev: any) => {
+        if (ev?.sessionId !== sid) return;
+        const msg = ev?.message || "Interactive compiler stream error";
+        toast.error(msg);
+        setExecError(msg);
+      };
+      const onSockConnect = () => {
+        socketConnectedRef.current = true;
+        if (interactiveIdRef.current === sid) {
+          sock?.emit("compiler:join", { sessionId: sid, cursor });
+        }
+      };
       const onSockDisconnect = () => {
         socketConnectedRef.current = false;
         if (interactiveIdRef.current === sid) {
@@ -599,26 +611,30 @@ export function CompilerWorkspacePage() {
       };
       const startSocketStreaming = () => {
         if (!sock) return;
-        socketConnectedRef.current = true;
+        socketConnectedRef.current = Boolean(sock.connected);
         sock.on("compiler:output", onSockOutput);
         sock.on("compiler:exit", onSockExit);
+        sock.on("compiler:error", onSockError);
+        sock.on("connect", onSockConnect);
         sock.on("disconnect", onSockDisconnect);
-        sock.emit("compiler:join", { sessionId: sid, cursor });
+        if (sock.connected) {
+          sock.emit("compiler:join", { sessionId: sid, cursor });
+        }
       };
       const stopSocketStreaming = () => {
         socketConnectedRef.current = false;
         if (!sock) return;
         sock.off("compiler:output", onSockOutput);
         sock.off("compiler:exit", onSockExit);
+        sock.off("compiler:error", onSockError);
+        sock.off("connect", onSockConnect);
         sock.off("disconnect", onSockDisconnect);
         sock.emit("compiler:leave", sid);
       };
       socketCleanupRef.current = stopSocketStreaming;
 
-      let socketStarted = false;
       if (sock) {
         startSocketStreaming();
-        socketStarted = true;
       }
 
       const scheduleNextPoll = () => {
@@ -667,8 +683,8 @@ export function CompilerWorkspacePage() {
         }, 500);
       };
 
-      // Only poll when there is no live Socket.IO stream.
-      if (!socketStarted) {
+      // Poll whenever Socket.IO is not actively connected (or as reconnect fallback)
+      if (!sock?.connected) {
         scheduleNextPoll();
       }
     } catch (err: any) {
@@ -691,7 +707,10 @@ export function CompilerWorkspacePage() {
   const sendInputToSession = useCallback(
     async (text: string, eof = false) => {
       const sid = interactiveIdRef.current;
-      if (!sid || !running) return;
+      if (!sid || !running) {
+        toast.warning("No active running process to receive input.");
+        return;
+      }
       const accessToken = useAuthStore.getState().token || undefined;
       const sock = accessToken ? getSocket(accessToken) : null;
       try {
@@ -700,8 +719,13 @@ export function CompilerWorkspacePage() {
         } else {
           await api.post(`/compiler/interactive/${sid}/stdin`, { input: text, eof });
         }
-      } catch {
-        toast.error("Failed to send input to running program");
+      } catch (err: any) {
+        const msg =
+          err?.response?.data?.error ||
+          err?.response?.data?.message ||
+          err?.message ||
+          "Failed to send input to running program";
+        toast.error(msg);
       }
     },
     [running]
@@ -1004,15 +1028,29 @@ export function CompilerWorkspacePage() {
             {running ? "Running..." : "Run"}
           </button>
           {(running || submitting) && (
-            <button
-              type="button"
-              onClick={() => void handleStop()}
-              className="inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-semibold"
-              style={{ borderColor: palette.error, color: palette.error, backgroundColor: palette.editorBg }}
-            >
-              <Square className="h-3 w-3 fill-current" />
-              Stop
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void handleStop()}
+                className="inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-semibold"
+                style={{ borderColor: palette.error, color: palette.error, backgroundColor: palette.editorBg }}
+              >
+                <Square className="h-3 w-3 fill-current" />
+                Stop
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await handleStop();
+                  await handleRun();
+                }}
+                className="inline-flex items-center gap-1 rounded border px-2.5 py-1 text-xs font-semibold"
+                style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+                title="Restart Execution"
+              >
+                Restart
+              </button>
+            </>
           )}
           {problemId && (
             <button
@@ -1241,6 +1279,7 @@ export function CompilerWorkspacePage() {
                 <button
                   type="button"
                   onClick={() => {
+                    xtermLineBufferRef.current = "";
                     setConsoleText("");
                     setExecResult(null);
                     setExecError(null);
