@@ -391,11 +391,17 @@ export async function retryLabRecordPdfHandler(req: AuthRequest, res: Response, 
     const record = await prisma.laboratoryRecord.findUnique({ where: { id: req.params.recordId } });
     if (!record) throw new ApiError("Record not found", 404);
     if (String(req.user!.role).toUpperCase() === "STUDENT") {
-      const student = await prisma.studentMaster.findUnique({
-        where: { id: record.studentMasterId },
-        select: { registrationNumber: true },
-      });
-      if (!student || student.registrationNumber !== req.user!.registrationNumber) {
+      const [student, user] = await Promise.all([
+        prisma.studentMaster.findUnique({
+          where: { id: record.studentMasterId },
+          select: { registrationNumber: true },
+        }),
+        prisma.user.findUnique({
+          where: { id: req.user!.id },
+          select: { registrationNumber: true },
+        }),
+      ]);
+      if (!student || !user?.registrationNumber || student.registrationNumber !== user.registrationNumber) {
         throw new ApiError("You are only authorized to regenerate your own laboratory records", 403);
       }
     }
