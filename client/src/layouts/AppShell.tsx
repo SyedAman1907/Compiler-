@@ -289,7 +289,7 @@ export function AppShell() {
   function renderSidebarContent(isMobile = false) {
     const showLabels = isMobile || !collapsed;
     return (
-      <div className="flex h-full flex-col bg-[#063D32] text-white">
+      <div className="flex h-full flex-col bg-[#2D493B] text-white">
         <div className="flex h-13 shrink-0 items-center justify-between border-b border-white/10 px-3 py-2.5">
           {showLabels && (
             <div className="flex items-center gap-2.5 min-w-0">
@@ -350,10 +350,10 @@ export function AppShell() {
                       title={!showLabels ? item.label : undefined}
                       className={({ isActive }) =>
                         cn(
-                          "flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm font-medium transition-colors",
+                          "flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm font-medium transition-all duration-150",
                           isActive
-                            ? "bg-[#F58220] text-white font-semibold shadow-sm"
-                            : "text-white/80 hover:bg-[#064E3B] hover:text-white",
+                            ? "bg-[#FF7F50] text-white font-semibold shadow-sm"
+                            : "text-white/85 hover:bg-white/10 hover:text-white",
                           !showLabels && "justify-center px-2"
                         )
                       }
@@ -389,26 +389,6 @@ export function AppShell() {
             </div>
           ))}
         </nav>
-
-        {showLabels && (
-          <div className="px-3 pb-2">
-            <div className="relative h-16 overflow-hidden rounded-lg border border-white/15">
-              <picture>
-                <source srcSet="/assets/campus/campus-5.webp" type="image/webp" />
-                <img
-                  src="/assets/campus/campus-5.jpg"
-                  alt="RGMCET Campus"
-                  loading="lazy"
-                  decoding="async"
-                  className="h-full w-full object-cover"
-                />
-              </picture>
-              <div className="absolute inset-0 bg-gradient-to-t from-[#063D32]/90 via-transparent to-transparent flex items-end px-2 py-1">
-                <span className="text-[10px] font-medium text-white/90 truncate">RGMCET Campus • Dept. of CSE</span>
-              </div>
-            </div>
-          </div>
-        )}
 
         <div className="border-t border-white/10 p-3">
           {showLabels ? (
@@ -567,7 +547,7 @@ export function AppShell() {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto p-4 md:p-6">
+        <main className="flex-1 overflow-y-auto p-4 md:p-6 animate-page-in">
           <ErrorBoundary key={location.pathname}>
             <Suspense fallback={<RouteLoadingFallback compiler={isCompilerRoute} />}>
               <Outlet />

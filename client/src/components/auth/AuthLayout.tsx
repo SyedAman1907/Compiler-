@@ -2,6 +2,7 @@
 
 import { ReactNode } from "react";
 import { InstitutionalHeader } from "@/components/InstitutionalHeader";
+import { JavaTypewriterHero } from "@/components/JavaTypewriterHero";
 
 interface AuthLayoutProps {
   children: ReactNode;
@@ -11,43 +12,46 @@ interface AuthLayoutProps {
 
 export function AuthLayout({ children, title, subtitle }: AuthLayoutProps) {
   return (
-    <div className="relative min-h-screen flex items-center justify-center bg-[#F5F5F0] px-4 py-8 overflow-hidden">
-      <picture className="pointer-events-none absolute inset-0 z-0">
-        <source srcSet="/assets/campus/campus-4.webp" type="image/webp" />
-        <img
-          src="/assets/campus/campus-4.jpg"
-          alt="RGMCET Campus"
-          loading="eager"
-          decoding="async"
-          className="h-full w-full object-cover object-center opacity-50"
-        />
-      </picture>
-      <div className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-b from-[#F5F5F0]/55 via-[#F5F5F0]/35 to-[#F5F5F0]/65" />
-      <div className="relative z-10 w-full max-w-[520px]">
-        {/* Institutional Branded Header */}
-        <header className="flex flex-col items-center gap-3 mb-5">
+    <div className="min-h-screen flex items-center justify-center bg-[#F3EADB] px-4 py-8">
+      <div className="w-full max-w-5xl space-y-5">
+        <header className="flex flex-col items-center gap-3">
           <InstitutionalHeader />
-
           {title && (
             <div className="text-center mt-1">
-              <h1 className="text-lg font-bold text-foreground tracking-tight">{title}</h1>
+              <h1 className="text-xl font-bold text-[#2D493B] tracking-tight">{title}</h1>
               {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
             </div>
           )}
         </header>
 
-        <main>{children}</main>
-
-        {/* Branded footer */}
-        <footer className="mt-8 pt-5 border-t border-border">
-          <div className="text-center space-y-1">
-            <p className="text-xs font-medium text-foreground">
-              RGMCSE Compiler — Academic Coding & Laboratory Platform
-            </p>
-            <p className="text-[11px] text-muted-foreground">
-              Rajeev Gandhi Memorial College of Engineering & Technology (Autonomous)
-            </p>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="hidden lg:block lg:col-span-6 space-y-3">
+            <div className="rounded-xl border border-[#2D493B]/20 bg-[#2D493B] p-5 text-white shadow-sm space-y-4">
+              <div>
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-200">
+                  Academic Coding &amp; Laboratory Platform
+                </p>
+                <h2 className="text-lg font-bold mt-1">
+                  Code · Learn · Practice · Compete
+                </h2>
+                <p className="text-xs text-emerald-50/85 mt-1">
+                  Interactive E2B compiler, proctored laboratory assessments, automated records, and live institutional rankings.
+                </p>
+              </div>
+              <JavaTypewriterHero />
+            </div>
           </div>
+
+          <main className="lg:col-span-6">{children}</main>
+        </div>
+
+        <footer className="mt-6 pt-4 border-t border-border text-center space-y-1">
+          <p className="text-xs font-medium text-foreground">
+            RGMCSE Compiler — Academic Coding &amp; Laboratory Platform
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            Rajeev Gandhi Memorial College of Engineering &amp; Technology (Autonomous)
+          </p>
         </footer>
       </div>
     </div>
