@@ -17,6 +17,7 @@ export function FacultyMarks() {
   const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editScore, setEditScore] = useState<string>("");
+  const [savingId, setSavingId] = useState<string | null>(null);
 
   async function loadData() {
     setLoading(true);
@@ -36,19 +37,36 @@ export function FacultyMarks() {
     void loadData();
   }, []);
 
-  async function handleSaveScore(id: string, maxMarks: number) {
-    const val = Number(editScore);
-    if (Number.isNaN(val) || val < 0 || val > maxMarks) {
+  async function handleSaveScore(id: string, maxMarks: number, prevMarks?: number | null) {
+    const trimmed = editScore.trim();
+    if (!trimmed) {
+      toast.error("Please enter marks");
+      return;
+    }
+    const val = Number(trimmed);
+    if (!Number.isFinite(val) || val < 0 || val > maxMarks) {
       toast.error(`Marks must be between 0 and ${maxMarks}`);
       return;
     }
+    let reason: string | undefined;
+    if (prevMarks !== null && prevMarks !== undefined && Number(prevMarks) !== val) {
+      const entered = window.prompt("Enter reason for modifying evaluated marks:");
+      if (!entered?.trim()) {
+        toast.error("Reason is required when modifying previously evaluated marks");
+        return;
+      }
+      reason = entered.trim();
+    }
+    setSavingId(id);
     try {
-      await api.patch(`/faculty/marks/${id}`, { marksObtained: val });
+      await api.patch(`/faculty/marks/${id}`, { marksObtained: val, reason });
       toast.success("Marks updated and audited");
       setEditingId(null);
       await loadData();
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || "Failed to update marks");
+      toast.error(err?.response?.data?.error || err?.response?.data?.message || "Failed to update marks");
+    } finally {
+      setSavingId(null);
     }
   }
 
@@ -179,8 +197,13 @@ export function FacultyMarks() {
                   <TableCell className="text-right">
                     {m.editable ? (
                       editingId === m.id ? (
-                        <Button size="sm" onClick={() => void handleSaveScore(m.id, m.maxMarks)}>
-                          <Save className="h-3.5 w-3.5 mr-1" /> Save
+                        <Button
+                          size="sm"
+                          disabled={savingId === m.id}
+                          onClick={() => void handleSaveScore(m.id, m.maxMarks, m.marksObtained)}
+                        >
+                          {savingId === m.id ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1" />}
+                          Save
                         </Button>
                       ) : (
                         <Button

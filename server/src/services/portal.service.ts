@@ -1929,3 +1929,222 @@ export async function getHodAllocationReconciliation() {
     placeholderFaculty,
   };
 }
+
+export async function createHodFacultyWithAllocations(
+  adminUserId: string,
+  payload: {
+    fullName: string;
+    employeeId?: string;
+    email: string;
+    password: string;
+    confirmPassword?: string;
+    department?: string;
+    designation?: string;
+    academicYear?: string;
+    year?: number;
+    semester?: number;
+    status?: "ACTIVE" | "INACTIVE";
+    allocations?: Array<{
+      subjectCode: string;
+      subjectName?: string;
+      section: string;
+      group?: string;
+      year?: number;
+      semester?: number;
+    }>;
+  }
+) {
+  const fullName = payload.fullName?.trim();
+  const email = payload.email?.trim().toLowerCase();
+  const password = payload.password || "";
+  if (!fullName || fullName.length < 2) throw new ApiError("Faculty full name is required", 400);
+  if (!email || !email.includes("@")) throw new ApiError("Valid institutional email is required", 400);
+  if (password.length < 8) throw new ApiError("Temporary password must be at least 8 characters", 400);
+  if (payload.confirmPassword !== undefined && payload.confirmPassword !== password) {
+    throw new ApiError("Password and confirm password do not match", 400);
+  }
+
+  const employeeId = (
+    payload.employeeId?.trim() || `FAC${Math.floor(100000 + Math.random() * 899999)}`
+  ).toUpperCase();
+
+  const [dupUser, dupFac] = await Promise.all([
+    prisma.user.findFirst({ where: { email: { equals: email, mode: "insensitive" } }, select: { id: true } }),
+    prisma.facultyMaster.findFirst({
+      where: {
+        OR: [
+          { email: { equals: email, mode: "insensitive" } },
+          { employeeId: { equals: employeeId, mode: "insensitive" } },
+        ],
+      },
+      select: { id: true },
+    }),
+  ]);
+  if (dupUser || dupFac) {
+    throw new ApiError("A faculty account with this email or Faculty ID already exists", 409);
+  }
+
+  const passwordHash = await argon2.hash(password);
+  const dept = payload.department?.trim() || "CSE";
+  const designation = payload.designation?.trim() || "Assistant Professor";
+  const isActive = payload.status !== "INACTIVE";
+  const acadYear = payload.academicYear?.trim() || "2026-2027";
+  const defaultYear = payload.year || 3;
+  const defaultSem = payload.semester || 2;
+
+  const deptRecord = await prisma.department.findFirst({ where: { code: "CSE" }, select: { id: true } });
+
+  const result = await prisma.$transaction(async (tx) => {
+    const user = await tx.user.create({
+      data: {
+        email,
+        passwordHash,
+        fullName,
+        role: "FACULTY",
+        status: isActive ? "ACTIVE" : "SUSPENDED",
+        isSuspended: !isActive,
+        emailVerified: true,
+        department: dept,
+        registrationNumber: employeeId,
+      },
+      select: { id: true, email: true, fullName: true, role: true, status: true, registrationNumber: true },
+    });
+
+    const facultyMaster = await tx.facultyMaster.create({
+      data: {
+        employeeId,
+        fullName,
+        email,
+        department: dept,
+        designation,
+        isActive,
+      },
+    });
+
+    if (deptRecord) {
+      await tx.facultyProfile.create({
+        data: {
+          userId: user.id,
+          employeeId,
+          departmentId: deptRecord.id,
+          designation,
+          isActive,
+        },
+      });
+    }
+
+    let assignedStudentCount = 0;
+    for (const alloc of payload.allocations || []) {
+      const subCode = String(alloc.subjectCode || "").trim().toUpperCase();
+      const sec = String(alloc.section || "").trim().toUpperCase();
+      const grp = String(alloc.group || "ALL").trim().toUpperCase();
+      const yr = alloc.year || defaultYear;
+      const sem = alloc.semester || defaultSem;
+      if (!subCode || !sec) continue;
+
+      const students = await tx.studentMaster.findMany({
+        where: {
+          isActive: true,
+          year: yr,
+          semester: sem,
+          section: sec,
+          ...(grp === "A" || grp === "B" ? { group: grp as any } : {}),
+        },
+        select: { id: true, batch: true, group: true },
+      });
+      if (students.length > 0) {
+        const subName =
+          alloc.subjectName?.trim() ||
+          (subCode === "ML" ? "Machine Learning Lab" : subCode === "CNS" ? "Cryptography & Network Security Lab" : subCode);
+        const createdAllocs = await tx.labAllocation.createMany({
+          data: students.map((s) => ({
+            academicYear: acadYear,
+            year: yr,
+            semester: sem,
+            batch: s.batch || "2024",
+            section: sec,
+            group: s.group,
+            subjectCode: subCode,
+            subjectName: subName,
+            studentId: s.id,
+            facultyId: facultyMaster.id,
+            isActive: true,
+          })),
+          skipDuplicates: true,
+        });
+        assignedStudentCount += createdAllocs.count;
+      }
+    }
+
+    await tx.auditLog.create({
+      data: {
+        actorId: adminUserId,
+        action: "FACULTY_CREATED_BY_HOD",
+        resource: "FacultyMaster",
+        resourceId: facultyMaster.id,
+        details: { employeeId, email, fullName, assignedStudentCount },
+      },
+    });
+
+    return { faculty: facultyMaster, user, assignedStudentCount };
+  });
+
+  return result;
+}
+
+export async function bulkImportHodFaculty(
+  adminUserId: string,
+  rows: Array<{
+    fullName: string;
+    employeeId?: string;
+    email: string;
+    designation?: string;
+    department?: string;
+    academicYear?: string;
+    year?: number;
+    semester?: number;
+    subjectCode?: string;
+    section?: string;
+    group?: string;
+  }>
+) {
+  let createdCount = 0;
+  let skippedCount = 0;
+  const rejectedRows: Array<{ row: number; reason: string; email?: string }> = [];
+
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r.fullName?.trim() || !r.email?.trim() || !r.email.includes("@")) {
+      rejectedRows.push({ row: i + 1, reason: "Missing valid Faculty Name or Email", email: r.email });
+      continue;
+    }
+    try {
+      const tempPassword = `Rgm!${crypto.randomBytes(6).toString("base64url")}9`;
+      await createHodFacultyWithAllocations(adminUserId, {
+        fullName: r.fullName,
+        employeeId: r.employeeId,
+        email: r.email,
+        password: tempPassword,
+        confirmPassword: tempPassword,
+        department: r.department,
+        designation: r.designation,
+        academicYear: r.academicYear,
+        year: r.year,
+        semester: r.semester,
+        allocations:
+          r.subjectCode && r.section
+            ? [{ subjectCode: r.subjectCode, section: r.section, group: r.group || "ALL", year: r.year, semester: r.semester }]
+            : [],
+      });
+      createdCount += 1;
+    } catch (err: any) {
+      if (err?.statusCode === 409) {
+        skippedCount += 1;
+      } else {
+        rejectedRows.push({ row: i + 1, reason: err?.message || "Import error", email: r.email });
+      }
+    }
+  }
+
+  return { createdCount, skippedCount, rejectedRows };
+}

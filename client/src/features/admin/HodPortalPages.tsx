@@ -8,6 +8,7 @@ import {
   FlaskConical,
   GraduationCap,
   KeyRound,
+  Plus,
   ShieldAlert,
   ShieldCheck,
   Upload,
@@ -597,6 +598,155 @@ export function HodFacultyPage() {
     temporaryPassword: string;
   } | null>(null);
 
+  const [addOpen, setAddOpen] = useState(false);
+  const [creatingFaculty, setCreatingFaculty] = useState(false);
+  const [newFac, setNewFac] = useState({
+    fullName: "",
+    employeeId: "",
+    email: "",
+    password: "",
+    confirmPassword: "",
+    department: "CSE",
+    designation: "Assistant Professor",
+    academicYear: "2026-2027",
+    yearSem: "3-2",
+    subjectCodes: ["ML"],
+    sections: ["A"],
+    group: "ALL",
+    status: "ACTIVE" as "ACTIVE" | "INACTIVE",
+  });
+
+  async function handleCreateFaculty(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newFac.fullName.trim() || !newFac.email.trim() || !newFac.password) {
+      toast.error("Full name, institutional email, and temporary password are required");
+      return;
+    }
+    if (newFac.password !== newFac.confirmPassword) {
+      toast.error("Passwords do not match");
+      return;
+    }
+    const [yr, sem] = newFac.yearSem.split("-").map(Number);
+    const allocations: any[] = [];
+    for (const sc of newFac.subjectCodes) {
+      for (const sec of newFac.sections) {
+        allocations.push({ subjectCode: sc, section: sec, group: newFac.group, year: yr || 3, semester: sem || 2 });
+      }
+    }
+    setCreatingFaculty(true);
+    try {
+      const res = await api.post("/portal/hod/faculty", {
+        fullName: newFac.fullName.trim(),
+        employeeId: newFac.employeeId.trim() || undefined,
+        email: newFac.email.trim(),
+        password: newFac.password,
+        confirmPassword: newFac.confirmPassword,
+        department: newFac.department,
+        designation: newFac.designation,
+        academicYear: newFac.academicYear,
+        year: yr || 3,
+        semester: sem || 2,
+        status: newFac.status,
+        allocations,
+      });
+      toast.success(`Faculty created (${res.data?.data?.assignedStudentCount ?? 0} students allocated)`);
+      setAddOpen(false);
+      setNewFac({
+        fullName: "",
+        employeeId: "",
+        email: "",
+        password: "",
+        confirmPassword: "",
+        department: "CSE",
+        designation: "Assistant Professor",
+        academicYear: "2026-2027",
+        yearSem: "3-2",
+        subjectCodes: ["ML"],
+        sections: ["A"],
+        group: "ALL",
+        status: "ACTIVE",
+      });
+      queryClient.invalidateQueries({ queryKey: ["hod-faculty-credentials"] });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || err?.response?.data?.error || "Failed to create faculty");
+    } finally {
+      setCreatingFaculty(false);
+    }
+  }
+
+  function handleExportFacultyCsv(list: any[]) {
+    const header = ["S.No", "Faculty Name", "Faculty ID", "Email", "Subjects", "Sections", "Groups", "Assigned Students", "Status"].join(",");
+    const rows = list.map((f, idx) =>
+      [
+        idx + 1,
+        `"${String(f.fullName || "").replace(/"/g, '""')}"`,
+        f.employeeId,
+        f.email || "",
+        `"${(f.assignedSubjects || []).join("; ")}"`,
+        `"${(f.assignedSections || []).join("; ")}"`,
+        `"${(f.assignedGroups || []).join("; ")}"`,
+        f.studentCount ?? 0,
+        f.accountStatus,
+      ].join(",")
+    );
+    const blob = new Blob(["\uFEFF" + [header, ...rows].join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "rgmcse-faculty-directory.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleDownloadFacultyTemplate() {
+    const header = "Faculty Name,Faculty ID,Email,Designation,Department,Academic Year,Year,Semester,Subject,Section,Group";
+    const sample = "Dr. Sample Faculty,FAC2026,sample.faculty@rgmcet.edu.in,Assistant Professor,CSE,2026-2027,3,2,ML,A,A";
+    const blob = new Blob(["\uFEFF" + [header, sample].join("\n")], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "rgmcse-faculty-import-template.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleBulkImportCsv(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).filter((l) => l.trim());
+      if (lines.length < 2) {
+        toast.error("CSV file has no faculty rows");
+        return;
+      }
+      const rows = lines.slice(1).map((line) => {
+        const cols = line.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+        return {
+          fullName: cols[0],
+          employeeId: cols[1] || undefined,
+          email: cols[2],
+          designation: cols[3] || "Assistant Professor",
+          department: cols[4] || "CSE",
+          academicYear: cols[5] || "2026-2027",
+          year: Number(cols[6]) || 3,
+          semester: Number(cols[7]) || 2,
+          subjectCode: cols[8] || undefined,
+          section: cols[9] || undefined,
+          group: cols[10] || "ALL",
+        };
+      });
+      const res = await api.post("/portal/hod/faculty/bulk-import", { rows });
+      const d = res.data?.data || {};
+      toast.success(`Imported ${d.createdCount ?? 0} faculty (${d.skippedCount ?? 0} duplicates skipped, ${d.rejectedRows?.length ?? 0} rejected)`);
+      queryClient.invalidateQueries({ queryKey: ["hod-faculty-credentials"] });
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || "Bulk import failed");
+    } finally {
+      e.target.value = "";
+    }
+  }
+
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["hod-faculty-credentials"],
     queryFn: async () => {
@@ -662,14 +812,31 @@ export function HodFacultyPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
-          <GraduationCap className="h-5 w-5 text-accent" />
-          Faculty Management & Credentials
-        </h1>
-        <p className="text-xs text-muted-foreground mt-0.5">
-          Official faculty directory, laboratory allocations, and secure credential administration
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
+            <GraduationCap className="h-5 w-5 text-accent" />
+            Faculty Management &amp; Credentials
+          </h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Official faculty directory, laboratory allocations, and secure credential administration
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" size="sm" variant="outline" onClick={handleDownloadFacultyTemplate}>
+            <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" /> Template CSV
+          </Button>
+          <label className="inline-flex cursor-pointer items-center rounded-md border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted">
+            <Upload className="h-3.5 w-3.5 mr-1.5" /> Bulk Import
+            <input type="file" accept=".csv" onChange={handleBulkImportCsv} className="hidden" />
+          </label>
+          <Button type="button" size="sm" variant="outline" onClick={() => handleExportFacultyCsv(facultyList)}>
+            <Download className="h-3.5 w-3.5 mr-1.5" /> Export
+          </Button>
+          <Button type="button" size="sm" variant="orange" onClick={() => setAddOpen(true)}>
+            <Plus className="h-3.5 w-3.5 mr-1.5" /> Add Faculty
+          </Button>
+        </div>
       </div>
 
       {tempCred && (
@@ -810,6 +977,163 @@ export function HodFacultyPage() {
         rowKey={(f: any) => f.id}
         emptyTitle="No faculty records found"
       />
+
+      {addOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <form
+            onSubmit={handleCreateFaculty}
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-border bg-card p-6 space-y-4 shadow-xl text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-border pb-2">
+              <h2 className="text-base font-bold">Add New Faculty &amp; Initial Allocations</h2>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setAddOpen(false)}>Close</Button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium mb-1">Full Name *</label>
+                <input
+                  required
+                  value={newFac.fullName}
+                  onChange={(e) => setNewFac((f) => ({ ...f, fullName: e.target.value }))}
+                  placeholder="Dr. A. Sharma"
+                  className="w-full rounded-md border bg-background px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Faculty ID (auto if blank)</label>
+                <input
+                  value={newFac.employeeId}
+                  onChange={(e) => setNewFac((f) => ({ ...f, employeeId: e.target.value.toUpperCase() }))}
+                  placeholder="FAC1010"
+                  className="w-full rounded-md border bg-background px-3 py-2 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Institutional Email *</label>
+                <input
+                  required
+                  type="email"
+                  value={newFac.email}
+                  onChange={(e) => setNewFac((f) => ({ ...f, email: e.target.value }))}
+                  placeholder="faculty@rgmcet.edu.in"
+                  className="w-full rounded-md border bg-background px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Designation</label>
+                <input
+                  value={newFac.designation}
+                  onChange={(e) => setNewFac((f) => ({ ...f, designation: e.target.value }))}
+                  className="w-full rounded-md border bg-background px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Temporary Password (min 8 chars) *</label>
+                <input
+                  required
+                  type="password"
+                  value={newFac.password}
+                  onChange={(e) => setNewFac((f) => ({ ...f, password: e.target.value }))}
+                  className="w-full rounded-md border bg-background px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Confirm Password *</label>
+                <input
+                  required
+                  type="password"
+                  value={newFac.confirmPassword}
+                  onChange={(e) => setNewFac((f) => ({ ...f, confirmPassword: e.target.value }))}
+                  className="w-full rounded-md border bg-background px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Academic Year</label>
+                <input
+                  value={newFac.academicYear}
+                  onChange={(e) => setNewFac((f) => ({ ...f, academicYear: e.target.value }))}
+                  className="w-full rounded-md border bg-background px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Year &amp; Semester</label>
+                <select
+                  value={newFac.yearSem}
+                  onChange={(e) => setNewFac((f) => ({ ...f, yearSem: e.target.value }))}
+                  className="w-full rounded-md border bg-background px-3 py-2"
+                >
+                  <option value="3-2">3-2 — III B.Tech, II Semester</option>
+                  <option value="2-2">2-2 — II B.Tech, II Semester</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <div>
+                <label className="block font-medium mb-1">Assigned Subjects</label>
+                <div className="flex flex-wrap gap-2">
+                  {["ML", "CNS"].map((sub) => (
+                    <label key={sub} className="inline-flex items-center gap-1.5 rounded border px-2 py-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newFac.subjectCodes.includes(sub)}
+                        onChange={(e) =>
+                          setNewFac((f) => ({
+                            ...f,
+                            subjectCodes: e.target.checked
+                              ? [...f.subjectCodes, sub]
+                              : f.subjectCodes.filter((s) => s !== sub),
+                          }))
+                        }
+                      />
+                      <span>{sub}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Sections</label>
+                <div className="flex flex-wrap gap-2">
+                  {["A", "B", "C"].map((sec) => (
+                    <label key={sec} className="inline-flex items-center gap-1.5 rounded border px-2 py-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newFac.sections.includes(sec)}
+                        onChange={(e) =>
+                          setNewFac((f) => ({
+                            ...f,
+                            sections: e.target.checked
+                              ? [...f.sections, sec]
+                              : f.sections.filter((s) => s !== sec),
+                          }))
+                        }
+                      />
+                      <span>{sec}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Group</label>
+                <select
+                  value={newFac.group}
+                  onChange={(e) => setNewFac((f) => ({ ...f, group: e.target.value }))}
+                  className="w-full rounded-md border bg-background px-3 py-2"
+                >
+                  <option value="ALL">All Groups (A &amp; B)</option>
+                  <option value="A">Group A</option>
+                  <option value="B">Group B</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <Button type="button" variant="outline" onClick={() => setAddOpen(false)}>Cancel</Button>
+              <Button type="submit" variant="orange" disabled={creatingFaculty}>
+                {creatingFaculty ? "Creating..." : "Create Faculty & Allocate"}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {reauthAction && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">

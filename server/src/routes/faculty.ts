@@ -10,6 +10,7 @@ import {
 } from "@/services/labProgramLibrary.service";
 import { analyzeSubmissionSimilarity } from "@/services/plagiarism.service";
 import { getFacultyDashboard, getFacultyStudents } from "@/services/portal.service";
+import { invalidateCachePrefix } from "@/lib/cache";
 
 const router = Router();
 router.use(authenticate, requireAuth, authorize("FACULTY", "ADMIN", "SUPER_ADMIN"));
@@ -274,26 +275,103 @@ router.get("/marks", async (req: AuthRequest, res: Response, next: NextFunction)
 // PATCH /api/faculty/marks/:id
 router.patch("/marks/:id", async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const marksObtained = Number(req.body.marksObtained);
-    if (Number.isNaN(marksObtained) || marksObtained < 0) {
-      throw new ApiError("Invalid marks value", 400);
+    const rawMarks = req.body.marksObtained;
+    if (rawMarks === undefined || rawMarks === null || String(rawMarks).trim() === "") {
+      throw new ApiError("Marks value is required", 400);
     }
-    const updated = await prisma.labScore.update({
+    const marksObtained = Number(rawMarks);
+    if (!Number.isFinite(marksObtained) || marksObtained < 0) {
+      throw new ApiError("Marks must be a non-negative number", 400);
+    }
+    const reason = req.body.reason ? String(req.body.reason).trim() : "";
+    const scope = await getAssignedStudentScope(req.user!.id, req.user?.role);
+
+    // 1. Check LabScore first
+    const existingLabScore = await prisma.labScore.findUnique({
       where: { id: req.params.id },
-      data: { bestScore: marksObtained },
+      include: {
+        student: { select: { registrationNumber: true, userId: true } },
+        labSchedule: { select: { maxMarks: true } },
+      },
+    });
+
+    if (existingLabScore) {
+      const reg = existingLabScore.student?.registrationNumber;
+      if (!scope.isAdmin && scope.regNumbers && reg && !scope.regNumbers.includes(reg)) {
+        throw new ApiError("You are not authorized to edit marks for this student", 403);
+      }
+      const maxMarks = Number(existingLabScore.labSchedule?.maxMarks ?? 100);
+      if (marksObtained > maxMarks) {
+        throw new ApiError(`Marks (${marksObtained}) cannot exceed maximum marks (${maxMarks})`, 400);
+      }
+      if (existingLabScore.bestScore !== null && existingLabScore.bestScore !== undefined && existingLabScore.bestScore !== marksObtained && !reason) {
+        throw new ApiError("Reason is required when modifying previously evaluated marks", 400);
+      }
+
+      const updated = await prisma.labScore.update({
+        where: { id: existingLabScore.id },
+        data: { bestScore: marksObtained },
+      });
+      await prisma.auditLog.create({
+        data: {
+          actorId: req.user!.id,
+          action: "FACULTY_MARKS_UPDATED",
+          resource: "LabScore",
+          resourceId: existingLabScore.id,
+          details: { previousMarks: existingLabScore.bestScore, updatedMarks: marksObtained, reason },
+        },
+      });
+      await invalidateCachePrefix("hod:").catch(() => {});
+      await invalidateCachePrefix("leaderboard:").catch(() => {});
+      return res.json({ success: true, data: updated });
+    }
+
+    // 2. Otherwise check evaluated Submission
+    const existingSub = await prisma.submission.findUnique({
+      where: { id: req.params.id },
+      include: {
+        user: { select: { registrationNumber: true } },
+        question: { select: { maxMarks: true, marks: true } },
+      },
+    });
+    if (!existingSub) {
+      throw new ApiError("Marks record not found", 404);
+    }
+    const subReg = existingSub.user?.registrationNumber;
+    if (!scope.isAdmin && scope.regNumbers && subReg && !scope.regNumbers.includes(subReg)) {
+      throw new ApiError("You are not authorized to edit marks for this student", 403);
+    }
+    const subMax = Number(existingSub.question?.maxMarks ?? existingSub.question?.marks ?? 10);
+    if (marksObtained > subMax) {
+      throw new ApiError(`Marks (${marksObtained}) cannot exceed maximum marks (${subMax})`, 400);
+    }
+    const prevMarks = Number(existingSub.obtainedMarks ?? existingSub.score ?? 0);
+    if (prevMarks !== marksObtained && !reason) {
+      throw new ApiError("Reason is required when modifying previously evaluated marks", 400);
+    }
+
+    // Preserve status (never mark a failed submission ACCEPTED) while updating obtainedMarks/score
+    const updatedSub = await prisma.submission.update({
+      where: { id: existingSub.id },
+      data: {
+        obtainedMarks: marksObtained,
+        score: Math.round(marksObtained),
+      },
     });
     await prisma.auditLog.create({
       data: {
         actorId: req.user!.id,
         action: "FACULTY_MARKS_UPDATED",
-        resource: "LabScore",
-        resourceId: req.params.id,
-        details: { bestScore: marksObtained },
+        resource: "Submission",
+        resourceId: existingSub.id,
+        details: { previousMarks: prevMarks, updatedMarks: marksObtained, reason },
       },
     });
-    res.json({ success: true, data: updated });
+    await invalidateCachePrefix("hod:").catch(() => {});
+    await invalidateCachePrefix("leaderboard:").catch(() => {});
+    return res.json({ success: true, data: updatedSub });
   } catch (err) {
-    next(err);
+    return next(err);
   }
 });
 

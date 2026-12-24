@@ -25,6 +25,8 @@ import {
   revokeStudentSessionsByRegNo,
   generateAcademicReportBuffer,
   listHodFacultyCredentials,
+  createHodFacultyWithAllocations,
+  bulkImportHodFaculty,
   provisionOrResetFacultyCredential,
   setFacultyAccountStatus,
   revokeFacultySessions,
@@ -309,6 +311,25 @@ export async function exportReportHandler(req: AuthRequest, res: Response, next:
 export async function listHodFacultyCredentialsHandler(_req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const data = await listHodFacultyCredentials();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createHodFacultyHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await createHodFacultyWithAllocations(req.user!.id, req.body || {});
+    res.status(201).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function bulkImportHodFacultyHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
+    const data = await bulkImportHodFaculty(req.user!.id, rows);
     res.json({ success: true, data });
   } catch (err) {
     next(err);
