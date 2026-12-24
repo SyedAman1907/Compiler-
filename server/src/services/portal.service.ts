@@ -2148,3 +2148,230 @@ export async function bulkImportHodFaculty(
 
   return { createdCount, skippedCount, rejectedRows };
 }
+
+export async function reconcileOfficialFacultyAndAllocations(
+  adminUserId: string,
+  payload: {
+    adminPassword: string;
+    temporaryPassword: string;
+    facultyAccounts: Array<{
+      fullName: string;
+      email: string;
+      employeeId: string;
+      assignments: Array<{ subjectCode: string; subjectName: string; section: string; group: "A" | "B" }>;
+    }>;
+    studentRoster: Array<{ registrationNumber: string; section: string; group: "A" | "B" }>;
+  }
+) {
+  await verifyAdminReauth(adminUserId, payload.adminPassword);
+  if (!payload.temporaryPassword || payload.temporaryPassword.length < 6) {
+    throw new ApiError("Valid temporaryPassword is required", 400);
+  }
+
+  const passwordHash = await argon2.hash(payload.temporaryPassword);
+  const deptRecord = await prisma.department.findFirst({ where: { code: "CSE" }, select: { id: true } });
+
+  const summary = await prisma.$transaction(
+    async (tx) => {
+      // 1. Update StudentMaster sections (A1..A6) and groups (A/B) from verified roster
+      let studentsUpdated = 0;
+      const studentBySec = new Map<string, Array<{ id: string; batch: string; group: "A" | "B" }>>();
+      const allStudents = await tx.studentMaster.findMany({
+        where: { isActive: true, year: 3, semester: 2 },
+        select: { id: true, registrationNumber: true, batch: true, section: true, group: true },
+      });
+      const studentByReg = new Map(allStudents.map((s) => [s.registrationNumber.toUpperCase(), s]));
+
+      for (const r of payload.studentRoster || []) {
+        const reg = r.registrationNumber.trim().toUpperCase();
+        const st = studentByReg.get(reg);
+        if (!st) continue;
+        const sec = r.section.trim().toUpperCase();
+        const grp = r.group;
+        if (st.section !== sec || st.group !== grp) {
+          await tx.studentMaster.update({
+            where: { id: st.id },
+            data: { section: sec, group: grp as any },
+          });
+          studentsUpdated += 1;
+        }
+        if (!studentBySec.has(sec)) studentBySec.set(sec, []);
+        studentBySec.get(sec)!.push({ id: st.id, batch: st.batch || "2024", group: grp });
+      }
+
+      // 2. Provision the 10 official faculty accounts idempotently (never reset existing passwords)
+      const officialEmails = new Set(payload.facultyAccounts.map((f) => f.email.trim().toLowerCase()));
+      const officialEmpIds = new Set(payload.facultyAccounts.map((f) => f.employeeId.trim().toUpperCase()));
+      const facultyMasterByEmail = new Map<string, string>();
+      let facultyCreated = 0;
+
+      for (const f of payload.facultyAccounts) {
+        const email = f.email.trim().toLowerCase();
+        const empId = f.employeeId.trim().toUpperCase();
+        const fullName = f.fullName.trim();
+
+        let existingUser = await tx.user.findFirst({
+          where: { email: { equals: email, mode: "insensitive" } },
+        });
+        if (!existingUser) {
+          existingUser = await tx.user.create({
+            data: {
+              email,
+              passwordHash,
+              fullName,
+              role: "FACULTY",
+              status: "ACTIVE",
+              isSuspended: false,
+              emailVerified: true,
+              department: "CSE",
+              registrationNumber: empId,
+            },
+          });
+          facultyCreated += 1;
+        } else if (existingUser.role === "FACULTY") {
+          await tx.user.update({
+            where: { id: existingUser.id },
+            data: { fullName, status: "ACTIVE", isSuspended: false, registrationNumber: empId },
+          });
+        }
+
+        const existingFm = await tx.facultyMaster.findFirst({
+          where: {
+            OR: [
+              { email: { equals: email, mode: "insensitive" } },
+              { employeeId: { equals: empId, mode: "insensitive" } },
+            ],
+          },
+        });
+        let fmId: string;
+        if (existingFm) {
+          await tx.facultyMaster.update({
+            where: { id: existingFm.id },
+            data: { fullName, email, employeeId: empId, department: "CSE", isActive: true },
+          });
+          fmId = existingFm.id;
+        } else {
+          const createdFm = await tx.facultyMaster.create({
+            data: { employeeId: empId, fullName, email, department: "CSE", designation: "Faculty", isActive: true },
+          });
+          fmId = createdFm.id;
+        }
+        facultyMasterByEmail.set(email, fmId);
+
+        if (deptRecord) {
+          const existingFp = await tx.facultyProfile.findUnique({ where: { userId: existingUser.id } });
+          if (!existingFp) {
+            await tx.facultyProfile.create({
+              data: { userId: existingUser.id, employeeId: empId, departmentId: deptRecord.id, isActive: true },
+            });
+          }
+        }
+      }
+
+      // 3. Deactivate placeholder/non-official faculty & old 3-2 LabAllocations (preserve history!)
+      const allFm = await tx.facultyMaster.findMany({ select: { id: true, email: true, employeeId: true } });
+      const placeholderFmIds = allFm
+        .filter((fm) => !officialEmails.has((fm.email || "").toLowerCase()) && !officialEmpIds.has(fm.employeeId.toUpperCase()))
+        .map((fm) => fm.id);
+      if (placeholderFmIds.length > 0) {
+        await tx.facultyMaster.updateMany({
+          where: { id: { in: placeholderFmIds } },
+          data: { isActive: false },
+        });
+      }
+      const allFacUsers = await tx.user.findMany({ where: { role: "FACULTY" }, select: { id: true, email: true } });
+      const placeholderUserIds = allFacUsers
+        .filter((u) => !officialEmails.has(u.email.toLowerCase()))
+        .map((u) => u.id);
+      if (placeholderUserIds.length > 0) {
+        await tx.user.updateMany({
+          where: { id: { in: placeholderUserIds } },
+          data: { status: "SUSPENDED", isSuspended: true },
+        });
+      }
+
+      await tx.labAllocation.updateMany({
+        where: { year: 3, semester: 2, isActive: true },
+        data: { isActive: false },
+      });
+
+      // 4. Create the 12 official 3-2 laboratory-section allocations
+      let allocationsCreated = 0;
+      for (const f of payload.facultyAccounts) {
+        const fmId = facultyMasterByEmail.get(f.email.trim().toLowerCase());
+        if (!fmId) continue;
+        for (const a of f.assignments) {
+          const sec = a.section.toUpperCase();
+          const subCode = a.subjectCode.toUpperCase();
+          const secStudents = studentBySec.get(sec) || [];
+          if (secStudents.length === 0) continue;
+
+          // Update existing rows if present, then insert any missing rows
+          const updated = await tx.labAllocation.updateMany({
+            where: {
+              year: 3,
+              semester: 2,
+              subjectCode: subCode,
+              studentId: { in: secStudents.map((s) => s.id) },
+            },
+            data: {
+              section: sec,
+              group: a.group as any,
+              facultyId: fmId,
+              subjectName: a.subjectName,
+              isActive: true,
+            },
+          });
+          allocationsCreated += updated.count;
+
+          const existingRows = await tx.labAllocation.findMany({
+            where: {
+              year: 3,
+              semester: 2,
+              subjectCode: subCode,
+              studentId: { in: secStudents.map((s) => s.id) },
+            },
+            select: { studentId: true },
+          });
+          const existingIds = new Set(existingRows.map((e) => e.studentId));
+          const toInsert = secStudents.filter((s) => !existingIds.has(s.id));
+          if (toInsert.length > 0) {
+            const ins = await tx.labAllocation.createMany({
+              data: toInsert.map((st) => ({
+                academicYear: "2026-2027",
+                year: 3,
+                semester: 2,
+                batch: st.batch,
+                section: sec,
+                group: a.group as any,
+                subjectCode: subCode,
+                subjectName: a.subjectName,
+                studentId: st.id,
+                facultyId: fmId,
+                isActive: true,
+              })),
+              skipDuplicates: true,
+            });
+            allocationsCreated += ins.count;
+          }
+        }
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorId: adminUserId,
+          action: "OFFICIAL_FACULTY_RECONCILED",
+          resource: "FacultyMaster",
+          details: { studentsUpdated, facultyCreated, allocationsCreated },
+        },
+      });
+
+      return { studentsUpdated, facultyCreated, allocationsCreated, placeholdersDeactivated: placeholderFmIds.length };
+    },
+    { timeout: 60000 }
+  );
+
+  await invalidateCachePrefix("hod:").catch(() => {});
+  await invalidateCachePrefix("leaderboard:").catch(() => {});
+  return summary;
+}

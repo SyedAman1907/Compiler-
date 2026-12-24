@@ -27,6 +27,7 @@ import {
   listHodFacultyCredentials,
   createHodFacultyWithAllocations,
   bulkImportHodFaculty,
+  reconcileOfficialFacultyAndAllocations,
   provisionOrResetFacultyCredential,
   setFacultyAccountStatus,
   revokeFacultySessions,
@@ -330,6 +331,15 @@ export async function bulkImportHodFacultyHandler(req: AuthRequest, res: Respons
   try {
     const rows = Array.isArray(req.body?.rows) ? req.body.rows : [];
     const data = await bulkImportHodFaculty(req.user!.id, rows);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function reconcileOfficialFacultyHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await reconcileOfficialFacultyAndAllocations(req.user!.id, req.body || {});
     res.json({ success: true, data });
   } catch (err) {
     next(err);
