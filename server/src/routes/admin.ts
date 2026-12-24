@@ -1,5 +1,8 @@
 import { Router, Response, NextFunction } from "express";
+import crypto from "crypto";
+import bcrypt from "bcryptjs";
 import { prisma } from "../lib/prisma";
+import { invalidateCachePrefix } from "../lib/cache";
 import { listLabPrograms, updateLabProgram, deleteLabProgram } from "../services/labProgramLibrary.service";
 import { analyzeSubmissionSimilarity } from "../services/plagiarism.service";
 import {
@@ -436,6 +439,202 @@ router.get("/demo-data/history", async (_req, res, next) => {
   try {
     const data = await getDemoCleanupHistory();
     res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/academic/backup", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const [students, faculty, allocations, labRecords, attendance, feedback, battles, contests] =
+      await Promise.all([
+        prisma.studentMaster.findMany(),
+        prisma.facultyProfile.findMany(),
+        prisma.labAllocation.findMany(),
+        prisma.laboratoryRecord.findMany(),
+        prisma.attendance.findMany(),
+        prisma.feedbackResponse.findMany(),
+        prisma.codingBattle.findMany(),
+        prisma.contest.findMany(),
+      ]);
+
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      exportedBy: req.user?.email || req.user?.id,
+      counts: {
+        students: students.length,
+        faculty: faculty.length,
+        allocations: allocations.length,
+        labRecords: labRecords.length,
+        attendance: attendance.length,
+        feedback: feedback.length,
+        battles: battles.length,
+        contests: contests.length,
+      },
+      data: { students, faculty, allocations, labRecords, attendance, feedback, battles, contests },
+    };
+
+    const json = JSON.stringify(payload);
+    const checksum = crypto.createHash("sha256").update(json).digest("hex");
+
+    await prisma.auditLog.create({
+      data: {
+        actorId: req.user!.id,
+        action: "ACADEMIC_BACKUP_CREATED",
+        resource: "AcademicDatabase",
+        details: { checksum, counts: payload.counts } as any,
+        ipAddress: req.ip || null,
+      },
+    });
+
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("X-Backup-Checksum", checksum);
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="RGMCSE_ACADEMIC_BACKUP_${new Date().toISOString().slice(0, 10)}.json"`
+    );
+    res.send(json);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/academic/clear", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const { password, confirmation } = req.body || {};
+    if (!password || confirmation !== "CLEAR ACADEMIC DATA") {
+      res.status(400).json({
+        success: false,
+        error: "Password and exact confirmation 'CLEAR ACADEMIC DATA' are required.",
+      });
+      return;
+    }
+
+    const admin = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { id: true, passwordHash: true, role: true },
+    });
+    if (!admin || !(await bcrypt.compare(String(password), admin.passwordHash))) {
+      res.status(401).json({ success: false, error: "Invalid administrator password." });
+      return;
+    }
+
+    const recentBackup = await prisma.auditLog.findFirst({
+      where: {
+        action: "ACADEMIC_BACKUP_CREATED",
+        createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    if (!recentBackup) {
+      res.status(400).json({
+        success: false,
+        error: "Create and verify an Academic Backup within the last 24 hours before clearing data.",
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const delViolations = await tx.violation.deleteMany({});
+      const delFeedback = await tx.feedbackResponse.deleteMany({});
+      const delAttendance = await tx.attendance.deleteMany({});
+      const delEntries = await tx.labRecordEntry.deleteMany({});
+      const delRecords = await tx.laboratoryRecord.deleteMany({});
+      const delSubs = await tx.submission.deleteMany({});
+      const delSolved = await tx.solvedProblem.deleteMany({});
+      const delBattles = await tx.codingBattle.deleteMany({});
+      const delContests = await tx.contest.deleteMany({});
+      const delAlloc = await tx.labAllocation.deleteMany({});
+      const delProfiles = await tx.codingProfile.deleteMany({});
+      const delMaster = await tx.studentMaster.deleteMany({});
+      const delUsers = await tx.user.deleteMany({
+        where: { role: { in: ["STUDENT", "FACULTY"] } },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorId: req.user!.id,
+          action: "ACADEMIC_DATA_CLEARED",
+          resource: "AcademicDatabase",
+          details: {
+            backupId: recentBackup.id,
+            deletedUsers: delUsers.count,
+            deletedStudentMaster: delMaster.count,
+            deletedAllocations: delAlloc.count,
+            deletedSubmissions: delSubs.count,
+            deletedLabRecords: delRecords.count,
+          } as any,
+          ipAddress: req.ip || null,
+        },
+      });
+
+      return {
+        deletedUsers: delUsers.count,
+        deletedStudentMaster: delMaster.count,
+        deletedAllocations: delAlloc.count,
+        deletedSubmissions: delSubs.count,
+        deletedLabRecords: delRecords.count,
+        deletedViolations: delViolations.count,
+        deletedFeedback: delFeedback.count,
+        deletedAttendance: delAttendance.count,
+        deletedEntries: delEntries.count,
+        deletedSolved: delSolved.count,
+        deletedBattles: delBattles.count,
+        deletedContests: delContests.count,
+        deletedCodingProfiles: delProfiles.count,
+      };
+    });
+
+    await invalidateCachePrefix("leaderboard:").catch(() => {});
+    res.json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/students/promote", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const fromYear = Number(req.body?.fromYear);
+    const fromSemester = Number(req.body?.fromSemester);
+    const toYear = Number(req.body?.toYear);
+    const toSemester = Number(req.body?.toSemester);
+    if (
+      !Number.isInteger(fromYear) ||
+      !Number.isInteger(fromSemester) ||
+      !Number.isInteger(toYear) ||
+      !Number.isInteger(toSemester) ||
+      toYear < 1 ||
+      toYear > 4 ||
+      toSemester < 1 ||
+      toSemester > 2
+    ) {
+      res.status(400).json({ success: false, error: "Valid from/to year (1-4) and semester (1-2) are required." });
+      return;
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      const m = await tx.studentMaster.updateMany({
+        where: { isActive: true, year: fromYear, semester: fromSemester },
+        data: { year: toYear, semester: toSemester },
+      });
+      const u = await tx.user.updateMany({
+        where: { role: "STUDENT", year: fromYear, semester: fromSemester },
+        data: { year: toYear, semester: toSemester },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: req.user!.id,
+          action: "STUDENTS_PROMOTED",
+          resource: "StudentMaster",
+          details: { fromYear, fromSemester, toYear, toSemester, masterUpdated: m.count, usersUpdated: u.count } as any,
+          ipAddress: req.ip || null,
+        },
+      });
+      return { masterUpdated: m.count, usersUpdated: u.count };
+    });
+
+    await invalidateCachePrefix("leaderboard:").catch(() => {});
+    res.json({ success: true, data: updated });
   } catch (err) {
     next(err);
   }

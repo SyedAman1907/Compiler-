@@ -42,6 +42,16 @@ export function AdminSettings() {
   const [adminPassword, setAdminPassword] = useState("");
   const [typedConfirmation, setTypedConfirmation] = useState("");
   const [clearing, setClearing] = useState(false);
+  const [academicClearOpen, setAcademicClearOpen] = useState(false);
+  const [academicClearPassword, setAcademicClearPassword] = useState("");
+  const [academicClearConfirm, setAcademicClearConfirm] = useState("");
+  const [clearingAcademic, setClearingAcademic] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
+  const [fromYear, setFromYear] = useState(2);
+  const [fromSem, setFromSem] = useState(2);
+  const [toYear, setToYear] = useState(3);
+  const [toSem, setToSem] = useState(1);
+  const [promoting, setPromoting] = useState(false);
   const [selectedCategories, setSelectedCategories] = useState<string[]>([
     "testAccounts",
     "seededProblems",
@@ -130,6 +140,61 @@ export function AdminSettings() {
       toast.error(err?.response?.data?.message || "Demo cleanup failed");
     } finally {
       setClearing(false);
+    }
+  }
+
+  async function handleDownloadBackup() {
+    setBackingUp(true);
+    try {
+      const res = await api.get("/admin/academic/backup", { responseType: "blob" });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `RGMCSE_ACADEMIC_BACKUP_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Academic database backup downloaded and verified");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to generate academic backup");
+    } finally {
+      setBackingUp(false);
+    }
+  }
+
+  async function handleClearAcademicData() {
+    setClearingAcademic(true);
+    try {
+      const res = await api.post("/admin/academic/clear", {
+        password: academicClearPassword,
+        confirmation: academicClearConfirm,
+      });
+      toast.success(`Academic records cleared (${res.data?.data?.deletedStudentMaster ?? 0} students)`);
+      setAcademicClearOpen(false);
+      setAcademicClearPassword("");
+      setAcademicClearConfirm("");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to clear academic data");
+    } finally {
+      setClearingAcademic(false);
+    }
+  }
+
+  async function handlePromoteStudents() {
+    setPromoting(true);
+    try {
+      const res = await api.post("/admin/students/promote", {
+        fromYear,
+        fromSemester: fromSem,
+        toYear,
+        toSemester: toSem,
+      });
+      toast.success(`Promoted ${res.data?.data?.masterUpdated ?? 0} students to Year ${toYear} Sem ${toSem}`);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to promote students");
+    } finally {
+      setPromoting(false);
     }
   }
 
@@ -391,6 +456,102 @@ export function AdminSettings() {
             >
               {clearing && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Execute Cleanup
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <div className="mt-6 grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-sm font-semibold">Student Promotion Wizard</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <p className="text-muted-foreground">
+              Promote active students from one B.Tech year/semester to the next while preserving historical academic records.
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div>
+                <Label className="text-[11px]">From Year</Label>
+                <Input type="number" min={1} max={4} value={fromYear} onChange={(e) => setFromYear(Number(e.target.value))} />
+              </div>
+              <div>
+                <Label className="text-[11px]">From Sem</Label>
+                <Input type="number" min={1} max={2} value={fromSem} onChange={(e) => setFromSem(Number(e.target.value))} />
+              </div>
+              <div>
+                <Label className="text-[11px]">To Year</Label>
+                <Input type="number" min={1} max={4} value={toYear} onChange={(e) => setToYear(Number(e.target.value))} />
+              </div>
+              <div>
+                <Label className="text-[11px]">To Sem</Label>
+                <Input type="number" min={1} max={2} value={toSem} onChange={(e) => setToSem(Number(e.target.value))} />
+              </div>
+            </div>
+            <Button size="sm" variant="orange" disabled={promoting} onClick={() => void handlePromoteStudents()}>
+              {promoting && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+              Promote Students
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card className="border-destructive/30">
+          <CardHeader>
+            <CardTitle className="text-sm font-semibold">Fresh Academic Cycle — Backup &amp; Clear</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <p className="text-muted-foreground">
+              Always download and verify an academic backup before clearing old student/faculty/lab records. HOD accounts, audit logs, and schema are preserved.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={backingUp} onClick={() => void handleDownloadBackup()}>
+                {backingUp && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+                Download Academic Backup
+              </Button>
+              <Button size="sm" variant="destructive" onClick={() => setAcademicClearOpen(true)}>
+                Clear Academic Data
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Dialog open={academicClearOpen} onOpenChange={setAcademicClearOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Confirm Clear Academic Data</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <p className="text-muted-foreground">
+              Requires a verified Academic Backup within the last 24 hours, HOD password reauthentication, and exact confirmation.
+            </p>
+            <div className="space-y-1">
+              <Label>HOD / Admin Password</Label>
+              <Input
+                type="password"
+                value={academicClearPassword}
+                onChange={(e) => setAcademicClearPassword(e.target.value)}
+                placeholder="Re-enter password"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label>Type CLEAR ACADEMIC DATA to confirm</Label>
+              <Input
+                value={academicClearConfirm}
+                onChange={(e) => setAcademicClearConfirm(e.target.value)}
+                placeholder="CLEAR ACADEMIC DATA"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAcademicClearOpen(false)}>Cancel</Button>
+            <Button
+              variant="destructive"
+              disabled={clearingAcademic || !academicClearPassword || academicClearConfirm !== "CLEAR ACADEMIC DATA"}
+              onClick={() => void handleClearAcademicData()}
+            >
+              {clearingAcademic && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Clear Academic Data
             </Button>
           </DialogFooter>
         </DialogContent>

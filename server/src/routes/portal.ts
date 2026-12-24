@@ -135,7 +135,7 @@ router.post("/assessment/heartbeat", authorize("STUDENT"), heartbeatAssessmentLe
 router.post("/assessment/violation", authorize("STUDENT"), reportAssessmentViolationHandler);
 router.post("/assessment/reactivate/:participantId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), reactivateAssessmentSessionHandler);
 router.post("/assessment/suspend/:participantId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), suspendAssessmentSessionHandler);
-router.post("/violations/:violationId/review", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), reviewViolationHandler);
+router.post("/violations/:violationId/review", authorize("FACULTY"), reviewViolationHandler);
 router.get("/hod/anti-cheating/policy", authorize("ADMIN", "SUPER_ADMIN"), getHodAntiCheatingPolicyHandler);
 router.put("/hod/anti-cheating/policy", authorize("ADMIN", "SUPER_ADMIN"), updateHodAntiCheatingPolicyHandler);
 

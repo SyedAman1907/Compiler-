@@ -242,6 +242,7 @@ async function updateLabRecordCounters(laboratoryRecordId: string) {
     totalPrograms > 0 ? Math.round((completedPrograms / totalPrograms) * 100) : 0;
 
   const allApproved = totalPrograms > 0 && completedPrograms === totalPrograms;
+  const eligibleForPdf = totalPrograms > 0 && completedPrograms / totalPrograms > 0.7;
 
   await prisma.laboratoryRecord.update({
     where: { id: laboratoryRecordId },
@@ -252,7 +253,7 @@ async function updateLabRecordCounters(laboratoryRecordId: string) {
       failedPrograms,
       completionPct,
       completionStatus: allApproved ? "COMPLETED" : "IN_PROGRESS",
-      pdfStatus: allApproved ? "READY" : "NOT_ELIGIBLE",
+      pdfStatus: eligibleForPdf ? "READY" : "NOT_ELIGIBLE",
       approvalStatus: allApproved ? "APPROVED" : "PENDING",
     },
   });
