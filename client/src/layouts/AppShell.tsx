@@ -132,6 +132,7 @@ const FACULTY_NAV: NavGroup[] = [
       { label: "Question Bank", href: "/faculty/questions", icon: Code2 },
       { label: "Contribute Question", href: "/faculty/contribute-question", icon: Plus },
       { label: "My Students", href: "/faculty/students", icon: Users },
+      { label: "Student Mapping", href: "/faculty/mapping", icon: Upload },
     ],
   },
   {
@@ -173,6 +174,7 @@ const ADMIN_NAV: NavGroup[] = [
       { label: "Faculty Management", href: "/admin/faculty", icon: GraduationCap },
       { label: "Academic Config", href: "/admin/academic", icon: BookOpen },
       { label: "Lab Allocations", href: "/admin/student-allocations", icon: FlaskConical },
+      { label: "Faculty Mapping", href: "/admin/mapping", icon: Upload },
     ],
   },
   {

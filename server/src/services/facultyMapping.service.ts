@@ -1,0 +1,533 @@
+import crypto from "crypto";
+import ExcelJS from "exceljs";
+import { parse as parseCsv } from "csv-parse/sync";
+import { AllocationGroup } from "@prisma/client";
+import { prisma } from "@/lib/prisma";
+import { ApiError } from "@/middleware/error";
+import { invalidateCachePrefix } from "@/lib/cache";
+import {
+  getStudentMasterHealth,
+  lookupStudentsByRegNos,
+  normalizeFullName,
+  normalizeRegNo,
+} from "@/lib/studentMasterDb";
+
+export interface AllocationUploadRow {
+  rowNumber: number;
+  registrationNumber: string;
+  uploadedName: string | null;
+  officialName: string | null;
+  officialDepartment: string | null;
+  officialYear: number | null;
+  officialSemester: number | null;
+  officialSection: string | null;
+  officialGroup: string | null;
+  status:
+    | "valid"
+    | "name_mismatch"
+    | "not_found"
+    | "duplicate"
+    | "already_allocated"
+    | "faculty_conflict"
+    | "academic_mismatch";
+  reason: string | null;
+  existingFacultyName?: string | null;
+}
+
+function parseRowsFromBuffer(fileName: string, buffer: Buffer): Array<{ regNo: string; name: string | null }> {
+  const lower = fileName.toLowerCase();
+  const out: Array<{ regNo: string; name: string | null }> = [];
+
+  if (lower.endsWith(".csv")) {
+    const records = parseCsv(buffer.toString("utf8"), {
+      skip_empty_lines: true,
+      relax_column_count: true,
+    }) as string[][];
+    if (records.length === 0) return out;
+    const headers = records[0].map((h) => String(h || "").trim().toLowerCase());
+    const regIdx = headers.findIndex((h) =>
+      /(reg|roll|htno|hall\s*ticket|registration)/.test(h)
+    );
+    const nameIdx = headers.findIndex((h) => /(name|student)/.test(h));
+    const startRow = regIdx >= 0 ? 1 : 0;
+    for (let i = startRow; i < records.length; i++) {
+      const row = records[i];
+      const reg = normalizeRegNo(row[regIdx >= 0 ? regIdx : 0]);
+      if (!reg) continue;
+      const nm = nameIdx >= 0 ? String(row[nameIdx] || "").trim() || null : null;
+      out.push({ regNo: reg, name: nm });
+    }
+    return out;
+  }
+
+  return out;
+}
+
+async function parseRowsAsync(fileName: string, buffer: Buffer): Promise<Array<{ regNo: string; name: string | null }>> {
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith(".csv")) {
+    return parseRowsFromBuffer(fileName, buffer);
+  }
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buffer as any);
+  const ws = wb.worksheets[0];
+  if (!ws) return [];
+  const rows: string[][] = [];
+  ws.eachRow((row) => {
+    const vals = (row.values as any[]).slice(1).map((v) => String(v ?? "").trim());
+    if (vals.some(Boolean)) rows.push(vals);
+  });
+  if (rows.length === 0) return [];
+  const headers = rows[0].map((h) => h.toLowerCase());
+  const regIdx = headers.findIndex((h) => /(reg|roll|htno|hall\s*ticket|registration)/.test(h));
+  const nameIdx = headers.findIndex((h) => /(name|student)/.test(h));
+  const startRow = regIdx >= 0 ? 1 : 0;
+  const out: Array<{ regNo: string; name: string | null }> = [];
+  for (let i = startRow; i < rows.length; i++) {
+    const reg = normalizeRegNo(rows[i][regIdx >= 0 ? regIdx : 0]);
+    if (!reg) continue;
+    const nm = nameIdx >= 0 ? rows[i][nameIdx] || null : null;
+    out.push({ regNo: reg, name: nm });
+  }
+  return out;
+}
+
+function parsePastedText(text: string): Array<{ regNo: string; name: string | null }> {
+  const out: Array<{ regNo: string; name: string | null }> = [];
+  const lines = String(text || "")
+    .split(/[\r\n]+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  for (const line of lines) {
+    const parts = line.split(/[,\t;]+/).map((p) => p.trim());
+    const reg = normalizeRegNo(parts[0]);
+    if (!reg || /^(REG|ROLL|REGISTRATION)/i.test(reg)) continue;
+    out.push({ regNo: reg, name: parts[1] || null });
+  }
+  return out;
+}
+
+async function resolveFacultyActor(userId: string, role: string, requestedFacultyId?: string) {
+  const isHod = ["ADMIN", "SUPER_ADMIN"].includes(String(role || "").toUpperCase());
+  if (isHod && requestedFacultyId) {
+    const fm = await prisma.facultyMaster.findUnique({ where: { id: requestedFacultyId } });
+    if (!fm) throw new ApiError("Selected faculty member not found", 404);
+    return fm;
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { email: true, fullName: true, facultyProfile: { select: { employeeId: true } } },
+  });
+  if (!user) throw new ApiError("User not found", 404);
+
+  const or: any[] = [{ email: { equals: user.email, mode: "insensitive" } }];
+  if (user.facultyProfile?.employeeId) or.push({ employeeId: user.facultyProfile.employeeId });
+  const fm = await prisma.facultyMaster.findFirst({ where: { OR: or } });
+  if (!fm) {
+    throw new ApiError("Faculty master profile not linked to your account. Contact HOD.", 403);
+  }
+  return fm;
+}
+
+export async function previewFacultyAllocationMapping(params: {
+  actorId: string;
+  actorRole: string;
+  file?: { originalname: string; buffer: Buffer };
+  pastedText?: string;
+  academicYear: string;
+  year: number;
+  semester: number;
+  department: string;
+  subjectCode: string;
+  subjectName?: string;
+  section?: string;
+  group?: string;
+  facultyId?: string;
+}) {
+  const faculty = await resolveFacultyActor(params.actorId, params.actorRole, params.facultyId);
+  const rawItems = params.file
+    ? await parseRowsAsync(params.file.originalname, params.file.buffer)
+    : parsePastedText(params.pastedText || "");
+
+  if (rawItems.length === 0) {
+    throw new ApiError("No registration numbers found in the uploaded file or pasted list.", 400);
+  }
+
+  const subjectCode = String(params.subjectCode || "").trim().toUpperCase();
+  if (!subjectCode) throw new ApiError("Laboratory subject code is required.", 400);
+
+  const isHod = ["ADMIN", "SUPER_ADMIN"].includes(String(params.actorRole || "").toUpperCase());
+  if (!isHod) {
+    const allowedSubject = await prisma.labAllocation.findFirst({
+      where: { facultyId: faculty.id, subjectCode, isActive: true },
+      select: { id: true },
+    });
+    const anyFacultyAlloc = await prisma.labAllocation.count({
+      where: { facultyId: faculty.id, isActive: true },
+    });
+    if (anyFacultyAlloc > 0 && !allowedSubject) {
+      throw new ApiError(`You are not authorized to upload allocations for subject ${subjectCode}.`, 403);
+    }
+  }
+
+  const regNos = rawItems.map((r) => r.regNo);
+  const [masterMap, existingAllocs] = await Promise.all([
+    lookupStudentsByRegNos(regNos),
+    prisma.labAllocation.findMany({
+      where: {
+        isActive: true,
+        subjectCode,
+        year: params.year,
+        semester: params.semester,
+        student: { registrationNumber: { in: regNos } },
+      },
+      include: {
+        student: { select: { registrationNumber: true } },
+        faculty: { select: { id: true, fullName: true } },
+      },
+    }),
+  ]);
+
+  const allocByReg = new Map(
+    existingAllocs.map((a) => [normalizeRegNo(a.student.registrationNumber), a])
+  );
+  const seenInFile = new Set<string>();
+  const rows: AllocationUploadRow[] = [];
+
+  rawItems.forEach((item, idx) => {
+    const reg = item.regNo;
+    if (seenInFile.has(reg)) {
+      rows.push({
+        rowNumber: idx + 1,
+        registrationNumber: reg,
+        uploadedName: item.name,
+        officialName: masterMap.get(reg)?.fullName || null,
+        officialDepartment: masterMap.get(reg)?.department || null,
+        officialYear: masterMap.get(reg)?.year ?? null,
+        officialSemester: masterMap.get(reg)?.semester ?? null,
+        officialSection: masterMap.get(reg)?.section || null,
+        officialGroup: masterMap.get(reg)?.group || null,
+        status: "duplicate",
+        reason: "Duplicate registration number in upload",
+      });
+      return;
+    }
+    seenInFile.add(reg);
+
+    const official = masterMap.get(reg);
+    if (!official) {
+      rows.push({
+        rowNumber: idx + 1,
+        registrationNumber: reg,
+        uploadedName: item.name,
+        officialName: null,
+        officialDepartment: null,
+        officialYear: null,
+        officialSemester: null,
+        officialSection: null,
+        officialGroup: null,
+        status: "not_found",
+        reason: "Not found in authoritative Student Master Database",
+      });
+      return;
+    }
+
+    if (item.name && normalizeFullName(item.name) !== normalizeFullName(official.fullName)) {
+      rows.push({
+        rowNumber: idx + 1,
+        registrationNumber: reg,
+        uploadedName: item.name,
+        officialName: official.fullName,
+        officialDepartment: official.department,
+        officialYear: official.year,
+        officialSemester: official.semester,
+        officialSection: official.section,
+        officialGroup: official.group,
+        status: "name_mismatch",
+        reason: `Name mismatch: uploaded "${item.name}" vs official "${official.fullName}"`,
+      });
+      return;
+    }
+
+    if (official.year !== params.year || official.semester !== params.semester) {
+      rows.push({
+        rowNumber: idx + 1,
+        registrationNumber: reg,
+        uploadedName: item.name,
+        officialName: official.fullName,
+        officialDepartment: official.department,
+        officialYear: official.year,
+        officialSemester: official.semester,
+        officialSection: official.section,
+        officialGroup: official.group,
+        status: "academic_mismatch",
+        reason: `Student enrolled in Year ${official.year} Sem ${official.semester}, expected Year ${params.year} Sem ${params.semester}`,
+      });
+      return;
+    }
+
+    const existing = allocByReg.get(reg);
+    if (existing) {
+      if (existing.facultyId === faculty.id) {
+        rows.push({
+          rowNumber: idx + 1,
+          registrationNumber: reg,
+          uploadedName: item.name,
+          officialName: official.fullName,
+          officialDepartment: official.department,
+          officialYear: official.year,
+          officialSemester: official.semester,
+          officialSection: official.section,
+          officialGroup: official.group,
+          status: "already_allocated",
+          reason: `Already allocated to ${existing.faculty.fullName} for ${subjectCode}`,
+          existingFacultyName: existing.faculty.fullName,
+        });
+      } else {
+        rows.push({
+          rowNumber: idx + 1,
+          registrationNumber: reg,
+          uploadedName: item.name,
+          officialName: official.fullName,
+          officialDepartment: official.department,
+          officialYear: official.year,
+          officialSemester: official.semester,
+          officialSection: official.section,
+          officialGroup: official.group,
+          status: "faculty_conflict",
+          reason: `Conflict: currently assigned to ${existing.faculty.fullName} (requires HOD reassignment)`,
+          existingFacultyName: existing.faculty.fullName,
+        });
+      }
+      return;
+    }
+
+    rows.push({
+      rowNumber: idx + 1,
+      registrationNumber: reg,
+      uploadedName: item.name,
+      officialName: official.fullName,
+      officialDepartment: official.department,
+      officialYear: official.year,
+      officialSemester: official.semester,
+      officialSection: official.section,
+      officialGroup: official.group,
+      status: "valid",
+      reason: null,
+    });
+  });
+
+  return {
+    faculty: { id: faculty.id, fullName: faculty.fullName, employeeId: faculty.employeeId },
+    summary: {
+      totalRows: rows.length,
+      validCount: rows.filter((r) => r.status === "valid").length,
+      nameMismatchCount: rows.filter((r) => r.status === "name_mismatch").length,
+      notFoundCount: rows.filter((r) => r.status === "not_found").length,
+      duplicateCount: rows.filter((r) => r.status === "duplicate").length,
+      alreadyAllocatedCount: rows.filter((r) => r.status === "already_allocated").length,
+      conflictCount: rows.filter((r) => r.status === "faculty_conflict").length,
+      academicMismatchCount: rows.filter((r) => r.status === "academic_mismatch").length,
+    },
+    rows,
+  };
+}
+
+export async function confirmFacultyAllocationMapping(params: {
+  actorId: string;
+  actorRole: string;
+  registrationNumbers: string[];
+  academicYear: string;
+  year: number;
+  semester: number;
+  subjectCode: string;
+  subjectName?: string;
+  section?: string;
+  group?: string;
+  facultyId?: string;
+  allowReassign?: boolean;
+}) {
+  const isHod = ["ADMIN", "SUPER_ADMIN"].includes(String(params.actorRole || "").toUpperCase());
+  if (params.allowReassign && !isHod) {
+    throw new ApiError("Only HOD can reassign conflicting faculty allocations.", 403);
+  }
+
+  const faculty = await resolveFacultyActor(params.actorId, params.actorRole, params.facultyId);
+  const subjectCode = String(params.subjectCode || "").trim().toUpperCase();
+  const subjectName =
+    String(params.subjectName || "").trim() ||
+    (subjectCode === "ML" ? "Machine Learning Lab" : subjectCode === "CNS" ? "Cryptography & Network Security Lab" : `${subjectCode} Lab`);
+  const cleanRegs = Array.from(new Set((params.registrationNumbers || []).map(normalizeRegNo).filter(Boolean)));
+  if (cleanRegs.length === 0) throw new ApiError("No valid registration numbers selected for allocation.", 400);
+
+  const masterStudents = await prisma.studentMaster.findMany({
+    where: { registrationNumber: { in: cleanRegs } },
+  });
+  const studentByReg = new Map(masterStudents.map((s) => [normalizeRegNo(s.registrationNumber), s]));
+  const batchId = `alloc-${crypto.randomBytes(6).toString("hex")}`;
+
+  const result = await prisma.$transaction(async (tx) => {
+    let created = 0;
+    let reassigned = 0;
+    const createdIds: string[] = [];
+
+    for (const reg of cleanRegs) {
+      const stu = studentByReg.get(reg);
+      if (!stu) continue;
+
+      const existing = await tx.labAllocation.findFirst({
+        where: {
+          studentId: stu.id,
+          subjectCode,
+          academicYear: params.academicYear || stu.academicYear || "2025-26",
+          year: params.year || stu.year,
+          semester: params.semester || stu.semester,
+          isActive: true,
+        },
+      });
+
+      if (existing) {
+        if (existing.facultyId !== faculty.id && params.allowReassign && isHod) {
+          await tx.labAllocation.update({
+            where: { id: existing.id },
+            data: { facultyId: faculty.id },
+          });
+          reassigned += 1;
+        }
+        continue;
+      }
+
+      const grp: AllocationGroup =
+        String(params.group || stu.group || "A").toUpperCase() === "B" ? "B" : "A";
+      const alloc = await tx.labAllocation.create({
+        data: {
+          studentId: stu.id,
+          facultyId: faculty.id,
+          subjectCode,
+          subjectName,
+          group: grp,
+          section: params.section || stu.section || "A",
+          academicYear: params.academicYear || stu.academicYear || "2025-26",
+          batch: stu.batch || "2024",
+          year: params.year || stu.year,
+          semester: params.semester || stu.semester,
+          isActive: true,
+        },
+      });
+      createdIds.push(alloc.id);
+      created += 1;
+    }
+
+    await tx.auditLog.create({
+      data: {
+        actorId: params.actorId,
+        action: "FACULTY_ALLOCATION_BATCH_IMPORTED",
+        resource: "LabAllocation",
+        resourceId: batchId,
+        details: {
+          batchId,
+          facultyId: faculty.id,
+          facultyName: faculty.fullName,
+          subjectCode,
+          created,
+          reassigned,
+          createdIds,
+        } as any,
+      },
+    });
+
+    return { batchId, created, reassigned };
+  });
+
+  await invalidateCachePrefix("leaderboard:").catch(() => {});
+  return result;
+}
+
+export async function getConsolidatedMappingOverview() {
+  const [masterHealth, totalStudents, totalAllocs, bySubject, byYear, faculties, recentBatches] =
+    await Promise.all([
+      getStudentMasterHealth(),
+      prisma.studentMaster.count({ where: { isActive: true } }),
+      prisma.labAllocation.count({ where: { isActive: true } }),
+      prisma.labAllocation.groupBy({
+        by: ["subjectCode", "subjectName"],
+        where: { isActive: true },
+        _count: { _all: true },
+      }),
+      prisma.studentMaster.groupBy({
+        by: ["year", "semester"],
+        where: { isActive: true },
+        _count: { _all: true },
+        orderBy: [{ year: "asc" }, { semester: "asc" }],
+      }),
+      prisma.facultyMaster.findMany({
+        where: { isActive: true },
+        select: {
+          id: true,
+          employeeId: true,
+          fullName: true,
+          department: true,
+          _count: { select: { allocations: { where: { isActive: true } } } },
+        },
+        orderBy: { fullName: "asc" },
+      }),
+      prisma.auditLog.findMany({
+        where: { action: "FACULTY_ALLOCATION_BATCH_IMPORTED" },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+        select: { id: true, resourceId: true, details: true, createdAt: true },
+      }),
+    ]);
+
+  const unallocated = await prisma.studentMaster.findMany({
+    where: { isActive: true, allocations: { none: { isActive: true } } },
+    select: { registrationNumber: true, fullName: true, year: true, semester: true, section: true, group: true },
+    take: 50,
+    orderBy: { registrationNumber: "asc" },
+  });
+
+  return {
+    masterHealth,
+    totalStudents,
+    totalAllocations: totalAllocs,
+    bySubject: bySubject.map((s) => ({ subjectCode: s.subjectCode, subjectName: s.subjectName, count: s._count._all })),
+    byYear: byYear.map((y) => ({ year: y.year, semester: y.semester, count: y._count._all })),
+    facultyWorkload: faculties.map((f) => ({
+      id: f.id,
+      employeeId: f.employeeId,
+      fullName: f.fullName,
+      department: f.department || "CSE",
+      assignedCount: f._count.allocations,
+    })),
+    unallocatedStudents: unallocated,
+    recentBatches,
+  };
+}
+
+export async function rollbackAllocationBatch(batchId: string, actorId: string) {
+  const log = await prisma.auditLog.findFirst({
+    where: { action: "FACULTY_ALLOCATION_BATCH_IMPORTED", resourceId: batchId },
+  });
+  if (!log) throw new ApiError("Allocation batch not found", 404);
+  const createdIds = Array.isArray((log.details as any)?.createdIds)
+    ? ((log.details as any).createdIds as string[])
+    : [];
+  if (createdIds.length === 0) return { removed: 0 };
+
+  const del = await prisma.$transaction(async (tx) => {
+    const res = await tx.labAllocation.deleteMany({ where: { id: { in: createdIds } } });
+    await tx.auditLog.create({
+      data: {
+        actorId,
+        action: "ALLOCATION_BATCH_ROLLED_BACK",
+        resource: "LabAllocation",
+        resourceId: batchId,
+        details: { removed: res.count } as any,
+      },
+    });
+    return { removed: res.count };
+  });
+  await invalidateCachePrefix("leaderboard:").catch(() => {});
+  return del;
+}

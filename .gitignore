@@ -68,3 +68,5 @@ compiler-engine/piston/packages/
 
 test-results/
 playwright-report/
+
+server/src/generated/

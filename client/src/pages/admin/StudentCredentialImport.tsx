@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { PageShell } from "@/components/PageShell";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -48,7 +48,10 @@ export function StudentCredentialImport() {
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [dragActive, setDragActive] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const statusLabel: Record<string, string> = {
     valid: "Ready to import",
@@ -66,21 +69,27 @@ export function StudentCredentialImport() {
     ambiguous: "text-warning",
   };
 
-  const handleUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
+  const processSelectedFile = useCallback(async (f: File) => {
     const ext = f.name.toLowerCase();
     if (!ext.endsWith(".xlsx") && !ext.endsWith(".xls") && !ext.endsWith(".csv")) {
       toast.error("Only .xlsx, .xls and .csv files are allowed");
       return;
     }
+    if (f.size > 10 * 1024 * 1024) {
+      toast.error("File exceeds 10 MB maximum size");
+      return;
+    }
     setFile(f);
     setUploading(true);
+    setUploadProgress(0);
     try {
       const formData = new FormData();
       formData.append("file", f);
       const res = await api.post("/hod/import/preview", formData, {
         headers: { "Content-Type": "multipart/form-data" },
+        onUploadProgress: (evt) => {
+          if (evt.total) setUploadProgress(Math.round((evt.loaded * 100) / evt.total));
+        },
       });
       setPreview(res.data.data);
       setStep("preview");
@@ -90,6 +99,38 @@ export function StudentCredentialImport() {
       setUploading(false);
     }
   }, []);
+
+  const handleUpload = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      await processSelectedFile(f);
+      e.target.value = "";
+    },
+    [processSelectedFile]
+  );
+
+  const downloadRejected = useCallback(() => {
+    if (!preview) return;
+    const rejected = preview.records.filter((r) => r.status !== "valid");
+    if (rejected.length === 0) return;
+    const escape = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const header = "Row Number,Registration Number,Student Name,DOB,Status,Reason\n";
+    const lines = rejected
+      .map((r) =>
+        [r.rowNumber, r.registrationNumber, r.studentName, r.dateOfBirthRaw || r.dateOfBirth, r.status, r.reason]
+          .map(escape)
+          .join(",")
+      )
+      .join("\n");
+    const blob = new Blob([header + lines], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "rejected-student-records.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [preview]);
 
   const confirmImport = useCallback(async () => {
     if (!preview) return;
@@ -131,11 +172,42 @@ export function StudentCredentialImport() {
               <CardTitle className="text-sm font-semibold text-dark-espresso">File Upload</CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="border-2 border-dashed border-border rounded-lg p-8 text-center hover:border-dark-espresso transition-colors">
-                <Upload className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
-                <p className="text-sm text-muted-foreground">Click to upload or drag and drop</p>
-                <p className="text-xs text-muted-foreground">CSV, XLSX, XLS (max 10MB)</p>
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => fileInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragActive(true);
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setDragActive(false);
+                  const f = e.dataTransfer.files?.[0];
+                  if (f) void processSelectedFile(f);
+                }}
+                className={`cursor-pointer border-2 border-dashed rounded-lg p-8 text-center transition-colors ${
+                  dragActive ? "border-[#F58220] bg-orange-50/40" : "border-border hover:border-[#064E3B]"
+                }`}
+              >
+                {uploading ? (
+                  <Loader2 className="h-8 w-8 animate-spin text-[#064E3B] mx-auto mb-2" />
+                ) : (
+                  <Upload className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
+                )}
+                <p className="text-sm font-medium text-foreground">
+                  {uploading ? `Uploading... ${uploadProgress}%` : "Click to upload or drag and drop"}
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">CSV, XLSX, XLS (max 10MB)</p>
                 <input
+                  ref={fileInputRef}
                   type="file"
                   className="hidden"
                   onChange={handleUpload}
@@ -278,17 +350,24 @@ export function StudentCredentialImport() {
                   </div>
                 )}
 
-                <div className="flex items-center justify-between pt-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-4">
                   <span className="text-xs font-semibold text-dark-espresso">
                     {preview.readyRows} record(s) ready to import
                   </span>
-                  <Button
-                    disabled={preview.readyRows === 0 || confirming}
-                    onClick={confirmImport}
-                    className="bg-dark-espresso text-white hover:bg-dark-espresso/90 disabled:opacity-60"
-                  >
-                    {confirming ? <Loader2 className="mr-2 h-4 w-4" /> : ""} Confirm Import
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    {preview.records.some((r) => r.status !== "valid") && (
+                      <Button variant="outline" size="sm" onClick={downloadRejected}>
+                        <Download className="mr-1.5 h-3.5 w-3.5" /> Download Rejected Rows
+                      </Button>
+                    )}
+                    <Button
+                      disabled={preview.readyRows === 0 || confirming}
+                      onClick={confirmImport}
+                      className="bg-dark-espresso text-white hover:bg-dark-espresso/90 disabled:opacity-60"
+                    >
+                      {confirming ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Confirm Import
+                    </Button>
+                  </div>
                 </div>
               </CardContent>
             </Card>

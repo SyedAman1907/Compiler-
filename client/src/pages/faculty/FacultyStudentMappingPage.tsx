@@ -1,0 +1,465 @@
+"use client";
+
+import { useCallback, useRef, useState } from "react";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import {
+  Upload,
+  Download,
+  RefreshCw,
+  CheckCircle2,
+  AlertTriangle,
+  Database,
+  Users,
+  RotateCcw,
+  Loader2,
+} from "lucide-react";
+import { api } from "@/services/api";
+import { toast } from "@/components/ui/sonner";
+import { useAuthStore } from "@/stores/authStore";
+import { PageShell } from "@/components/PageShell";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+
+export function FacultyStudentMappingPage() {
+  const { user } = useAuthStore();
+  const isHod = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const [academicYear, setAcademicYear] = useState("2025-26");
+  const [year, setYear] = useState(3);
+  const [semester, setSemester] = useState(2);
+  const [department, setDepartment] = useState("CSE");
+  const [subjectCode, setSubjectCode] = useState("ML");
+  const [section, setSection] = useState("A");
+  const [group, setGroup] = useState("A");
+  const [facultyId, setFacultyId] = useState("");
+  const [pastedText, setPastedText] = useState("");
+  const [allowReassign, setAllowReassign] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [preview, setPreview] = useState<any | null>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const { data: overview, refetch: refetchOverview } = useQuery({
+    queryKey: ["consolidated-mapping-overview"],
+    queryFn: async () => {
+      const res = await api.get("/portal/allocations/consolidated");
+      return res.data?.data;
+    },
+  });
+
+  const handleFilePreview = useCallback(
+    async (f: File) => {
+      const ext = f.name.toLowerCase();
+      if (!ext.endsWith(".xlsx") && !ext.endsWith(".xls") && !ext.endsWith(".csv")) {
+        toast.error("Only .xlsx, .xls, and .csv files are supported");
+        return;
+      }
+      if (f.size > 10 * 1024 * 1024) {
+        toast.error("File exceeds 10 MB limit");
+        return;
+      }
+      setUploading(true);
+      try {
+        const fd = new FormData();
+        fd.append("file", f);
+        fd.append("academicYear", academicYear);
+        fd.append("year", String(year));
+        fd.append("semester", String(semester));
+        fd.append("department", department);
+        fd.append("subjectCode", subjectCode);
+        fd.append("section", section);
+        fd.append("group", group);
+        if (facultyId) fd.append("facultyId", facultyId);
+        const res = await api.post("/portal/allocations/preview", fd, {
+          headers: { "Content-Type": "multipart/form-data" },
+        });
+        setPreview(res.data?.data);
+      } catch (err: any) {
+        toast.error(err?.response?.data?.error || "Preview failed");
+      } finally {
+        setUploading(false);
+      }
+    },
+    [academicYear, year, semester, department, subjectCode, section, group, facultyId]
+  );
+
+  const handlePastePreview = async () => {
+    if (!pastedText.trim()) {
+      toast.error("Paste at least one registration number");
+      return;
+    }
+    setUploading(true);
+    try {
+      const res = await api.post("/portal/allocations/preview", {
+        pastedText,
+        academicYear,
+        year,
+        semester,
+        department,
+        subjectCode,
+        section,
+        group,
+        facultyId: facultyId || undefined,
+      });
+      setPreview(res.data?.data);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Preview failed");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const confirmMutation = useMutation({
+    mutationFn: async () => {
+      const validRegs = (preview?.rows || [])
+        .filter(
+          (r: any) =>
+            r.status === "valid" || (allowReassign && isHod && r.status === "faculty_conflict")
+        )
+        .map((r: any) => r.registrationNumber);
+      const res = await api.post("/portal/allocations/confirm", {
+        registrationNumbers: validRegs,
+        academicYear,
+        year,
+        semester,
+        subjectCode,
+        section,
+        group,
+        facultyId: facultyId || preview?.faculty?.id || undefined,
+        allowReassign: allowReassign && isHod,
+      });
+      return res.data?.data;
+    },
+    onSuccess: (d: any) => {
+      toast.success(`Allocated ${d?.created ?? 0} student(s) (Reassigned: ${d?.reassigned ?? 0})`);
+      setPreview(null);
+      setPastedText("");
+      void refetchOverview();
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Allocation failed"),
+  });
+
+  const rollbackMutation = useMutation({
+    mutationFn: async (batchId: string) => {
+      const res = await api.post(`/portal/allocations/rollback/${batchId}`);
+      return res.data?.data;
+    },
+    onSuccess: (d: any) => {
+      toast.success(`Rolled back ${d?.removed ?? 0} allocation(s)`);
+      void refetchOverview();
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Rollback failed"),
+  });
+
+  function downloadTemplate() {
+    const csv = "Registration Number,Student Name\n24091A0514,SYED AMAN MIRZANULLAH\n24091A05C6,\n";
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "faculty-student-allocation-template.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function downloadRejected() {
+    const rejected = (preview?.rows || []).filter((r: any) => r.status !== "valid");
+    if (rejected.length === 0) return;
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv =
+      "Row,Registration Number,Uploaded Name,Official Name,Status,Reason\n" +
+      rejected
+        .map((r: any) =>
+          [r.rowNumber, r.registrationNumber, r.uploadedName, r.officialName, r.status, r.reason]
+            .map(esc)
+            .join(",")
+        )
+        .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "rejected-allocations.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const health = overview?.masterHealth;
+
+  return (
+    <PageShell
+      title="Faculty–Student Laboratory Mapping"
+      subtitle="Upload registration numbers, validate against the Student Master Database, and manage allocations"
+    >
+      {health && (
+        <div className="mb-5 rounded-xl border border-border bg-card px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <Database className="h-4 w-4 text-[#064E3B]" />
+            <span className="font-semibold">Student Master DB:</span>
+            <Badge variant={health.connected ? "success" : "destructive"}>{health.mode}</Badge>
+            <span className="text-muted-foreground">{health.message}</span>
+          </div>
+          <span className="font-mono font-semibold">
+            {overview?.totalAllocations ?? 0} active allocations • {overview?.unallocatedStudents?.length ?? 0} unallocated
+          </span>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <Card className="lg:col-span-5">
+          <CardHeader>
+            <CardTitle className="text-sm font-semibold">Allocation Parameters &amp; Upload</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <Label className="text-[11px]">Academic Year</Label>
+                <Input value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} />
+              </div>
+              <div>
+                <Label className="text-[11px]">Department</Label>
+                <Input value={department} onChange={(e) => setDepartment(e.target.value)} />
+              </div>
+              <div>
+                <Label className="text-[11px]">B.Tech Year (1-4)</Label>
+                <Input type="number" min={1} max={4} value={year} onChange={(e) => setYear(Number(e.target.value))} />
+              </div>
+              <div>
+                <Label className="text-[11px]">Semester (1-2)</Label>
+                <Input type="number" min={1} max={2} value={semester} onChange={(e) => setSemester(Number(e.target.value))} />
+              </div>
+              <div>
+                <Label className="text-[11px]">Lab Subject Code</Label>
+                <Input value={subjectCode} onChange={(e) => setSubjectCode(e.target.value.toUpperCase())} placeholder="ML / CNS" />
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <div>
+                  <Label className="text-[11px]">Section</Label>
+                  <Input value={section} onChange={(e) => setSection(e.target.value.toUpperCase())} />
+                </div>
+                <div>
+                  <Label className="text-[11px]">Group</Label>
+                  <select
+                    value={group}
+                    onChange={(e) => setGroup(e.target.value)}
+                    className="w-full rounded-md border border-input bg-background px-2 py-2 text-xs"
+                  >
+                    <option value="A">A</option>
+                    <option value="B">B</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {isHod && (
+              <div>
+                <Label className="text-[11px]">Assign Faculty</Label>
+                <select
+                  value={facultyId}
+                  onChange={(e) => setFacultyId(e.target.value)}
+                  className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-xs"
+                >
+                  <option value="">-- Select Faculty --</option>
+                  {(overview?.facultyWorkload || []).map((f: any) => (
+                    <option key={f.id} value={f.id}>
+                      {f.fullName} ({f.employeeId}) — {f.assignedCount} assigned
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => fileRef.current?.click()}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                const f = e.dataTransfer.files?.[0];
+                if (f) void handleFilePreview(f);
+              }}
+              className={`cursor-pointer border-2 border-dashed rounded-lg p-6 text-center transition-colors ${
+                dragActive ? "border-[#F58220] bg-orange-50/40" : "border-border hover:border-[#064E3B]"
+              }`}
+            >
+              {uploading ? (
+                <Loader2 className="h-6 w-6 animate-spin mx-auto mb-1.5 text-[#064E3B]" />
+              ) : (
+                <Upload className="h-6 w-6 mx-auto mb-1.5 text-muted-foreground" />
+              )}
+              <p className="font-medium">Click to upload or drag &amp; drop (.xlsx, .xls, .csv)</p>
+              <p className="text-[11px] text-muted-foreground">Required: Registration Number • Optional: Student Name</p>
+              <input
+                ref={fileRef}
+                type="file"
+                className="hidden"
+                accept=".csv,.xlsx,.xls"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleFilePreview(f);
+                  e.target.value = "";
+                }}
+              />
+            </div>
+
+            <Button variant="outline" size="sm" className="w-full" onClick={downloadTemplate}>
+              <Download className="h-3.5 w-3.5 mr-1.5" /> Download Allocation Template
+            </Button>
+
+            <div className="space-y-1.5 pt-2 border-t">
+              <Label className="text-[11px]">Or Paste Registration Numbers (one per line)</Label>
+              <textarea
+                rows={3}
+                value={pastedText}
+                onChange={(e) => setPastedText(e.target.value)}
+                placeholder={"24091A0514\n24091A05C6, BUDATALA MAHAMMAD RAFI"}
+                className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-xs font-mono"
+              />
+              <Button size="sm" variant="orange" className="w-full" disabled={uploading} onClick={() => void handlePastePreview()}>
+                Validate &amp; Preview Pasted List
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-7">
+          <CardHeader className="flex flex-row items-center justify-between">
+            <CardTitle className="text-sm font-semibold">
+              {preview ? `Validation Preview (${preview.summary.totalRows} rows)` : "Consolidated Mapping Overview"}
+            </CardTitle>
+            <Button size="sm" variant="ghost" onClick={() => void refetchOverview()}>
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {preview ? (
+              <>
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Valid</span><strong>{preview.summary.validCount}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Name Mismatch</span><strong>{preview.summary.nameMismatchCount}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Not Found</span><strong>{preview.summary.notFoundCount}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Duplicate</span><strong>{preview.summary.duplicateCount}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Allocated</span><strong>{preview.summary.alreadyAllocatedCount}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Conflicts</span><strong>{preview.summary.conflictCount}</strong></div>
+                </div>
+
+                {isHod && preview.summary.conflictCount > 0 && (
+                  <label className="flex items-center gap-2 text-xs font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded p-2.5">
+                    <input type="checkbox" checked={allowReassign} onChange={(e) => setAllowReassign(e.target.checked)} />
+                    HOD Override: Reassign {preview.summary.conflictCount} conflicting allocation(s) to selected faculty
+                  </label>
+                )}
+
+                <div className="max-h-72 overflow-auto rounded border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Reg. No</TableHead>
+                        <TableHead>Official Name</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead>Notes</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {preview.rows.map((r: any) => (
+                        <TableRow key={`${r.rowNumber}-${r.registrationNumber}`}>
+                          <TableCell className="font-mono text-xs">{r.registrationNumber}</TableCell>
+                          <TableCell className="text-xs">{r.officialName || "—"}</TableCell>
+                          <TableCell>
+                            <Badge variant={r.status === "valid" ? "success" : "destructive"} className="text-[10px]">
+                              {r.status}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{r.reason || "Ready"}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+
+                <div className="flex flex-wrap justify-between gap-2">
+                  <Button variant="outline" size="sm" onClick={downloadRejected}>
+                    <Download className="h-3.5 w-3.5 mr-1.5" /> Download Rejected
+                  </Button>
+                  <div className="flex gap-2">
+                    <Button variant="outline" size="sm" onClick={() => setPreview(null)}>Cancel</Button>
+                    <Button
+                      size="sm"
+                      variant="orange"
+                      disabled={confirmMutation.isPending || preview.summary.validCount === 0}
+                      onClick={() => confirmMutation.mutate()}
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" /> Confirm Allocation
+                    </Button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(overview?.bySubject || []).map((s: any) => (
+                    <div key={s.subjectCode} className="rounded-lg border p-3 flex items-center justify-between">
+                      <div>
+                        <p className="font-semibold">{s.subjectName}</p>
+                        <p className="font-mono text-[11px] text-muted-foreground">{s.subjectCode}</p>
+                      </div>
+                      <Badge variant="secondary">{s.count} students</Badge>
+                    </div>
+                  ))}
+                </div>
+
+                {isHod && Array.isArray(overview?.recentBatches) && overview.recentBatches.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t">
+                    <p className="font-semibold flex items-center gap-1.5">
+                      <Users className="h-3.5 w-3.5" /> Recent Allocation Batches (Rollback Capable)
+                    </p>
+                    {overview.recentBatches.slice(0, 5).map((b: any) => (
+                      <div key={b.id} className="flex items-center justify-between rounded border px-3 py-2">
+                        <div>
+                          <span className="font-mono font-semibold">{b.resourceId}</span>
+                          <span className="text-muted-foreground ml-2">
+                            {b.details?.subjectCode} • {b.details?.facultyName} ({b.details?.created ?? 0} created)
+                          </span>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-[11px]"
+                          disabled={rollbackMutation.isPending}
+                          onClick={() => rollbackMutation.mutate(b.resourceId)}
+                        >
+                          <RotateCcw className="h-3 w-3 mr-1" /> Rollback
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {Array.isArray(overview?.unallocatedStudents) && overview.unallocatedStudents.length > 0 && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50/40 p-3 space-y-1">
+                    <p className="font-semibold flex items-center gap-1.5 text-amber-900">
+                      <AlertTriangle className="h-3.5 w-3.5" /> Unallocated Students Detected ({overview.unallocatedStudents.length}+)
+                    </p>
+                    <p className="text-[11px] text-amber-800">
+                      {overview.unallocatedStudents.slice(0, 6).map((u: any) => u.registrationNumber).join(", ")}
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </PageShell>
+  );
+}

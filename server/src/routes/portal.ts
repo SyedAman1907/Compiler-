@@ -369,4 +369,111 @@ router.get("/hod/academic-intelligence", authorize("ADMIN", "SUPER_ADMIN"), hodA
 router.get("/hod/data-integrity", authorize("ADMIN", "SUPER_ADMIN"), hodDataIntegrityReportHandler);
 router.post("/hod/data-integrity/repair", authorize("ADMIN", "SUPER_ADMIN"), hodDataIntegrityRepairHandler);
 
+import multer from "multer";
+import { getStudentMasterHealth } from "../lib/studentMasterDb";
+import {
+  previewFacultyAllocationMapping,
+  confirmFacultyAllocationMapping,
+  getConsolidatedMappingOverview,
+  rollbackAllocationBatch,
+} from "../services/facultyMapping.service";
+
+const mappingUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+
+router.get(
+  "/student-master/health",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  async (_req, res, next) => {
+    try {
+      const data = await getStudentMasterHealth();
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  "/allocations/consolidated",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  async (_req, res, next) => {
+    try {
+      const data = await getConsolidatedMappingOverview();
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  "/allocations/preview",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  mappingUpload.single("file"),
+  async (req: any, res, next) => {
+    try {
+      const data = await previewFacultyAllocationMapping({
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        file: req.file ? { originalname: req.file.originalname, buffer: req.file.buffer } : undefined,
+        pastedText: req.body?.pastedText,
+        academicYear: String(req.body?.academicYear || "2025-26"),
+        year: Number(req.body?.year || 3),
+        semester: Number(req.body?.semester || 2),
+        department: String(req.body?.department || "CSE"),
+        subjectCode: String(req.body?.subjectCode || "ML"),
+        subjectName: req.body?.subjectName,
+        section: req.body?.section,
+        group: req.body?.group,
+        facultyId: req.body?.facultyId,
+      });
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  "/allocations/confirm",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  async (req: any, res, next) => {
+    try {
+      const data = await confirmFacultyAllocationMapping({
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        registrationNumbers: Array.isArray(req.body?.registrationNumbers) ? req.body.registrationNumbers : [],
+        academicYear: String(req.body?.academicYear || "2025-26"),
+        year: Number(req.body?.year || 3),
+        semester: Number(req.body?.semester || 2),
+        subjectCode: String(req.body?.subjectCode || "ML"),
+        subjectName: req.body?.subjectName,
+        section: req.body?.section,
+        group: req.body?.group,
+        facultyId: req.body?.facultyId,
+        allowReassign: Boolean(req.body?.allowReassign),
+      });
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  "/allocations/rollback/:batchId",
+  authorize("ADMIN", "SUPER_ADMIN"),
+  async (req: any, res, next) => {
+    try {
+      const data = await rollbackAllocationBatch(req.params.batchId, req.user!.id);
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 export default router;

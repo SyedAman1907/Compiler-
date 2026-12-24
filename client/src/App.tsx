@@ -164,6 +164,9 @@ const FacultyDashboardPage = lazyWithRetry(() =>
 const FacultyStudentsPage = lazyWithRetry(() =>
   import("@/features/faculty/FacultyPortalPages").then((m) => ({ default: m.FacultyStudentsPage }))
 );
+const FacultyStudentMappingPage = lazyWithRetry(() =>
+  import("@/pages/faculty/FacultyStudentMappingPage").then((m) => ({ default: m.FacultyStudentMappingPage }))
+);
 const FacultyReportsPage = lazyWithRetry(() =>
   import("@/features/faculty/FacultyPortalPages").then((m) => ({ default: m.FacultyReportsPage }))
 );
@@ -312,6 +315,7 @@ const router = createBrowserRouter([
               { path: "/faculty/dashboard", element: <FacultyDashboardPage /> },
               { path: "/faculty/viva", element: <FacultyVivaConfig /> },
               { path: "/faculty/students", element: <FacultyStudentsPage /> },
+              { path: "/faculty/mapping", element: <FacultyStudentMappingPage /> },
               { path: "/faculty/labs", element: <FacultyLabSessions /> },
               { path: "/faculty/questions", element: <FacultyQuestionBank /> },
               { path: "/faculty/contribute-question", element: <ContributeQuestionPage /> },
@@ -336,6 +340,7 @@ const router = createBrowserRouter([
               { path: "/admin/faculty", element: <HodFacultyPage /> },
               { path: "/admin/academic", element: <AdminImport /> },
               { path: "/admin/student-allocations", element: <HodAllocationsPage /> },
+              { path: "/admin/mapping", element: <FacultyStudentMappingPage /> },
               { path: "/admin/live-labs", element: <AdminLiveLabs /> },
               { path: "/admin/compiler-monitoring", element: <HodCompilerMonitoringPage /> },
               { path: "/admin/lab-records", element: <HodLabRecordsPage /> },

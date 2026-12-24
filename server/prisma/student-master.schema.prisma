@@ -1,0 +1,58 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("STUDENT_MASTER_DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/student-master-client"
+}
+
+enum StudentMasterStatus {
+  ACTIVE
+  INACTIVE
+  GRADUATED
+}
+
+model StudentMasterRecord {
+  id                 String              @id @default(uuid()) @db.Uuid
+  registrationNumber String              @unique
+  fullName           String
+  dobHash            String?
+  department         String              @default("CSE")
+  admissionYear      Int?
+  academicYear       String              @default("2025-26")
+  year               Int                 @default(3)
+  semester           Int                 @default(2)
+  section            String              @default("A")
+  group              String              @default("A")
+  institutionalEmail String?
+  mobileNumber       String?
+  photoUrl           String?
+  status             StudentMasterStatus @default(ACTIVE)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  enrollments StudentEnrollmentHistory[]
+
+  @@index([year, semester, section, group])
+  @@index([status])
+}
+
+model StudentEnrollmentHistory {
+  id           String   @id @default(uuid()) @db.Uuid
+  studentId    String   @db.Uuid
+  academicYear String
+  year         Int
+  semester     Int
+  section      String
+  group        String
+  department   String   @default("CSE")
+  isCurrent    Boolean  @default(true)
+  createdAt    DateTime @default(now())
+
+  student StudentMasterRecord @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, academicYear, year, semester])
+  @@index([academicYear, year, semester])
+}

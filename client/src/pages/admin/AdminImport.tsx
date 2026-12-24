@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { PageShell } from "@/components/PageShell";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -20,11 +20,16 @@ export function AdminImport() {
   const [year, setYear] = useState("");
   const [semester, setSemester] = useState("");
   const [uploading, setUploading] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [importType, setImportType] = useState<"students" | "faculty" | "sections">("students");
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    if (!f) return;
+  async function processFile(f: File) {
+    if (f.size > 10 * 1024 * 1024) {
+      toast.error("File exceeds 10 MB limit");
+      return;
+    }
     setFile(f);
     setUploading(true);
 
@@ -34,7 +39,7 @@ export function AdminImport() {
     formData.append("batch", batch);
     formData.append("year", year);
     formData.append("semester", semester);
-    formData.append("source", importType === "students" ? "CSV" : "CSV");
+    formData.append("source", "CSV");
 
     try {
       const res = await api.post("/import/upload", formData, {
@@ -50,8 +55,16 @@ export function AdminImport() {
     }
   }
 
+  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    await processFile(f);
+    e.target.value = "";
+  }
+
   async function confirmImport() {
     if (!importId) return;
+    setConfirming(true);
     try {
       const endpoint = importType === "students"
         ? "/import/students/confirm"
@@ -73,6 +86,8 @@ export function AdminImport() {
       setImportId(null);
     } catch (err: any) {
       toast.error(err.response?.data?.error || "Import failed");
+    } finally {
+      setConfirming(false);
     }
   }
 
@@ -125,11 +140,42 @@ export function AdminImport() {
             <CardTitle className="text-sm font-semibold text-dark-espresso">File Upload</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="border-2 border-dashed border-border rounded-lg p-8 text-center hover:border-dark-espresso transition-colors">
-              <Upload className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
-              <p className="text-sm text-muted-foreground">Click to upload or drag and drop</p>
-              <p className="text-xs text-muted-foreground">CSV, PDF, Excel (max 10MB)</p>
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragActive(true);
+              }}
+              onDragLeave={() => setDragActive(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragActive(false);
+                const f = e.dataTransfer.files?.[0];
+                if (f) void processFile(f);
+              }}
+              className={`cursor-pointer border-2 border-dashed rounded-lg p-8 text-center transition-colors ${
+                dragActive ? "border-[#F58220] bg-orange-50/40" : "border-border hover:border-[#064E3B]"
+              }`}
+            >
+              {uploading ? (
+                <Loader2 className="h-8 w-8 animate-spin text-[#064E3B] mx-auto mb-2" />
+              ) : (
+                <Upload className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
+              )}
+              <p className="text-sm font-medium text-foreground">
+                {uploading ? "Uploading..." : "Click to upload or drag and drop"}
+              </p>
+              <p className="text-xs text-muted-foreground mt-1">CSV, PDF, Excel (max 10MB)</p>
               <input
+                ref={fileInputRef}
                 type="file"
                 className="hidden"
                 onChange={handleUpload}
@@ -165,8 +211,8 @@ export function AdminImport() {
                     {parsed.count} rows detected. Headers: {parsed.headers?.join(", ") || "N/A"}
                   </p>
                 </div>
-                <Button variant="orange" className="w-full" disabled={uploading}>
-                  {uploading ? <Loader2 className="mr-2 h-4 w-4" /> : ""} Confirm Import
+                <Button variant="orange" className="w-full" disabled={uploading || confirming} onClick={() => void confirmImport()}>
+                  {confirming ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null} Confirm Import
                 </Button>
               </div>
             )}
