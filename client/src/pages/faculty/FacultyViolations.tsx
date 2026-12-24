@@ -64,9 +64,11 @@ export function FacultyViolations() {
       void loadAll();
     };
     sock.on("violation:recorded", onUpdate);
+    sock.on("violation:new", onUpdate);
     sock.on("violation:reviewed", onUpdate);
     return () => {
       sock.off("violation:recorded", onUpdate);
+      sock.off("violation:new", onUpdate);
       sock.off("violation:reviewed", onUpdate);
     };
   }, [token, loadAll]);
@@ -91,11 +93,23 @@ export function FacultyViolations() {
       setReviewReason("");
       await loadAll();
     } catch (err: any) {
-      const msg =
-        err?.response?.data?.error ||
-        err?.response?.data?.message ||
-        "Failed to update violation";
-      toast.error(msg);
+      const status = err?.response?.status;
+      const serverMsg = err?.response?.data?.error || err?.response?.data?.message;
+      const fallbackByStatus =
+        status === 400
+          ? "Invalid review data."
+          : status === 401
+          ? "Session expired. Please sign in again."
+          : status === 403
+          ? "Faculty is not authorized to review this violation."
+          : status === 404
+          ? "Violation not found."
+          : status === 409
+          ? "Violation already reviewed."
+          : status >= 500
+          ? "Server failed to save the review."
+          : "Network error while saving review.";
+      toast.error(serverMsg || fallbackByStatus);
     } finally {
       setReviewing(false);
     }

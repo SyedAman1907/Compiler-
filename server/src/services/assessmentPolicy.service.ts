@@ -1095,11 +1095,25 @@ export async function reviewViolationRecord(
     if (v.student?.user?.registrationNumber) {
       const actor = await tx.user.findUnique({
         where: { id: actorId },
-        select: { email: true, facultyProfile: { select: { employeeId: true } } },
+        select: {
+          email: true,
+          fullName: true,
+          registrationNumber: true,
+          facultyProfile: { select: { employeeId: true } },
+        },
       });
       const facultyOr: any[] = [];
-      if (actor?.email) facultyOr.push({ email: { equals: actor.email, mode: "insensitive" } });
-      if (actor?.facultyProfile?.employeeId) facultyOr.push({ employeeId: actor.facultyProfile.employeeId });
+      if (actor?.email) {
+        facultyOr.push({ email: { equals: actor.email, mode: "insensitive" } });
+        const prefix = actor.email.split("@")[0];
+        if (prefix) facultyOr.push({ email: { startsWith: `${prefix}@`, mode: "insensitive" } });
+      }
+      if (actor?.facultyProfile?.employeeId) {
+        facultyOr.push({ employeeId: { equals: actor.facultyProfile.employeeId, mode: "insensitive" } });
+      }
+      if (actor?.registrationNumber) {
+        facultyOr.push({ employeeId: { equals: actor.registrationNumber, mode: "insensitive" } });
+      }
       const assigned = facultyOr.length
         ? await tx.labAllocation.findFirst({
             where: {
@@ -1112,7 +1126,7 @@ export async function reviewViolationRecord(
           })
         : null;
       if (!assigned) {
-        throw new ApiError("Only the faculty officially assigned to this student's laboratory may review this violation.", 403);
+        throw new ApiError("Faculty is not authorized to review this violation.", 403);
       }
     }
 
@@ -1176,6 +1190,15 @@ export async function reviewViolationRecord(
           },
         });
       }
+      await tx.notification.create({
+        data: {
+          userId: studentUserId,
+          type: "WARNING",
+          title: "Violation Approved — 24h Compiler Suspension",
+          content: `Your violation was approved (${reason}). Compiler access will automatically resume after ${expiresAt.toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST.`,
+          link: "/student/compiler",
+        },
+      });
     }
 
     if (input.action === "DISMISS") {
@@ -1195,6 +1218,22 @@ export async function reviewViolationRecord(
         });
       }
       if (studentUserId) {
+        // Restore user suspension only if no other active 24h suspension exists
+        const existingSusp = await tx.platformSettings.findUnique({
+          where: { key: `suspension:${studentUserId}` },
+        });
+        const suspVal = (existingSusp?.value as any) || null;
+        const otherActive =
+          suspVal &&
+          suspVal.violationId !== violationId &&
+          suspVal.expiresAt &&
+          new Date(suspVal.expiresAt) > now;
+        if (!otherActive) {
+          await tx.user.update({
+            where: { id: studentUserId },
+            data: { isSuspended: false, suspendedAt: null, suspendedBy: null, suspensionReason: null },
+          });
+        }
         await tx.auditLog.create({
           data: {
             actorId,
@@ -1202,6 +1241,15 @@ export async function reviewViolationRecord(
             resource: "PracticeSession",
             resourceId: `practice-${studentUserId}`,
             details: { reason, violationId },
+          },
+        });
+        await tx.notification.create({
+          data: {
+            userId: studentUserId,
+            type: "INFO",
+            title: "Violation Denied — Compiler Access Restored",
+            content: `Your violation report was denied by faculty (${reason}). Your compiler access has been restored.`,
+            link: "/student/compiler",
           },
         });
       }
