@@ -40,6 +40,7 @@ export interface AssessmentPolicy {
 }
 
 const recentViolationWindow = new Map<string, number>();
+const seenViolationEventIds = new Map<string, number>();
 
 const SUSPENSION_DURATION_HOURS = 24;
 
@@ -849,10 +850,19 @@ export async function recordAssessmentViolation(
     };
   }
 
-  // Deduplicate rapid browser visibility + blur + fullscreen events within grace window
+  // Idempotency by unique client incident eventId + 400ms simultaneous browser event burst guard
   const dedupeKey = `${userId}:${policy.sessionId}`;
+  if (input.eventId && seenViolationEventIds.has(input.eventId)) {
+    return {
+      deduplicated: true,
+      violationCount: policy.violationCount,
+      maxViolations: policy.maxViolations,
+      isSuspended: policy.isSuspended,
+      action: policy.isSuspended ? "SUSPENDED" : "IGNORED_DUPLICATE",
+    };
+  }
   const lastAt = recentViolationWindow.get(dedupeKey);
-  if (lastAt && Date.now() - lastAt < thresholds.gracePeriodMs) {
+  if (lastAt && Date.now() - lastAt < 400) {
     return {
       deduplicated: true,
       violationCount: policy.violationCount,
@@ -862,6 +872,10 @@ export async function recordAssessmentViolation(
     };
   }
   recentViolationWindow.set(dedupeKey, Date.now());
+  if (input.eventId) {
+    if (seenViolationEventIds.size > 2000) seenViolationEventIds.clear();
+    seenViolationEventIds.set(input.eventId, Date.now());
+  }
 
   if (policy.mode === "PRACTICE") {
     const nextCount = policy.violationCount + 1;
@@ -1068,11 +1082,38 @@ export async function reviewViolationRecord(
   const updated = await prisma.$transaction(async (tx) => {
     const v = await tx.violation.findUnique({
       where: { id: violationId },
-      include: { student: { select: { userId: true } } },
+      include: {
+        student: { select: { id: true, userId: true, user: { select: { registrationNumber: true } } } },
+        labSchedule: { select: { subject: { select: { code: true } } } },
+      },
     });
     if (!v) throw new ApiError("Violation not found", 404);
     if (v.reviewStatus !== "PENDING") {
       throw new ApiError(`Violation decision already finalized (${v.reviewStatus}).`, 409);
+    }
+
+    if (v.labSchedule?.subject?.code && v.student?.user?.registrationNumber) {
+      const actor = await tx.user.findUnique({
+        where: { id: actorId },
+        select: { email: true, facultyProfile: { select: { employeeId: true } } },
+      });
+      const facultyOr: any[] = [];
+      if (actor?.email) facultyOr.push({ email: { equals: actor.email, mode: "insensitive" } });
+      if (actor?.facultyProfile?.employeeId) facultyOr.push({ employeeId: actor.facultyProfile.employeeId });
+      const assigned = facultyOr.length
+        ? await tx.labAllocation.findFirst({
+            where: {
+              isActive: true,
+              subjectCode: v.labSchedule.subject.code,
+              student: { registrationNumber: v.student.user.registrationNumber },
+              faculty: { OR: facultyOr },
+            },
+            select: { id: true },
+          })
+        : null;
+      if (!assigned) {
+        throw new ApiError("Only the faculty officially assigned to this student's laboratory may review this violation.", 403);
+      }
     }
 
     const saved = await tx.violation.update({

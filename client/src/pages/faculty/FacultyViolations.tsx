@@ -4,13 +4,19 @@ import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Loader2, RefreshCw, ShieldCheck, ShieldOff, CheckCircle2, XCircle, Search } from "lucide-react";
+import { Loader2, RefreshCw, ShieldCheck, ShieldOff, CheckCircle2, XCircle, Search, Eye } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/services/api";
 import { toast } from "@/components/ui/sonner";
+import { useAuthStore } from "@/stores/authStore";
+import { getSocket } from "@/services/socket";
+import { StudentDetailsDrawer } from "@/components/StudentDetailsDrawer";
 
 export function FacultyViolations() {
+  const { token } = useAuthStore();
   const [loading, setLoading] = useState(true);
   const [violations, setViolations] = useState<any[]>([]);
   const [monitoring, setMonitoring] = useState<any>(null);
@@ -19,6 +25,11 @@ export function FacultyViolations() {
   const [plagiarism, setPlagiarism] = useState<any>(null);
   const [tab, setTab] = useState<"violations" | "live" | "plagiarism">("violations");
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "PENDING" | "CONFIRMED" | "DISMISSED">("ALL");
+  const [reviewTarget, setReviewTarget] = useState<{ v: any; action: "CONFIRM" | "DISMISS" } | null>(null);
+  const [reviewReason, setReviewReason] = useState("");
+  const [reviewing, setReviewing] = useState(false);
+  const [inspectRegNo, setInspectRegNo] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -46,19 +57,47 @@ export function FacultyViolations() {
     return () => window.clearInterval(t);
   }, [loadAll]);
 
-  async function handleReview(id: string, action: "CONFIRM" | "DISMISS") {
-    const label = action === "CONFIRM" ? "Approve Violation (24h suspension)" : "Deny Violation (restore access)";
-    const notes = window.prompt(`Mandatory reason to ${label}:`);
-    if (!notes?.trim()) {
-      toast.error("A review reason is required.");
+  useEffect(() => {
+    if (!token) return;
+    const sock = getSocket(token);
+    const onUpdate = () => {
+      void loadAll();
+    };
+    sock.on("violation:recorded", onUpdate);
+    sock.on("violation:reviewed", onUpdate);
+    return () => {
+      sock.off("violation:recorded", onUpdate);
+      sock.off("violation:reviewed", onUpdate);
+    };
+  }, [token, loadAll]);
+
+  async function submitReview() {
+    if (!reviewTarget || !reviewReason.trim()) {
+      toast.error("A mandatory review reason is required.");
       return;
     }
+    setReviewing(true);
     try {
-      await api.post(`/portal/violations/${id}/review`, { action, notes: notes.trim() });
-      toast.success(action === "CONFIRM" ? "Violation approved (24h suspension applied)" : "Violation denied & access restored");
+      await api.post(`/portal/violations/${reviewTarget.v.id}/review`, {
+        action: reviewTarget.action,
+        notes: reviewReason.trim(),
+      });
+      toast.success(
+        reviewTarget.action === "CONFIRM"
+          ? "Violation approved (24h suspension applied)"
+          : "Violation denied & student access restored"
+      );
+      setReviewTarget(null);
+      setReviewReason("");
       await loadAll();
     } catch (err: any) {
-      toast.error(err?.response?.data?.message || "Failed to review violation");
+      const msg =
+        err?.response?.data?.error ||
+        err?.response?.data?.message ||
+        "Failed to update violation";
+      toast.error(msg);
+    } finally {
+      setReviewing(false);
     }
   }
 
@@ -90,7 +129,11 @@ export function FacultyViolations() {
   }
 
   const summary = monitoring?.summary || {};
+  const pendingCount = violations.filter((v) => v.reviewStatus === "PENDING").length;
+  const approvedCount = violations.filter((v) => v.reviewStatus === "CONFIRMED").length;
+  const deniedCount = violations.filter((v) => v.reviewStatus === "DISMISSED").length;
   const filteredViolations = violations.filter((v) => {
+    if (statusFilter !== "ALL" && v.reviewStatus !== statusFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -108,13 +151,13 @@ export function FacultyViolations() {
       {/* Live Monitoring Summary Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-5">
         {[
-          { label: "Assigned", val: summary.totalAssigned ?? 0 },
+          { label: "Total Violations", val: violations.length },
+          { label: "Pending Reviews", val: pendingCount },
+          { label: "Approved (24h)", val: approvedCount },
+          { label: "Denied / Restored", val: deniedCount },
           { label: "Active / Coding", val: summary.active ?? 0 },
-          { label: "Submitted", val: summary.submitted ?? 0 },
           { label: "Warnings", val: summary.withWarnings ?? 0 },
           { label: "Locked", val: summary.locked ?? 0 },
-          { label: "Disconnected", val: summary.disconnected ?? 0 },
-          { label: "Pending Evals", val: summary.pendingEvaluations ?? 0 },
         ].map((c) => (
           <div key={c.label} className="rounded-md border border-border bg-card p-3">
             <div className="text-[11px] text-muted-foreground">{c.label}</div>
@@ -146,14 +189,26 @@ export function FacultyViolations() {
         </div>
       ) : tab === "violations" ? (
         <div className="space-y-3">
-          <div className="relative w-72">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter by reg no, name, or type..."
-              className="pl-9"
-            />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-72">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter by reg no, name, or type..."
+                className="pl-9"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as any)}
+              className="rounded-md border border-input bg-background px-3 py-2 text-xs"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="PENDING">Pending Review ({pendingCount})</option>
+              <option value="CONFIRMED">Approved ({approvedCount})</option>
+              <option value="DISMISSED">Denied ({deniedCount})</option>
+            </select>
           </div>
           {filteredViolations.length === 0 ? (
             <div className="py-16 text-center text-muted-foreground text-sm">No violations recorded.</div>
@@ -175,7 +230,19 @@ export function FacultyViolations() {
                   {filteredViolations.map((v) => (
                     <TableRow key={v.id}>
                       <TableCell className="font-medium">
-                        <div>{v.studentName}</div>
+                        <div className="flex items-center gap-1.5">
+                          <span>{v.studentName}</span>
+                          {v.registrationNumber && (
+                            <button
+                              type="button"
+                              onClick={() => setInspectRegNo(v.registrationNumber)}
+                              className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              title="View Student Details"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
                         <div className="font-mono text-xs text-muted-foreground">{v.registrationNumber}</div>
                       </TableCell>
                       <TableCell className="text-xs">{v.sessionTitle}</TableCell>
@@ -196,10 +263,26 @@ export function FacultyViolations() {
                       <TableCell className="text-right">
                         {v.reviewStatus === "PENDING" ? (
                           <div className="flex justify-end gap-1">
-                            <Button size="sm" variant="destructive" onClick={() => void handleReview(v.id, "CONFIRM")}>
+                            <Button
+                              size="sm"
+                              variant="destructive"
+                              disabled={reviewing}
+                              onClick={() => {
+                                setReviewReason("");
+                                setReviewTarget({ v, action: "CONFIRM" });
+                              }}
+                            >
                               <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
                             </Button>
-                            <Button size="sm" variant="outline" onClick={() => void handleReview(v.id, "DISMISS")}>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={reviewing}
+                              onClick={() => {
+                                setReviewReason("");
+                                setReviewTarget({ v, action: "DISMISS" });
+                              }}
+                            >
                               <XCircle className="h-3.5 w-3.5 mr-1" /> Deny
                             </Button>
                           </div>
@@ -336,6 +419,54 @@ export function FacultyViolations() {
           )}
         </div>
       )}
+
+      <Dialog open={Boolean(reviewTarget)} onOpenChange={(o) => { if (!o && !reviewing) setReviewTarget(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>
+              {reviewTarget?.action === "CONFIRM"
+                ? "Confirm Violation Approval (24h Suspension)"
+                : "Deny Violation & Restore Compiler Access"}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <p className="text-muted-foreground">
+              Student: <strong>{reviewTarget?.v?.studentName}</strong> ({reviewTarget?.v?.registrationNumber}) • Type:{" "}
+              <strong>{reviewTarget?.v?.type}</strong>
+            </p>
+            <div className="space-y-1">
+              <Label>Mandatory Review Reason</Label>
+              <Input
+                value={reviewReason}
+                onChange={(e) => setReviewReason(e.target.value)}
+                placeholder={
+                  reviewTarget?.action === "CONFIRM"
+                    ? "Enter reason for confirming violation and applying 24h suspension..."
+                    : "Enter reason for denying violation and restoring student access..."
+                }
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" disabled={reviewing} onClick={() => setReviewTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant={reviewTarget?.action === "CONFIRM" ? "destructive" : "default"}
+              disabled={reviewing || !reviewReason.trim()}
+              onClick={() => void submitReview()}
+            >
+              {reviewing && <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />}
+              {reviewTarget?.action === "CONFIRM" ? "Approve & Suspend 24h" : "Deny & Restore Access"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <StudentDetailsDrawer
+        identifier={inspectRegNo}
+        onClose={() => setInspectRegNo(null)}
+      />
     </PageShell>
   );
 }
