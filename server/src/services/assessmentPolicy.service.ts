@@ -1193,13 +1193,14 @@ export async function reviewViolationRecord(
           where: { id: v.attemptId },
           data: { isSuspended: false, violationCount: 0, suspensionReason: null, suspensionAt: null },
         });
-      } else if (studentUserId) {
+      }
+      if (studentUserId) {
         await tx.auditLog.create({
           data: {
             actorId,
             action: "PRACTICE_SESSION_REACTIVATED",
             resource: "PracticeSession",
-            resourceId: v.attemptId || `practice-${studentUserId}`,
+            resourceId: `practice-${studentUserId}`,
             details: { reason, violationId },
           },
         });
