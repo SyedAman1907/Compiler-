@@ -276,7 +276,67 @@ async function broadcastNewViolation(
       studentName = sp?.user?.fullName || null;
       registrationNumber = sp?.user?.registrationNumber || null;
     }
-    io.emit("violation:recorded", {
+
+    // Resolve assigned faculty (via LabAllocation) to send persistent + Socket.IO notifications
+    const targetFacultyUserIds = new Set<string>();
+    if (registrationNumber) {
+      const allocs = await prisma.labAllocation
+        .findMany({
+          where: { isActive: true, student: { registrationNumber } },
+          include: { faculty: { select: { email: true, employeeId: true } } },
+        })
+        .catch(() => []);
+      const emailPrefixes = allocs
+        .map((a) => a.faculty?.email?.split("@")[0])
+        .filter((p): p is string => Boolean(p));
+      const empIds = allocs
+        .map((a) => a.faculty?.employeeId)
+        .filter((e): e is string => Boolean(e));
+      if (emailPrefixes.length > 0 || empIds.length > 0) {
+        const facUsers = await prisma.user
+          .findMany({
+            where: {
+              role: "FACULTY",
+              OR: [
+                ...(empIds.length > 0 ? [{ registrationNumber: { in: empIds } }] : []),
+                ...emailPrefixes.map((p) => ({ email: { startsWith: `${p}@`, mode: "insensitive" as const } })),
+              ],
+            },
+            select: { id: true },
+          })
+          .catch(() => []);
+        for (const fu of facUsers) targetFacultyUserIds.add(fu.id);
+      }
+    }
+    if (targetFacultyUserIds.size === 0) {
+      const hods = await prisma.user
+        .findMany({ where: { role: { in: ["ADMIN", "SUPER_ADMIN"] } }, select: { id: true }, take: 3 })
+        .catch(() => []);
+      for (const h of hods) targetFacultyUserIds.add(h.id);
+    }
+
+    if (targetFacultyUserIds.size > 0) {
+      const title = `Violation Review Required: ${registrationNumber || "Student"}`;
+      const content = `${studentName || registrationNumber || "A student"} reached 3/3 violations (${type || "TAB_SWITCH"}). Review pending.`;
+      await prisma.notification
+        .createMany({
+          data: Array.from(targetFacultyUserIds).map((uid) => ({
+            userId: uid,
+            type: "WARNING",
+            title,
+            content,
+            link: "/faculty/violations",
+          })),
+          skipDuplicates: true,
+        })
+        .catch(() => {});
+      for (const uid of targetFacultyUserIds) {
+        io.to(`user:${uid}`).emit("notification:new", { title, content, link: "/faculty/violations" });
+        io.to(`user:${uid}`).emit("violation:new", { userId, studentId, registrationNumber, type });
+      }
+    }
+
+    const payload = {
       userId,
       studentId,
       studentName,
@@ -289,7 +349,9 @@ async function broadcastNewViolation(
       maxViolations: policy.maxViolations,
       isSuspended: policy.isSuspended,
       recordedAt: new Date().toISOString(),
-    });
+    };
+    io.emit("violation:recorded", payload);
+    io.emit("violation:new", payload);
     io.emit("policy:updated", { source: "assessment-policy", updatedAt: new Date().toISOString() });
   } catch {}
 }
@@ -500,7 +562,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
     .catch(() => null);
   const pVal = (practiceSetting?.value as Record<string, any> | null) || null;
   if (pVal?.enabled) {
-    const windowStart = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    const windowStart = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const sessionId = `practice-${user.id}`;
     const latestReactivated = await prisma.auditLog.findFirst({
       where: {
@@ -559,13 +621,14 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
         : Promise.resolve(0),
     ]);
     const maxV = thresholds.maxLabViolations;
-    const vCount = Math.min(maxV, Math.max(auditViolCount, formalViolCount));
+    const hasPendingReview = latestViolation?.reviewStatus === "PENDING";
+    const vCount = hasPendingReview ? maxV : Math.min(maxV, Math.max(auditViolCount, formalViolCount));
 
     const suspVal = (suspSetting?.value as Record<string, any> | null) || null;
     let compilerAccessStatus: "ACTIVE" | "REVIEW_LOCKED" | "SUSPENDED" | "ACTIVE_AFTER_EXPIRY" = "ACTIVE";
     let suspensionStartAt: string | null = null;
     let suspensionExpiresAt: string | null = null;
-    let activeSuspended = vCount >= maxV;
+    let activeSuspended = hasPendingReview || vCount >= maxV;
 
     if (suspVal?.expiresAt) {
       const expMs = new Date(suspVal.expiresAt).getTime();
@@ -883,37 +946,51 @@ export async function recordAssessmentViolation(
     const eventId = input.eventId || `${dedupeKey}-${Date.now()}`;
     const userRow = await prisma.user.findUnique({
       where: { id: userId },
-      select: { studentProfile: { select: { id: true } } },
+      select: { registrationNumber: true, studentProfile: { select: { id: true } } },
     });
 
-    await prisma.auditLog.create({
-      data: {
-        actorId: userId,
-        action: "PRACTICE_VIOLATION",
-        resource: "PracticeSession",
-        resourceId: policy.sessionId,
-        details: { type: input.type || "TAB_SWITCH", description: input.description || "Strict practice violation", violationNumber: nextCount },
-      },
-    });
-
-    // Only the final (3rd) violation creates a formal Violation record for review.
-    // First and second violations are warnings only — no formal review entry.
-    if (userRow?.studentProfile?.id && isFinalViolation) {
-      await prisma.violation.create({
+    let ensuredStudentProfileId = userRow?.studentProfile?.id;
+    if (!ensuredStudentProfileId && isFinalViolation) {
+      const createdSp = await prisma.studentProfile.create({
         data: {
-          studentId: userRow.studentProfile.id,
-          attemptId: policy.sessionId,
-          eventId,
-          type: (input.type || "TAB_SWITCH") as any,
-          severity: "HIGH",
-          reviewStatus: "PENDING",
-          actionTaken: "SESSION_LOCKED",
-          description: input.description || "Final practice violation — formal review",
+          userId,
+          registrationNumber: userRow?.registrationNumber || userId.slice(0, 12).toUpperCase(),
         },
+        select: { id: true },
       });
+      ensuredStudentProfileId = createdSp.id;
+    }
 
-      // Notify Faculty / HOD and the student of the formal reviewable violation.
-      void broadcastNewViolation(userId, userRow.studentProfile.id, policy, input.type, input.description);
+    await prisma.$transaction([
+      prisma.auditLog.create({
+        data: {
+          actorId: userId,
+          action: "PRACTICE_VIOLATION",
+          resource: "PracticeSession",
+          resourceId: policy.sessionId,
+          details: { type: input.type || "TAB_SWITCH", description: input.description || "Strict practice violation", violationNumber: nextCount },
+        },
+      }),
+      ...(ensuredStudentProfileId && isFinalViolation
+        ? [
+            prisma.violation.create({
+              data: {
+                studentId: ensuredStudentProfileId,
+                attemptId: policy.sessionId,
+                eventId,
+                type: (input.type || "TAB_SWITCH") as any,
+                severity: "HIGH",
+                reviewStatus: "PENDING",
+                actionTaken: "SESSION_LOCKED",
+                description: input.description || "Final practice violation — formal review",
+              },
+            }),
+          ]
+        : []),
+    ]);
+
+    if (ensuredStudentProfileId && isFinalViolation) {
+      void broadcastNewViolation(userId, ensuredStudentProfileId, policy, input.type, input.description);
     }
 
     return {
