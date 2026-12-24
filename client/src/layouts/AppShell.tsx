@@ -169,7 +169,7 @@ const ADMIN_NAV: NavGroup[] = [
   {
     title: "People & Academics",
     items: [
-      { label: "Student Management", href: "/admin/students", icon: Users },
+      { label: "Search Student", href: "/admin/students", icon: Users },
       { label: "Credential Import", href: "/admin/credential-import", icon: Upload },
       { label: "Faculty Management", href: "/admin/faculty", icon: GraduationCap },
       { label: "Academic Config", href: "/admin/academic", icon: BookOpen },
@@ -196,6 +196,7 @@ const ADMIN_NAV: NavGroup[] = [
     items: [
       { label: "Discussions", href: "/discussions", icon: MessageSquare },
       { label: "Leaderboard", href: "/admin/leaderboard", icon: BarChart3 },
+      { label: "Language Analytics", href: "/admin/language-analytics", icon: Code2 },
       { label: "Moderation", href: "/admin/moderation", icon: ShieldCheck },
       { label: "Reports", href: "/admin/reports", icon: FileSpreadsheet },
       { label: "Notifications", href: "/notifications", icon: Bell },

@@ -27,6 +27,8 @@ import {
   createAdminContest,
   updateAdminContest,
   publishAdminContest,
+  startAdminContest,
+  completeAdminContest,
   cancelAdminContest,
   getAdminContestDetails,
   addQuestionToAdminContest,
@@ -45,6 +47,8 @@ router.get("/contests", listContests);
 router.post("/contests", createAdminContest);
 router.put("/contests/:contestId", updateAdminContest);
 router.post("/contests/:contestId/publish", publishAdminContest);
+router.post("/contests/:contestId/start", startAdminContest);
+router.post("/contests/:contestId/complete", completeAdminContest);
 router.post("/contests/:contestId/cancel", cancelAdminContest);
 router.get("/contests/:contestId/details", getAdminContestDetails);
 router.post("/contests/:contestId/questions", addQuestionToAdminContest);

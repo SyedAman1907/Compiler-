@@ -45,6 +45,10 @@ import {
   hodLabScheduleOptionsHandler,
   listHodLabSchedulesHandler,
   createHodLabScheduleHandler,
+  createRecurringLabScheduleHandler,
+  listRecurringLabSchedulesHandler,
+  manageRecurringLabScheduleHandler,
+  editLabSessionHandler,
   updateHodLabScheduleStatusHandler,
   getStudentPendingFeedbackHandler,
   studentLabCheckInHandler,
@@ -69,6 +73,9 @@ import {
   student360ProfileHandler,
   facultyReminderHandler,
   hodAcademicIntelligenceHandler,
+  hodLanguageAnalyticsHandler,
+  hodLanguageAnalyticsExportHandler,
+  hodFacultyWorkloadHandler,
   hodDataIntegrityReportHandler,
   hodDataIntegrityRepairHandler,
 } from "../controllers/portal.controller";
@@ -142,7 +149,11 @@ router.put("/hod/anti-cheating/policy", authorize("ADMIN", "SUPER_ADMIN"), updat
 // Automatic Laboratory Scheduling, Feedback & Attendance
 router.get("/hod/lab-schedules/options", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), hodLabScheduleOptionsHandler);
 router.get("/hod/lab-schedules", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), listHodLabSchedulesHandler);
-router.post("/hod/lab-schedules", authorize("ADMIN", "SUPER_ADMIN"), createHodLabScheduleHandler);
+router.post("/hod/lab-schedules", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), createHodLabScheduleHandler);
+router.get("/hod/lab-schedules/recurring", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), listRecurringLabSchedulesHandler);
+router.post("/hod/lab-schedules/recurring", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), createRecurringLabScheduleHandler);
+router.patch("/hod/lab-schedules/recurring/:recurrenceId", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), manageRecurringLabScheduleHandler);
+router.patch("/hod/lab-schedules/:scheduleId", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), editLabSessionHandler);
 router.patch("/hod/lab-schedules/:scheduleId/status", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), updateHodLabScheduleStatusHandler);
 
 router.get("/student/pending-feedback", authorize("STUDENT"), getStudentPendingFeedbackHandler);
@@ -343,6 +354,9 @@ router.get(
 );
 router.post("/faculty/support-note", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), addAcademicSupportNoteHandler);
 router.post("/faculty/reminders", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), facultyReminderHandler);
+router.get("/hod/language-analytics", authorize("ADMIN", "SUPER_ADMIN"), hodLanguageAnalyticsHandler);
+router.get("/hod/language-analytics/export", authorize("ADMIN", "SUPER_ADMIN"), hodLanguageAnalyticsExportHandler);
+router.get("/hod/faculty-workload", authorize("ADMIN", "SUPER_ADMIN"), hodFacultyWorkloadHandler);
 router.get(
   "/students/:registrationNumber/360",
   authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"),

@@ -35,23 +35,47 @@ interface ContestFormState {
   id?: string;
   title: string;
   description: string;
+  academicYearId: string;
   difficulty: string;
+  registrationEndAt: string;
   contestStartAt: string;
   contestEndAt: string;
   durationMinutes: string;
   marks: string;
+  scoringMethod: string;
+  questionCount: string;
+  autoSelectQuestions: boolean;
+  eligibleYears: string;
+  eligibleSemesters: string;
   eligibleSections: string;
+  eligibleGroups: string;
+  permittedLanguages: string[];
+  requireFullscreen: boolean;
+  antiCheatingEnabled: boolean;
 }
+
+const ALL_CONTEST_LANGS = ["C", "CPP", "JAVA", "PYTHON", "PYTHON_ML", "JAVASCRIPT"];
 
 const EMPTY_FORM: ContestFormState = {
   title: "",
   description: "",
+  academicYearId: "",
   difficulty: "MEDIUM",
+  registrationEndAt: "",
   contestStartAt: "",
   contestEndAt: "",
   durationMinutes: "90",
   marks: "100",
-  eligibleSections: "A,B,C,D,E,F",
+  scoringMethod: "marks",
+  questionCount: "3",
+  autoSelectQuestions: true,
+  eligibleYears: "2,3",
+  eligibleSemesters: "2",
+  eligibleSections: "A,B,C",
+  eligibleGroups: "A,B",
+  permittedLanguages: ["C", "CPP", "JAVA", "PYTHON", "JAVASCRIPT"],
+  requireFullscreen: true,
+  antiCheatingEnabled: true,
 };
 
 function toLocalInput(iso?: string | null) {
@@ -122,15 +146,29 @@ export function AdminContests() {
       const payload = {
         title: form.title.trim(),
         description: form.description.trim(),
+        academicYearId: form.academicYearId || undefined,
         difficulty: form.difficulty,
+        registrationEndAt: form.registrationEndAt ? new Date(form.registrationEndAt).toISOString() : null,
         contestStartAt: form.contestStartAt ? new Date(form.contestStartAt).toISOString() : null,
         contestEndAt: form.contestEndAt ? new Date(form.contestEndAt).toISOString() : null,
         durationMinutes: form.durationMinutes ? Number(form.durationMinutes) : null,
         marks: form.marks ? Number(form.marks) : 100,
+        scoringMethod: form.scoringMethod,
+        questionCount: form.questionCount ? Number(form.questionCount) : undefined,
+        autoSelectQuestions: form.autoSelectQuestions,
+        eligibleYears: form.eligibleYears.split(",").map((s) => Number(s.trim())).filter(Boolean),
+        eligibleSemesters: form.eligibleSemesters.split(",").map((s) => Number(s.trim())).filter(Boolean),
         eligibleSections: form.eligibleSections
           .split(",")
           .map((s) => s.trim().toUpperCase())
           .filter(Boolean),
+        eligibleGroups: form.eligibleGroups
+          .split(",")
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean),
+        permittedLanguages: form.permittedLanguages,
+        requireFullscreen: form.requireFullscreen,
+        antiCheatingEnabled: form.antiCheatingEnabled,
       };
       if (form.id) {
         await api.put(`/admin/contests/${form.id}`, payload);
@@ -155,6 +193,26 @@ export function AdminContests() {
       await loadContests();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || "Failed to publish contest");
+    }
+  }
+
+  async function handleStart(contestId: string) {
+    try {
+      await api.post(`/admin/contests/${contestId}/start`);
+      toast.success("Contest started (LIVE)");
+      await loadContests();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || "Failed to start contest");
+    }
+  }
+
+  async function handleComplete(contestId: string) {
+    try {
+      await api.post(`/admin/contests/${contestId}/complete`);
+      toast.success("Contest completed (ENDED)");
+      await loadContests();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.message || "Failed to complete contest");
     }
   }
 
@@ -307,17 +365,31 @@ export function AdminContests() {
                         variant="outline"
                         onClick={() => {
                           setForm({
+                            ...EMPTY_FORM,
                             id: c.id,
                             title: c.title || "",
                             description: c.description || "",
+                            academicYearId: c.academicYearId || "",
                             difficulty: c.difficulty || "MEDIUM",
+                            registrationEndAt: toLocalInput(c.registrationEndAt),
                             contestStartAt: toLocalInput(c.contestStartAt),
                             contestEndAt: toLocalInput(c.contestEndAt),
                             durationMinutes: String(c.durationMinutes || "90"),
                             marks: String(c.marks || "100"),
+                            scoringMethod: c.scoringMethod || "marks",
+                            questionCount: String(c.questionCount || "3"),
+                            autoSelectQuestions: false,
+                            eligibleYears: Array.isArray(c.eligibleYears) && c.eligibleYears.length ? c.eligibleYears.join(",") : "2,3",
+                            eligibleSemesters: Array.isArray(c.eligibleSemesters) && c.eligibleSemesters.length ? c.eligibleSemesters.join(",") : "2",
                             eligibleSections: Array.isArray(c.eligibleSections)
                               ? c.eligibleSections.join(",")
                               : "",
+                            eligibleGroups: Array.isArray(c.eligibleGroups) ? c.eligibleGroups.join(",") : "A,B",
+                            permittedLanguages: Array.isArray(c.permittedLanguages) && c.permittedLanguages.length
+                              ? c.permittedLanguages
+                              : ["C", "CPP", "JAVA", "PYTHON", "JAVASCRIPT"],
+                            requireFullscreen: c.requireFullscreen !== false,
+                            antiCheatingEnabled: c.antiCheatingEnabled !== false,
                           });
                           setFormOpen(true);
                         }}
@@ -327,6 +399,16 @@ export function AdminContests() {
                       {c.status === "DRAFT" && (
                         <Button size="sm" onClick={() => void handlePublish(c.id)}>
                           <Send className="h-3.5 w-3.5 mr-1" /> Publish
+                        </Button>
+                      )}
+                      {c.status === "UPCOMING" && (
+                        <Button size="sm" variant="outline" onClick={() => void handleStart(c.id)}>
+                          Start
+                        </Button>
+                      )}
+                      {c.status === "LIVE" && (
+                        <Button size="sm" variant="outline" onClick={() => void handleComplete(c.id)}>
+                          Complete
                         </Button>
                       )}
                       {c.status !== "CANCELLED" && c.status !== "ENDED" && (
@@ -345,28 +427,42 @@ export function AdminContests() {
 
       {/* Create / Edit Contest Dialog */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{form.id ? "Edit Contest" : "Create Contest"}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div>
-              <Label>Title</Label>
-              <Input
-                value={form.title}
-                onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
-                placeholder="e.g. III-II Coding Assessment 1"
-              />
+          <div className="space-y-3 py-2 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <Label>Title</Label>
+                <Input
+                  value={form.title}
+                  onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))}
+                  placeholder="e.g. III-II Coding Assessment 1"
+                />
+              </div>
+              <div>
+                <Label>Scoring Policy</Label>
+                <select
+                  value={form.scoringMethod}
+                  onChange={(e) => setForm((f) => ({ ...f, scoringMethod: e.target.value }))}
+                  className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                >
+                  <option value="marks">Marks-based</option>
+                  <option value="time">Time-penalty</option>
+                  <option value="hybrid">Hybrid (Marks + Time)</option>
+                </select>
+              </div>
             </div>
             <div>
               <Label>Description</Label>
               <Input
                 value={form.description}
                 onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-                placeholder="Rules and overview"
+                placeholder="Rules, instructions, and evaluation criteria"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <Label>Difficulty</Label>
                 <select
@@ -387,10 +483,26 @@ export function AdminContests() {
                   onChange={(e) => setForm((f) => ({ ...f, marks: e.target.value }))}
                 />
               </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label>Start Time</Label>
+                <Label>Questions Count</Label>
+                <Input
+                  type="number"
+                  value={form.questionCount}
+                  onChange={(e) => setForm((f) => ({ ...f, questionCount: e.target.value }))}
+                />
+              </div>
+              <div>
+                <Label>Duration (min)</Label>
+                <Input
+                  type="number"
+                  value={form.durationMinutes}
+                  onChange={(e) => setForm((f) => ({ ...f, durationMinutes: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <Label>Start Time (IST)</Label>
                 <Input
                   type="datetime-local"
                   value={form.contestStartAt}
@@ -398,31 +510,108 @@ export function AdminContests() {
                 />
               </div>
               <div>
-                <Label>End Time</Label>
+                <Label>End Time (IST)</Label>
                 <Input
                   type="datetime-local"
                   value={form.contestEndAt}
                   onChange={(e) => setForm((f) => ({ ...f, contestEndAt: e.target.value }))}
                 />
               </div>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label>Duration (minutes)</Label>
+                <Label>Registration Deadline</Label>
                 <Input
-                  type="number"
-                  value={form.durationMinutes}
-                  onChange={(e) => setForm((f) => ({ ...f, durationMinutes: e.target.value }))}
+                  type="datetime-local"
+                  value={form.registrationEndAt}
+                  onChange={(e) => setForm((f) => ({ ...f, registrationEndAt: e.target.value }))}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <Label>Eligible Years</Label>
+                <Input
+                  value={form.eligibleYears}
+                  onChange={(e) => setForm((f) => ({ ...f, eligibleYears: e.target.value }))}
+                  placeholder="2,3"
                 />
               </div>
               <div>
-                <Label>Eligible Sections (comma separated)</Label>
+                <Label>Semesters</Label>
+                <Input
+                  value={form.eligibleSemesters}
+                  onChange={(e) => setForm((f) => ({ ...f, eligibleSemesters: e.target.value }))}
+                  placeholder="2"
+                />
+              </div>
+              <div>
+                <Label>Sections</Label>
                 <Input
                   value={form.eligibleSections}
                   onChange={(e) => setForm((f) => ({ ...f, eligibleSections: e.target.value }))}
                   placeholder="A,B,C"
                 />
               </div>
+              <div>
+                <Label>Groups</Label>
+                <Input
+                  value={form.eligibleGroups}
+                  onChange={(e) => setForm((f) => ({ ...f, eligibleGroups: e.target.value }))}
+                  placeholder="A,B"
+                />
+              </div>
+            </div>
+            <div>
+              <Label className="block mb-1">Allowed Programming Languages</Label>
+              <div className="flex flex-wrap gap-2">
+                {ALL_CONTEST_LANGS.map((lang) => {
+                  const checked = form.permittedLanguages.includes(lang);
+                  return (
+                    <label key={lang} className="inline-flex items-center gap-1.5 rounded border px-2 py-1 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          setForm((f) => ({
+                            ...f,
+                            permittedLanguages: e.target.checked
+                              ? [...f.permittedLanguages, lang]
+                              : f.permittedLanguages.filter((l) => l !== lang),
+                          }))
+                        }
+                      />
+                      <span>{lang}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-4 pt-1">
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.requireFullscreen}
+                  onChange={(e) => setForm((f) => ({ ...f, requireFullscreen: e.target.checked }))}
+                />
+                <span>Mandatory Fullscreen</span>
+              </label>
+              <label className="inline-flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={form.antiCheatingEnabled}
+                  onChange={(e) => setForm((f) => ({ ...f, antiCheatingEnabled: e.target.checked }))}
+                />
+                <span>Strict Anti-Cheating</span>
+              </label>
+              {!form.id && (
+                <label className="inline-flex items-center gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.autoSelectQuestions}
+                    onChange={(e) => setForm((f) => ({ ...f, autoSelectQuestions: e.target.checked }))}
+                  />
+                  <span>Auto-select Approved Questions</span>
+                </label>
+              )}
             </div>
           </div>
           <DialogFooter>

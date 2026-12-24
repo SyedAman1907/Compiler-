@@ -36,6 +36,7 @@ export function Student360Modal({
   registrationNumber: string | null;
   onClose: () => void;
 }) {
+  const [tab, setTab] = useState<"Overview" | "Academics" | "Coding" | "Competitions" | "Activity" | "Attendance">("Overview");
   const { data, isLoading, isError } = useQuery({
     queryKey: ["student-360", registrationNumber],
     queryFn: async () => {
@@ -56,11 +57,18 @@ export function Student360Modal({
               Student 360° Academic Profile — {registrationNumber}
             </h2>
             {data?.academic && (
-              <p className="text-xs text-muted-foreground mt-0.5">
-                {data.academic.fullName} • {data.academic.department} • Year{" "}
-                {data.academic.year} Sem {data.academic.semester} • Sec{" "}
-                {data.academic.section} • Group {data.academic.group}
-              </p>
+              <div className="text-xs text-muted-foreground mt-0.5 space-y-0.5">
+                <p>
+                  {data.academic.fullName} • {data.academic.department} • Year{" "}
+                  {data.academic.year} Sem {data.academic.semester} • Sec{" "}
+                  {data.academic.section} • Group {data.academic.group}
+                </p>
+                <p>
+                  {data.academic.institutionalEmail || `${registrationNumber.toLowerCase()}@rgmcet.edu.in`}
+                  {data.academic.mobileNumber ? ` • Mobile: ${data.academic.mobileNumber}` : ""}
+                  {` • Status: ${data.academic.accountStatus || "ACTIVE"}`}
+                </p>
+              </div>
             )}
           </div>
           <Button type="button" size="sm" variant="ghost" onClick={onClose}>
@@ -78,48 +86,65 @@ export function Student360Modal({
           </div>
         ) : (
           <div className="space-y-5">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="rounded-lg border border-border p-3">
-                <div className="text-[11px] text-muted-foreground">Unique Solved</div>
-                <div className="text-xl font-bold">{data.coding.uniqueSolvedProblems}</div>
-                <div className="text-[11px] text-muted-foreground">
-                  {data.coding.acceptedSubmissions}/{data.coding.totalSubmissions} accepted
-                </div>
-              </div>
-              <div className="rounded-lg border border-border p-3">
-                <div className="text-[11px] text-muted-foreground">LeetCode Solved</div>
-                <div className="text-xl font-bold">{data.leetcode.totalSolved}</div>
-                <div className="text-[11px] text-muted-foreground">
-                  {data.leetcode.linked ? `@${data.leetcode.username}` : "Unlinked"}
-                </div>
-              </div>
-              <div className="rounded-lg border border-border p-3">
-                <div className="text-[11px] text-muted-foreground">Attendance</div>
-                <div className="text-xl font-bold">
-                  {data.attendance.attendancePct === null
-                    ? "Not Recorded"
-                    : `${data.attendance.attendancePct}%`}
-                </div>
-                <div className="text-[11px] text-muted-foreground">
-                  {data.attendance.presentSessions}/{data.attendance.recordedSessions} sessions
-                </div>
-              </div>
-              <div className="rounded-lg border border-border p-3">
-                <div className="text-[11px] text-muted-foreground">Competitions</div>
-                <div className="text-xl font-bold">
-                  {data.competitions.battlesParticipated} Battles
-                </div>
-                <div className="text-[11px] text-muted-foreground">
-                  {data.competitions.wins}W / {data.competitions.losses}L •{" "}
-                  {data.competitions.contestsParticipated} Contests
-                </div>
-              </div>
+            <div className="flex flex-wrap gap-1.5 border-b border-border pb-2">
+              {(["Overview", "Academics", "Coding", "Competitions", "Activity", "Attendance"] as const).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTab(t)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    tab === t ? "bg-[#064E3B] text-white" : "bg-muted/60 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {tab === "Overview" && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="rounded-lg border border-border p-3">
+                  <div className="text-[11px] text-muted-foreground">Unique Solved</div>
+                  <div className="text-xl font-bold">{data.coding.uniqueSolvedProblems}</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {data.coding.acceptedSubmissions}/{data.coding.totalSubmissions} accepted ({data.coding.acceptanceRate ?? 0}%)
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border p-3">
+                  <div className="text-[11px] text-muted-foreground">LeetCode Solved</div>
+                  <div className="text-xl font-bold">{data.leetcode.totalSolved}</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {data.leetcode.linked ? `@${data.leetcode.username}` : "Unlinked"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border p-3">
+                  <div className="text-[11px] text-muted-foreground">Attendance</div>
+                  <div className="text-xl font-bold">
+                    {data.attendance.attendancePct === null
+                      ? "Not Recorded"
+                      : `${data.attendance.attendancePct}%`}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {data.attendance.presentSessions}/{data.attendance.recordedSessions} sessions
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border p-3">
+                  <div className="text-[11px] text-muted-foreground">Competitions</div>
+                  <div className="text-xl font-bold">
+                    {data.competitions.battlesParticipated} Battles
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {data.competitions.wins}W / {data.competitions.losses}L / {data.competitions.draws ?? 0}D •{" "}
+                    {data.competitions.contestsParticipated} Contests
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {(tab === "Overview" || tab === "Academics") && (
               <div className="rounded-lg border border-border p-4 space-y-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Assigned Laboratories & Records
+                  Assigned Laboratories &amp; Records
                 </h3>
                 {data.academic.assignedSubjects.map((s: any) => {
                   const rec = data.laboratories.find(
@@ -135,7 +160,7 @@ export function Student360Modal({
                           {s.subjectCode} — {s.subjectName}
                         </div>
                         <div className="text-muted-foreground">
-                          Faculty: {s.facultyName} • Group {s.group}
+                          Faculty: {s.facultyName} • Sec {s.section} • Group {s.group}
                         </div>
                       </div>
                       <div className="text-right">
@@ -152,21 +177,25 @@ export function Student360Modal({
                   );
                 })}
               </div>
+            )}
 
+            {(tab === "Overview" || tab === "Coding" || tab === "Competitions") && (
               <div className="rounded-lg border border-border p-4 space-y-2">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  LeetCode & Coding Activity
+                  LeetCode, Preferred Language &amp; Coding Activity
                 </h3>
                 <div className="text-xs space-y-1">
                   <div>
-                    Status:{" "}
-                    <span className="font-semibold">{data.leetcode.lastSyncStatus}</span>
+                    Preferred Language:{" "}
+                    <span className="font-semibold">{data.coding.preferredLanguage || "—"}</span> • Acceptance Rate:{" "}
+                    <span className="font-semibold">{data.coding.acceptanceRate ?? 0}%</span>
                   </div>
                   <div>
-                    Easy: <span className="font-semibold">{data.leetcode.easySolved}</span> •
-                    Medium:{" "}
-                    <span className="font-semibold">{data.leetcode.mediumSolved}</span> •
-                    Hard: <span className="font-semibold">{data.leetcode.hardSolved}</span>
+                    LeetCode:{" "}
+                    <span className="font-semibold">{data.leetcode.lastSyncStatus}</span> • Easy:{" "}
+                    <span className="font-semibold">{data.leetcode.easySolved}</span> • Medium:{" "}
+                    <span className="font-semibold">{data.leetcode.mediumSolved}</span> • Hard:{" "}
+                    <span className="font-semibold">{data.leetcode.hardSolved}</span>
                   </div>
                   <div>
                     Languages:{" "}
@@ -180,38 +209,57 @@ export function Student360Modal({
                       {data.coding.currentStreak}d current / {data.coding.longestStreak}d best
                     </span>
                   </div>
+                  <div>
+                    Community Contributions:{" "}
+                    <span className="font-semibold">{data.competitions.communityContributions ?? 0}</span>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
 
-            <div className="rounded-lg border border-border p-4 space-y-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Recent Academic Timeline
-              </h3>
-              {data.timeline.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No academic activity recorded yet.</p>
-              ) : (
-                <div className="max-h-48 overflow-y-auto divide-y divide-border text-xs">
-                  {data.timeline.map((item: any) => (
-                    <div key={item.id} className="py-1.5 flex items-center justify-between gap-2">
-                      <div>
-                        <span className="font-medium">{item.title}</span>{" "}
-                        <span className="text-muted-foreground">({item.language})</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <StatusBadge
-                          label={item.status}
-                          variant={item.status === "ACCEPTED" ? "success" : "warning"}
-                        />
-                        <span className="text-[11px] text-muted-foreground">
-                          {new Date(item.timestamp).toLocaleDateString()}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
+            {tab === "Attendance" && (
+              <div className="rounded-lg border border-border p-4 space-y-2 text-xs">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Weekly Attendance Summary
+                </h3>
+                <div>
+                  Present Sessions: <strong>{data.attendance.presentSessions}</strong> /{" "}
+                  <strong>{data.attendance.recordedSessions}</strong> (
+                  {data.attendance.attendancePct === null ? "Not Recorded" : `${data.attendance.attendancePct}%`})
                 </div>
-              )}
-            </div>
+              </div>
+            )}
+
+            {(tab === "Overview" || tab === "Activity") && (
+              <div className="rounded-lg border border-border p-4 space-y-2">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Recent Academic Timeline
+                </h3>
+                {data.timeline.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">No academic activity recorded yet.</p>
+                ) : (
+                  <div className="max-h-48 overflow-y-auto divide-y divide-border text-xs">
+                    {data.timeline.map((item: any) => (
+                      <div key={item.id} className="py-1.5 flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-medium">{item.title}</span>{" "}
+                          <span className="text-muted-foreground">({item.language})</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <StatusBadge
+                            label={item.status}
+                            variant={item.status === "ACCEPTED" ? "success" : "warning"}
+                          />
+                          <span className="text-[11px] text-muted-foreground">
+                            {new Date(item.timestamp).toLocaleDateString()}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

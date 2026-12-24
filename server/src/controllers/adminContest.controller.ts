@@ -21,39 +21,83 @@ export async function createAdminContest(req: AuthRequest, res: Response, next: 
       title,
       description,
       difficulty = "MEDIUM",
+      academicYearId,
+      registrationEndAt,
       contestStartAt,
       contestEndAt,
       durationMinutes,
       marks = 100,
+      scoringMethod = "marks",
+      questionCount,
+      autoSelectQuestions = false,
       eligibleSections = [],
+      eligibleGroups = [],
       eligibleYears = [],
+      eligibleSemesters = [],
       permittedLanguages = ["C", "CPP", "JAVA", "PYTHON", "JAVASCRIPT"],
+      antiCheatingEnabled = true,
+      requireFullscreen = true,
     } = req.body || {};
 
     if (!title || String(title).trim().length < 3) {
       throw new ApiError("Contest title (min 3 characters) is required.", 400);
     }
 
+    const normalizedDiff = ["EASY", "MEDIUM", "HARD"].includes(String(difficulty).toUpperCase())
+      ? (String(difficulty).toUpperCase() as any)
+      : "MEDIUM";
+
     const contest = await prisma.contest.create({
       data: {
         title: String(title).trim(),
         slug: slugify(String(title)),
         description: description ? String(description).trim() : null,
-        difficulty: ["EASY", "MEDIUM", "HARD"].includes(String(difficulty).toUpperCase())
-          ? (String(difficulty).toUpperCase() as any)
-          : "MEDIUM",
+        difficulty: normalizedDiff,
         status: "DRAFT",
         organizerId: req.user?.id,
         contestLeadId: req.user?.id,
+        academicYearId: academicYearId || null,
         marks: Number(marks) || 100,
+        scoringMethod: String(scoringMethod || "marks"),
+        questionCount: questionCount ? Number(questionCount) : null,
         durationMinutes: durationMinutes ? Number(durationMinutes) : null,
+        registrationEndAt: registrationEndAt ? new Date(registrationEndAt) : null,
         contestStartAt: contestStartAt ? new Date(contestStartAt) : null,
         contestEndAt: contestEndAt ? new Date(contestEndAt) : null,
         eligibleSections: Array.isArray(eligibleSections) ? eligibleSections.map(String) : [],
+        eligibleGroups: Array.isArray(eligibleGroups) ? eligibleGroups.map(String) : [],
         eligibleYears: Array.isArray(eligibleYears) ? eligibleYears.map(Number).filter(Boolean) : [],
+        eligibleSemesters: Array.isArray(eligibleSemesters) ? eligibleSemesters.map(Number).filter(Boolean) : [],
         permittedLanguages: Array.isArray(permittedLanguages) ? permittedLanguages.map(String) : [],
+        antiCheatingEnabled: Boolean(antiCheatingEnabled),
+        requireFullscreen: Boolean(requireFullscreen),
       },
     });
+
+    if (autoSelectQuestions && questionCount && Number(questionCount) > 0) {
+      const pool = await prisma.question.findMany({
+        where: {
+          difficulty: normalizedDiff,
+          isApproved: true,
+          isPublished: true,
+        },
+        select: { id: true, marks: true },
+        take: Number(questionCount),
+        orderBy: { createdAt: "desc" },
+      });
+      if (pool.length > 0) {
+        const perQMarks = Math.max(1, Math.round((Number(marks) || 100) / pool.length));
+        await prisma.contestQuestion.createMany({
+          data: pool.map((q, idx) => ({
+            contestId: contest.id,
+            questionId: q.id,
+            order: idx + 1,
+            marks: perQMarks,
+          })),
+          skipDuplicates: true,
+        });
+      }
+    }
 
     res.status(201).json({ success: true, data: contest });
   } catch (err) {
@@ -71,12 +115,21 @@ export async function updateAdminContest(req: AuthRequest, res: Response, next: 
       title,
       description,
       difficulty,
+      academicYearId,
+      registrationEndAt,
       contestStartAt,
       contestEndAt,
       durationMinutes,
       marks,
+      scoringMethod,
+      questionCount,
       eligibleSections,
+      eligibleGroups,
       eligibleYears,
+      eligibleSemesters,
+      permittedLanguages,
+      antiCheatingEnabled,
+      requireFullscreen,
     } = req.body || {};
 
     const updated = await prisma.contest.update({
@@ -85,6 +138,10 @@ export async function updateAdminContest(req: AuthRequest, res: Response, next: 
         ...(title !== undefined ? { title: String(title).trim() } : {}),
         ...(description !== undefined ? { description: String(description).trim() } : {}),
         ...(difficulty !== undefined ? { difficulty: String(difficulty).toUpperCase() as any } : {}),
+        ...(academicYearId !== undefined ? { academicYearId: academicYearId || null } : {}),
+        ...(registrationEndAt !== undefined
+          ? { registrationEndAt: registrationEndAt ? new Date(registrationEndAt) : null }
+          : {}),
         ...(contestStartAt !== undefined
           ? { contestStartAt: contestStartAt ? new Date(contestStartAt) : null }
           : {}),
@@ -95,10 +152,19 @@ export async function updateAdminContest(req: AuthRequest, res: Response, next: 
           ? { durationMinutes: durationMinutes ? Number(durationMinutes) : null }
           : {}),
         ...(marks !== undefined ? { marks: Number(marks) || 100 } : {}),
+        ...(scoringMethod !== undefined ? { scoringMethod: String(scoringMethod) } : {}),
+        ...(questionCount !== undefined ? { questionCount: questionCount ? Number(questionCount) : null } : {}),
         ...(Array.isArray(eligibleSections) ? { eligibleSections: eligibleSections.map(String) } : {}),
+        ...(Array.isArray(eligibleGroups) ? { eligibleGroups: eligibleGroups.map(String) } : {}),
         ...(Array.isArray(eligibleYears)
           ? { eligibleYears: eligibleYears.map(Number).filter(Boolean) }
           : {}),
+        ...(Array.isArray(eligibleSemesters)
+          ? { eligibleSemesters: eligibleSemesters.map(Number).filter(Boolean) }
+          : {}),
+        ...(Array.isArray(permittedLanguages) ? { permittedLanguages: permittedLanguages.map(String) } : {}),
+        ...(antiCheatingEnabled !== undefined ? { antiCheatingEnabled: Boolean(antiCheatingEnabled) } : {}),
+        ...(requireFullscreen !== undefined ? { requireFullscreen: Boolean(requireFullscreen) } : {}),
       },
     });
 
@@ -125,6 +191,34 @@ export async function publishAdminContest(req: AuthRequest, res: Response, next:
       data: {
         status: isLiveNow ? "LIVE" : "UPCOMING",
       },
+    });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function startAdminContest(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const existing = await prisma.contest.findUnique({ where: { id: req.params.contestId } });
+    if (!existing) throw new ApiError("Contest not found", 404);
+    const updated = await prisma.contest.update({
+      where: { id: existing.id },
+      data: { status: "LIVE", contestStartAt: existing.contestStartAt || new Date() },
+    });
+    res.json({ success: true, data: updated });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function completeAdminContest(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const existing = await prisma.contest.findUnique({ where: { id: req.params.contestId } });
+    if (!existing) throw new ApiError("Contest not found", 404);
+    const updated = await prisma.contest.update({
+      where: { id: existing.id },
+      data: { status: "COMPLETED", contestEndAt: existing.contestEndAt || new Date() },
     });
     res.json({ success: true, data: updated });
   } catch (err) {

@@ -29,6 +29,9 @@ import {
   getStudent360Profile,
   previewAndSendFacultyReminder,
   getHodAcademicIntelligence,
+  getHodLanguageAnalytics,
+  exportLanguageAnalyticsCsv,
+  getHodFacultyWorkload,
   getDataIntegrityReport,
   runSafeDataRepair,
 } from "../services/academicIntelligence.service";
@@ -58,6 +61,10 @@ import {
   checkInStudentToLab,
   correctAttendanceRecord,
   createHodLabSchedule,
+  createRecurringLabSchedule,
+  editLabSession,
+  listRecurringLabSchedules,
+  manageRecurringLabSchedule,
   generateFeedbackExportBuffer,
   getFacultyFeedbackDashboard,
   getHodFeedbackDashboard,
@@ -634,9 +641,50 @@ export async function updateHodAntiCheatingPolicyHandler(req: AuthRequest, res: 
   }
 }
 
-export async function hodLabScheduleOptionsHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+export async function hodLabScheduleOptionsHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const data = await getHodLabScheduleOptions();
+    const data = await getHodLabScheduleOptions(req.user ? { id: req.user.id, role: req.user.role } : undefined);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createRecurringLabScheduleHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await createRecurringLabSchedule(req.user!.id, req.user!.role, req.body || {});
+    res.status(201).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listRecurringLabSchedulesHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await listRecurringLabSchedules(req.user ? { id: req.user.id, role: req.user.role } : undefined);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function manageRecurringLabScheduleHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await manageRecurringLabSchedule(
+      req.params.recurrenceId,
+      req.user!.id,
+      req.body?.action,
+      req.body
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function editLabSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await editLabSession(req.params.scheduleId, req.user!.id, req.body || {});
     res.json({ success: true, data });
   } catch (err) {
     next(err);
@@ -1027,6 +1075,53 @@ export async function hodDataIntegrityRepairHandler(req: AuthRequest, res: Respo
     const action = req.body?.action;
     if (!action) throw new ApiError("Repair action is required", 400);
     const data = await runSafeDataRepair(req.user!.id, action);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodLanguageAnalyticsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodLanguageAnalytics({
+      language: req.query.language ? String(req.query.language) : undefined,
+      year: req.query.year ? Number(req.query.year) : undefined,
+      semester: req.query.semester ? Number(req.query.semester) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      activityType: req.query.activityType ? String(req.query.activityType) : undefined,
+      startDate: req.query.startDate ? String(req.query.startDate) : undefined,
+      endDate: req.query.endDate ? String(req.query.endDate) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodLanguageAnalyticsExportHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const file = await exportLanguageAnalyticsCsv({
+      language: req.query.language ? String(req.query.language) : undefined,
+      year: req.query.year ? Number(req.query.year) : undefined,
+      semester: req.query.semester ? Number(req.query.semester) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      activityType: req.query.activityType ? String(req.query.activityType) : undefined,
+      startDate: req.query.startDate ? String(req.query.startDate) : undefined,
+      endDate: req.query.endDate ? String(req.query.endDate) : undefined,
+    });
+    res.setHeader("Content-Type", file.contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${file.filename}"`);
+    res.send(file.buffer);
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodFacultyWorkloadHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodFacultyWorkload();
     res.json({ success: true, data });
   } catch (err) {
     next(err);

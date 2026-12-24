@@ -70,13 +70,133 @@ export function resolveScheduleTimestamps(input: {
   return { start, end, feedbackOpensAt, feedbackClosesAt, durationMinutes };
 }
 
-export async function getHodLabScheduleOptions() {
+export async function getHodLabScheduleOptions(actor?: { id: string; role: string }) {
+  // Ensure baseline AcademicYear, Department, Semesters (2-2, 3-2), Sections, and FacultyProfiles
+  // are reconciled with official StudentMaster / LabAllocation / User(FACULTY) records.
+  let activeYear = await prisma.academicYear.findFirst({ where: { isActive: true }, orderBy: { startDate: "desc" } });
+  if (!activeYear) {
+    activeYear = await prisma.academicYear.upsert({
+      where: { name: "2026-2027" },
+      update: { isActive: true },
+      create: {
+        name: "2026-2027",
+        startDate: new Date("2026-06-01T00:00:00+05:30"),
+        endDate: new Date("2027-05-31T23:59:59+05:30"),
+        isActive: true,
+      },
+    });
+  }
+
+  let cseDept = await prisma.department.findFirst({ where: { code: "CSE" } });
+  if (!cseDept) {
+    cseDept = await prisma.department.create({
+      data: {
+        name: "Computer Science and Engineering",
+        code: "CSE",
+        year: { connect: { id: activeYear.id } },
+        isActive: true,
+      },
+    });
+  }
+
+  const desiredSemesters = [
+    { name: "3-2 — III B.Tech, II Semester", code: "3-2", yearNum: 3, semNum: 2, isActive: true },
+    { name: "2-2 — II B.Tech, II Semester", code: "2-2", yearNum: 2, semNum: 2, isActive: true },
+  ];
+  for (const ds of desiredSemesters) {
+    const exists = await prisma.semester.findFirst({
+      where: { yearId: activeYear.id, name: ds.name },
+    });
+    if (!exists) {
+      await prisma.semester.create({
+        data: {
+          name: ds.name,
+          yearId: activeYear.id,
+          startDate: activeYear.startDate,
+          endDate: activeYear.endDate,
+          isActive: ds.isActive,
+        },
+      });
+    }
+  }
+
+  // Reconcile Sections from StudentMaster / LabAllocation
+  const [masterGroups, officialAllocations, facultyUsers] = await Promise.all([
+    prisma.studentMaster.groupBy({
+      by: ["section", "group", "year", "semester"],
+      where: { isActive: true },
+      _count: { _all: true },
+    }),
+    prisma.labAllocation.findMany({
+      where: { isActive: true },
+      include: {
+        faculty: { select: { id: true, fullName: true, email: true, employeeId: true } },
+      },
+    }),
+    prisma.user.findMany({
+      where: { role: "FACULTY", status: "ACTIVE" },
+      select: { id: true, fullName: true, email: true, registrationNumber: true },
+      orderBy: { fullName: "asc" },
+    }),
+  ]);
+
+  const primarySem = await prisma.semester.findFirst({
+    where: { yearId: activeYear.id, name: { startsWith: "3-2" } },
+  }) || (await prisma.semester.findFirst({ where: { yearId: activeYear.id } }));
+
+  const sectionCodes = Array.from(
+    new Set([
+      ...masterGroups.map((g) => String(g.section || "").trim().toUpperCase()),
+      ...officialAllocations.map((a) => String(a.section || "").trim().toUpperCase()),
+      "A",
+      "B",
+      "C",
+    ].filter(Boolean))
+  ).sort();
+
+  if (primarySem) {
+    for (const code of sectionCodes) {
+      const exists = await prisma.section.findFirst({
+        where: { departmentId: cseDept.id, code },
+      });
+      if (!exists) {
+        await prisma.section.create({
+          data: {
+            name: `Section ${code}`,
+            code,
+            departmentId: cseDept.id,
+            semesterId: primarySem.id,
+            isActive: true,
+          },
+        });
+      }
+    }
+  }
+
+  for (const fu of facultyUsers) {
+    const existingFp = await prisma.facultyProfile.findUnique({ where: { userId: fu.id } });
+    if (!existingFp) {
+      const empId = fu.registrationNumber || `FAC-${fu.id.slice(0, 6).toUpperCase()}`;
+      await prisma.facultyProfile.upsert({
+        where: { employeeId: empId },
+        update: { userId: fu.id, isActive: true },
+        create: {
+          userId: fu.id,
+          employeeId: empId,
+          departmentId: cseDept.id,
+          designation: "Faculty",
+          isActive: true,
+        },
+      });
+    }
+  }
+
   const [academicYears, departments, semesters, subjects, sections, faculty] = await Promise.all([
     prisma.academicYear.findMany({ orderBy: { startDate: "desc" } }),
     prisma.department.findMany({ where: { isActive: true }, orderBy: { code: "asc" } }),
-    prisma.semester.findMany({ orderBy: { startDate: "desc" } }),
+    prisma.semester.findMany({ orderBy: { name: "desc" } }),
     prisma.subject.findMany({ where: { isActive: true }, orderBy: { code: "asc" } }),
-    prisma.section.findMany({ where: { isActive: true }, orderBy: { name: "asc" } }),
+    prisma.section.findMany({ where: { isActive: true }, orderBy: { code: "asc" } }),
     prisma.facultyProfile.findMany({
       where: { isActive: true },
       include: { user: { select: { id: true, fullName: true, email: true } } },
@@ -84,7 +204,72 @@ export async function getHodLabScheduleOptions() {
     }),
   ]);
 
-  return { academicYears, departments, semesters, subjects, sections, faculty };
+  // Build eligible student counts per (year, semester, section, group)
+  const countMap = new Map<string, number>();
+  for (const g of masterGroups) {
+    const sec = String(g.section || "").trim().toUpperCase();
+    const grp = String(g.group || "").trim().toUpperCase();
+    const yr = g.year ?? 3;
+    const sem = g.semester ?? 2;
+    const key = `${yr}-${sem}:${sec}:${grp}`;
+    countMap.set(key, (countMap.get(key) || 0) + g._count._all);
+    const allKey = `${yr}-${sem}:${sec}:ALL`;
+    countMap.set(allKey, (countMap.get(allKey) || 0) + g._count._all);
+  }
+
+  const isFacultyActor = String(actor?.role || "").toUpperCase() === "FACULTY";
+  const matchedFacultyProfile = isFacultyActor
+    ? faculty.find((f) => f.userId === actor?.id) || null
+    : null;
+
+  const subjectByCode = new Map(subjects.map((s) => [s.code.toUpperCase(), s]));
+  const filteredAllocations = officialAllocations
+    .filter((a) => !isFacultyActor || a.facultyId === actor?.id)
+    .map((a) => {
+      const sec = String(a.section || "").trim().toUpperCase();
+      const grp = String(a.group || "All").trim();
+      const grpKey = grp.toUpperCase() === "ALL" ? "ALL" : grp.replace(/^GROUP\s*/i, "").toUpperCase();
+      const yr = a.year ?? 3;
+      const sem = a.semester ?? 2;
+      const sub = subjectByCode.get(String(a.subjectCode || "").toUpperCase());
+      return {
+        id: a.id,
+        facultyUserId: a.facultyId,
+        facultyName: a.faculty?.fullName || "Faculty",
+        subjectId: sub?.id || "",
+        subjectCode: a.subjectCode || "",
+        subjectName: a.subjectName || sub?.name || "",
+        section: sec,
+        group: grp,
+        year: yr,
+        semester: sem,
+        semCode: `${yr}-${sem}`,
+        eligibleStudentCount: countMap.get(`${yr}-${sem}:${sec}:${grpKey}`) || 0,
+      };
+    });
+
+  const allowedSubjectIds = new Set(filteredAllocations.map((a) => a.subjectId).filter(Boolean));
+  const allowedSectionCodes = new Set(filteredAllocations.map((a) => a.section));
+
+  return {
+    academicYears: academicYears.map((y) => ({ ...y, label: y.name })),
+    departments,
+    semesters: semesters.map((s) => ({
+      ...s,
+      label: s.name,
+      code: s.name.startsWith("2-2") ? "2-2" : "3-2",
+    })),
+    subjects: isFacultyActor && allowedSubjectIds.size > 0
+      ? subjects.filter((s) => allowedSubjectIds.has(s.id))
+      : subjects,
+    sections: isFacultyActor && allowedSectionCodes.size > 0
+      ? sections.filter((s) => allowedSectionCodes.has(String(s.code).toUpperCase()))
+      : sections,
+    faculty: isFacultyActor && matchedFacultyProfile ? [matchedFacultyProfile] : faculty,
+    lockedFacultyId: matchedFacultyProfile?.id || null,
+    allocations: filteredAllocations,
+    studentCounts: Object.fromEntries(countMap.entries()),
+  };
 }
 
 export async function listHodLabSchedules(filters?: { status?: string; sectionId?: string }) {
@@ -116,6 +301,72 @@ export async function listHodLabSchedules(filters?: { status?: string; sectionId
   });
 
   return schedules;
+}
+
+export async function checkLabScheduleConflicts(params: {
+  facultyId: string;
+  sectionId: string;
+  groupName?: string | null;
+  start: Date;
+  end: Date;
+  excludeScheduleId?: string;
+}) {
+  const grp = (params.groupName || "All").trim().toUpperCase();
+  const overlapping = await prisma.labSchedule.findMany({
+    where: {
+      id: params.excludeScheduleId ? { not: params.excludeScheduleId } : undefined,
+      status: { notIn: [LabSessionStatus.CANCELLED] },
+      scheduledStartAt: { lt: params.end },
+      scheduledEndAt: { gt: params.start },
+      OR: [{ facultyId: params.facultyId }, { sectionId: params.sectionId }],
+    },
+    select: {
+      id: true,
+      title: true,
+      facultyId: true,
+      sectionId: true,
+      groupName: true,
+      scheduledStartAt: true,
+      scheduledEndAt: true,
+    },
+  });
+  return overlapping.filter((o) => {
+    if (o.facultyId === params.facultyId) return true;
+    const oGrp = (o.groupName || "All").trim().toUpperCase();
+    return grp === "ALL" || oGrp === "ALL" || grp === oGrp;
+  });
+}
+
+async function resolveEligibleStudentProfiles(sectionId: string, groupName?: string | null) {
+  const sec = await prisma.section.findUnique({ where: { id: sectionId }, select: { code: true } });
+  const grpClean = (groupName || "").trim();
+  const isAll = !grpClean || grpClean.toLowerCase() === "all";
+  const grpLetter = grpClean.replace(/^(group|batch)\s*/i, "").trim().toUpperCase();
+
+  const bySectionId = await prisma.studentProfile.findMany({
+    where: {
+      sectionId,
+      isActive: true,
+      ...(isAll ? {} : { OR: [{ batch: grpClean }, { batch: grpLetter }, { batch: `Group ${grpLetter}` }] }),
+    },
+    select: { id: true, registrationNumber: true },
+  });
+  if (bySectionId.length > 0) return bySectionId;
+  if (!sec?.code) return [];
+
+  const masterRegs = await prisma.studentMaster.findMany({
+    where: {
+      section: sec.code.toUpperCase(),
+      isActive: true,
+      ...(isAll ? {} : { group: grpLetter as any }),
+    },
+    select: { registrationNumber: true },
+  });
+  if (masterRegs.length === 0) return [];
+  return prisma.studentProfile.findMany({
+    where: { registrationNumber: { in: masterRegs.map((m) => m.registrationNumber) }, isActive: true },
+    select: { id: true, registrationNumber: true },
+  });
 }
 
 export async function createHodLabSchedule(
@@ -191,15 +442,7 @@ export async function createHodLabSchedule(
       },
     });
 
-    // Enroll eligible students from the section (filtered by groupName/batch if provided)
-    const studentWhere: any = { sectionId: payload.sectionId, isActive: true };
-    if (payload.groupName?.trim() && payload.groupName.trim().toLowerCase() !== "all") {
-      studentWhere.batch = payload.groupName.trim();
-    }
-    const eligibleStudents = await tx.studentProfile.findMany({
-      where: studentWhere,
-      select: { id: true, registrationNumber: true },
-    });
+    const eligibleStudents = await resolveEligibleStudentProfiles(payload.sectionId, payload.groupName);
 
     if (eligibleStudents.length > 0) {
       await tx.labParticipant.createMany({
@@ -605,26 +848,22 @@ export async function submitStudentLabFeedback(
     });
 
     let attendanceMarked = false;
-    const policy = schedule.attendancePolicy || "FEEDBACK_MARKED";
-    const qualifiesForAttendance =
-      policy === "FEEDBACK_MARKED" ||
-      (policy === "CHECKIN_AND_FEEDBACK" && Boolean(participant.checkInAt));
-
-    if (qualifiesForAttendance) {
+    // Requirement 3: Never mark a student PRESENT solely because feedback was submitted.
+    // Authorized check-in (participant.checkInAt) or explicit faculty confirmation is required.
+    if (participant.checkInAt) {
       await tx.attendance.upsert({
         where: { labScheduleId_studentId: { labScheduleId: schedule.id, studentId: student.id } },
         create: {
           labScheduleId: schedule.id,
           studentId: student.id,
           status: AttendanceStatus.PRESENT,
-          checkInAt: participant.checkInAt || now,
+          checkInAt: participant.checkInAt,
           markedAt: now,
-          reason: "Verified via in-window laboratory feedback submission",
+          reason: "Verified via authorized session check-in and feedback",
         },
         update: {
           status: AttendanceStatus.PRESENT,
           markedAt: now,
-          reason: "Verified via in-window laboratory feedback submission",
         },
       });
       attendanceMarked = true;
@@ -1068,4 +1307,281 @@ export async function generateFeedbackExportBuffer(params: {
     filename: "rgmcse-feedback-report.pdf",
     buffer,
   };
+}
+
+export async function createRecurringLabSchedule(
+  actorUserId: string,
+  actorRole: string,
+  payload: {
+    title: string;
+    description?: string;
+    academicYearId: string;
+    semesterId: string;
+    subjectId: string;
+    sectionId: string;
+    facultyId?: string;
+    groupName?: string;
+    weekday: number;
+    startTime: string;
+    endTime: string;
+    semesterStartDate: string;
+    semesterEndDate: string;
+    holidayDates?: string[];
+    attendancePolicy?: string;
+  }
+) {
+  if (!payload.title?.trim()) throw new ApiError("Laboratory title is required", 400);
+  const startDt = new Date(`${payload.semesterStartDate}T00:00:00+05:30`);
+  const endDt = new Date(`${payload.semesterEndDate}T23:59:59+05:30`);
+  if (Number.isNaN(startDt.getTime()) || Number.isNaN(endDt.getTime()) || endDt <= startDt) {
+    throw new ApiError("Valid semester start and end dates are required", 400);
+  }
+
+  let resolvedFacultyId = payload.facultyId;
+  if (String(actorRole).toUpperCase() === "FACULTY") {
+    const fp = await prisma.facultyProfile.findUnique({ where: { userId: actorUserId } });
+    if (!fp) throw new ApiError("Faculty profile not found", 403);
+    resolvedFacultyId = fp.id;
+  }
+  if (!resolvedFacultyId) throw new ApiError("Assigned faculty is required", 400);
+
+  const holidaySet = new Set((payload.holidayDates || []).map((d) => d.trim()).filter(Boolean));
+  const recurrence = await prisma.recurringLabSchedule.create({
+    data: {
+      title: payload.title.trim(),
+      description: payload.description?.trim() || null,
+      subjectId: payload.subjectId,
+      sectionId: payload.sectionId,
+      facultyId: resolvedFacultyId,
+      academicYearId: payload.academicYearId,
+      semesterId: payload.semesterId,
+      groupName: payload.groupName?.trim() || null,
+      weekday: Number(payload.weekday),
+      startTime: payload.startTime,
+      endTime: payload.endTime,
+      timezone: "Asia/Kolkata",
+      semesterStartDate: startDt,
+      semesterEndDate: endDt,
+      holidayDates: Array.from(holidaySet),
+      attendancePolicy: payload.attendancePolicy || "CHECKIN_AND_CONFIRM",
+      createdById: actorUserId,
+    },
+  });
+
+  const eligibleStudents = await resolveEligibleStudentProfiles(payload.sectionId, payload.groupName);
+  const createdSessions: any[] = [];
+  const cursor = new Date(startDt);
+  const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  while (
+    cursor <= endDt &&
+    weekdayNames.indexOf(new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", weekday: "short" }).format(cursor)) !==
+      Number(payload.weekday)
+  ) {
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+  }
+
+  let weekNumber = 1;
+  while (cursor <= endDt && weekNumber <= 30) {
+    const dateStr = cursor.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    if (!holidaySet.has(dateStr)) {
+      const times = resolveScheduleTimestamps({
+        labDate: dateStr,
+        startTime: payload.startTime,
+        endTime: payload.endTime,
+      });
+      const conflicts = await checkLabScheduleConflicts({
+        facultyId: resolvedFacultyId,
+        sectionId: payload.sectionId,
+        groupName: payload.groupName,
+        start: times.start,
+        end: times.end,
+      });
+      if (conflicts.length > 0 && createdSessions.length === 0) {
+        await prisma.recurringLabSchedule.delete({ where: { id: recurrence.id } });
+        throw new ApiError(`Schedule conflict detected with "${conflicts[0].title}" on ${dateStr}`, 409);
+      }
+      if (conflicts.length === 0) {
+        const now = new Date();
+        let initialStatus: LabSessionStatus = LabSessionStatus.SCHEDULED;
+        if (now >= times.feedbackClosesAt) initialStatus = LabSessionStatus.COMPLETED;
+        else if (now >= times.feedbackOpensAt) initialStatus = LabSessionStatus.FEEDBACK_OPEN;
+        else if (now >= times.start) initialStatus = LabSessionStatus.ONGOING;
+
+        try {
+          const session = await prisma.labSchedule.create({
+            data: {
+              recurrenceId: recurrence.id,
+              weekNumber,
+              title: `${payload.title.trim()} — Week ${weekNumber}`,
+              description: payload.description?.trim() || null,
+              subjectId: payload.subjectId,
+              sectionId: payload.sectionId,
+              facultyId: resolvedFacultyId,
+              academicYearId: payload.academicYearId,
+              semesterId: payload.semesterId,
+              scheduledStartAt: times.start,
+              scheduledEndAt: times.end,
+              feedbackOpensAt: times.feedbackOpensAt,
+              feedbackClosesAt: times.feedbackClosesAt,
+              durationMinutes: times.durationMinutes,
+              timezone: "Asia/Kolkata",
+              groupName: payload.groupName?.trim() || null,
+              attendancePolicy: payload.attendancePolicy || "CHECKIN_AND_CONFIRM",
+              feedbackRequired: true,
+              status: initialStatus,
+              isActive: initialStatus === LabSessionStatus.ONGOING || initialStatus === LabSessionStatus.FEEDBACK_OPEN,
+              isCompleted: initialStatus === LabSessionStatus.COMPLETED,
+            },
+          });
+          await prisma.feedbackForm.create({
+            data: {
+              labScheduleId: session.id,
+              title: `${session.title} — Laboratory Feedback`,
+              description: "Automatic end-of-lab student feedback.",
+              isMandatory: true,
+              isAnonymous: false,
+              isActive: true,
+            },
+          });
+          if (eligibleStudents.length > 0) {
+            await prisma.labParticipant.createMany({
+              data: eligibleStudents.map((s) => ({
+                labScheduleId: session.id,
+                studentId: s.id,
+                registrationNumber: s.registrationNumber || s.id.slice(0, 12),
+                status: initialStatus,
+              })),
+              skipDuplicates: true,
+            });
+          }
+          createdSessions.push(session);
+        } catch {
+          // Idempotent skip on unique (recurrenceId, weekNumber)
+        }
+      }
+    }
+    weekNumber += 1;
+    cursor.setUTCDate(cursor.getUTCDate() + 7);
+  }
+
+  return { recurrence, generatedCount: createdSessions.length, sessions: createdSessions };
+}
+
+export async function listRecurringLabSchedules(actor?: { id: string; role: string }) {
+  const isFaculty = String(actor?.role || "").toUpperCase() === "FACULTY";
+  const fp = isFaculty ? await prisma.facultyProfile.findUnique({ where: { userId: actor!.id } }) : null;
+  return prisma.recurringLabSchedule.findMany({
+    where: fp ? { facultyId: fp.id } : undefined,
+    include: {
+      subject: { select: { id: true, code: true, name: true } },
+      section: { select: { id: true, code: true, name: true } },
+      faculty: { include: { user: { select: { fullName: true } } } },
+      _count: { select: { sessions: true } },
+    },
+    orderBy: { createdAt: "desc" },
+  });
+}
+
+export async function manageRecurringLabSchedule(
+  recurrenceId: string,
+  _actorUserId: string,
+  action: "PAUSE" | "RESUME" | "END" | "ADD_HOLIDAY" | "EDIT_FUTURE",
+  payload?: { holidayDate?: string; startTime?: string; endTime?: string; title?: string }
+) {
+  const rec = await prisma.recurringLabSchedule.findUnique({ where: { id: recurrenceId } });
+  if (!rec) throw new ApiError("Recurring schedule not found", 404);
+  const now = new Date();
+
+  if (action === "PAUSE") {
+    return prisma.recurringLabSchedule.update({ where: { id: recurrenceId }, data: { isPaused: true } });
+  }
+  if (action === "RESUME") {
+    return prisma.recurringLabSchedule.update({ where: { id: recurrenceId }, data: { isPaused: false } });
+  }
+  if (action === "END") {
+    await prisma.labSchedule.updateMany({
+      where: { recurrenceId, status: LabSessionStatus.SCHEDULED, scheduledStartAt: { gt: now } },
+      data: { status: LabSessionStatus.CANCELLED, isActive: false },
+    });
+    return prisma.recurringLabSchedule.update({ where: { id: recurrenceId }, data: { isEnded: true } });
+  }
+  if (action === "ADD_HOLIDAY" && payload?.holidayDate) {
+    const nextHolidays = Array.from(new Set([...rec.holidayDates, payload.holidayDate.trim()]));
+    const dayStart = new Date(`${payload.holidayDate.trim()}T00:00:00+05:30`);
+    const dayEnd = new Date(`${payload.holidayDate.trim()}T23:59:59+05:30`);
+    await prisma.labSchedule.updateMany({
+      where: { recurrenceId, scheduledStartAt: { gte: dayStart, lte: dayEnd }, status: LabSessionStatus.SCHEDULED },
+      data: { status: LabSessionStatus.CANCELLED, isActive: false },
+    });
+    return prisma.recurringLabSchedule.update({ where: { id: recurrenceId }, data: { holidayDates: nextHolidays } });
+  }
+  if (action === "EDIT_FUTURE") {
+    const future = await prisma.labSchedule.findMany({
+      where: { recurrenceId, status: LabSessionStatus.SCHEDULED, scheduledStartAt: { gt: now } },
+    });
+    for (const s of future) {
+      const dateStr = s.scheduledStartAt.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const times = resolveScheduleTimestamps({
+        labDate: dateStr,
+        startTime: payload?.startTime || rec.startTime,
+        endTime: payload?.endTime || rec.endTime,
+      });
+      await prisma.labSchedule.update({
+        where: { id: s.id },
+        data: {
+          title: payload?.title ? `${payload.title} — Week ${s.weekNumber || ""}`.trim() : s.title,
+          scheduledStartAt: times.start,
+          scheduledEndAt: times.end,
+          feedbackOpensAt: times.feedbackOpensAt,
+          feedbackClosesAt: times.feedbackClosesAt,
+          durationMinutes: times.durationMinutes,
+        },
+      });
+    }
+    return prisma.recurringLabSchedule.update({
+      where: { id: recurrenceId },
+      data: {
+        startTime: payload?.startTime || rec.startTime,
+        endTime: payload?.endTime || rec.endTime,
+        title: payload?.title || rec.title,
+      },
+    });
+  }
+  return rec;
+}
+
+export async function editLabSession(
+  scheduleId: string,
+  actorUserId: string,
+  payload: { title?: string; labDate?: string; startTime?: string; endTime?: string; status?: LabSessionStatus }
+) {
+  const existing = await prisma.labSchedule.findUnique({ where: { id: scheduleId } });
+  if (!existing) throw new ApiError("Lab session not found", 404);
+  if (existing.status === LabSessionStatus.COMPLETED) {
+    throw new ApiError("Historical completed sessions cannot be modified", 400);
+  }
+  const dateStr = payload.labDate || existing.scheduledStartAt.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const startStr =
+    payload.startTime ||
+    existing.scheduledStartAt.toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
+  const endStr =
+    payload.endTime ||
+    existing.scheduledEndAt.toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" });
+  const times = resolveScheduleTimestamps({ labDate: dateStr, startTime: startStr, endTime: endStr });
+  const updated = await prisma.labSchedule.update({
+    where: { id: scheduleId },
+    data: {
+      title: payload.title?.trim() || existing.title,
+      scheduledStartAt: times.start,
+      scheduledEndAt: times.end,
+      feedbackOpensAt: times.feedbackOpensAt,
+      feedbackClosesAt: times.feedbackClosesAt,
+      durationMinutes: times.durationMinutes,
+      status: payload.status || existing.status,
+    },
+  });
+  await prisma.auditLog.create({
+    data: { actorId: actorUserId, action: "LAB_SESSION_EDITED", resource: "LabSchedule", resourceId: scheduleId, details: payload },
+  });
+  return updated;
 }

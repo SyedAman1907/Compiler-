@@ -726,11 +726,26 @@ export async function getHodStudents(params: {
   isActive?: string;
 }) {
   const where: any = {};
-  if (params.search) {
+  const q = params.search?.trim();
+  let exactRegUpper: string | null = null;
+  if (q) {
+    exactRegUpper = q.toUpperCase();
+    const lcMatches = await prisma.codingProfile.findMany({
+      where: { leetcodeUsername: { contains: q, mode: "insensitive" } },
+      select: { student: { select: { registrationNumber: true } } },
+      take: 25,
+    });
+    const lcRegs = lcMatches
+      .map((m) => m.student?.registrationNumber)
+      .filter((r): r is string => Boolean(r));
+    const emailPrefix = q.toLowerCase().endsWith("@rgmcet.edu.in") ? q.split("@")[0].toUpperCase() : null;
+
     where.OR = [
-      { registrationNumber: { contains: params.search, mode: "insensitive" } },
-      { fullName: { contains: params.search, mode: "insensitive" } },
-      { email: { contains: params.search, mode: "insensitive" } },
+      { registrationNumber: { contains: q, mode: "insensitive" } },
+      { fullName: { contains: q, mode: "insensitive" } },
+      { email: { contains: q, mode: "insensitive" } },
+      ...(emailPrefix ? [{ registrationNumber: { contains: emailPrefix, mode: "insensitive" } }] : []),
+      ...(lcRegs.length > 0 ? [{ registrationNumber: { in: lcRegs } }] : []),
     ];
   }
   if (params.group && (params.group === "A" || params.group === "B")) {
@@ -749,7 +764,7 @@ export async function getHodStudents(params: {
     where.isActive = params.isActive === "true";
   }
 
-  const [total, students] = await Promise.all([
+  const [total, rawStudents] = await Promise.all([
     prisma.studentMaster.count({ where }),
     prisma.studentMaster.findMany({
       where,
@@ -778,6 +793,22 @@ export async function getHodStudents(params: {
       },
     }),
   ]);
+
+  const students = rawStudents
+    .map((s) => ({
+      ...s,
+      email:
+        s.email && !s.email.toLowerCase().endsWith("@college.edu")
+          ? s.email
+          : `${s.registrationNumber.toLowerCase()}@rgmcet.edu.in`,
+    }))
+    .sort((a, b) => {
+      if (exactRegUpper) {
+        if (a.registrationNumber.toUpperCase() === exactRegUpper) return -1;
+        if (b.registrationNumber.toUpperCase() === exactRegUpper) return 1;
+      }
+      return 0;
+    });
 
   return {
     students,

@@ -248,6 +248,9 @@ const StudentCredentialImport = lazyWithRetry(() =>
 const AdminLiveLabs = lazyWithRetry(() =>
   import("@/pages/admin/AdminLiveLabs").then((m) => ({ default: m.AdminLiveLabs }))
 );
+const HodLanguageAnalytics = lazyWithRetry(() =>
+  import("@/pages/admin/HodLanguageAnalytics").then((m) => ({ default: m.HodLanguageAnalytics }))
+);
 const AdminQuestionBank = lazyWithRetry(() =>
   import("@/pages/admin/AdminQuestionBank").then((m) => ({ default: m.AdminQuestionBank }))
 );
@@ -344,6 +347,7 @@ const router = createBrowserRouter([
               { path: "/faculty/labs", element: <FacultyLabSessions /> },
               { path: "/faculty/questions", element: <FacultyQuestionBank /> },
               { path: "/faculty/contribute-question", element: <ContributeQuestionPage /> },
+              { path: "/faculty/live-labs", element: <AdminLiveLabs /> },
               { path: "/faculty/submissions", element: <FacultySubmissions /> },
               { path: "/faculty/lab-records", element: <FacultyLabRecordsPage /> },
               { path: "/faculty/attendance", element: <FacultyAttendance /> },
@@ -367,6 +371,7 @@ const router = createBrowserRouter([
               { path: "/admin/student-allocations", element: <HodAllocationsPage /> },
               { path: "/admin/mapping", element: <FacultyStudentMappingPage /> },
               { path: "/admin/live-labs", element: <AdminLiveLabs /> },
+              { path: "/admin/language-analytics", element: <HodLanguageAnalytics /> },
               { path: "/admin/compiler-monitoring", element: <HodCompilerMonitoringPage /> },
               { path: "/admin/lab-records", element: <HodLabRecordsPage /> },
               { path: "/admin/questions", element: <HodQuestionBankPage /> },

@@ -817,11 +817,29 @@ export async function getStudent360Profile(
   const acceptedSubs = submissions.filter((s) => s.status === "ACCEPTED");
   const attPresent = attendanceRows.filter((a) => a.status === "PRESENT" || a.status === "LATE").length;
 
+  const isStaffViewer = upperRole === "FACULTY" || upperRole === "ADMIN" || upperRole === "SUPER_ADMIN";
+  const officialEmail = `${studentMaster.registrationNumber.toLowerCase()}@rgmcet.edu.in`;
+  const langAcceptedCounts = new Map<string, number>();
+  const langTotalCounts = new Map<string, number>();
+  for (const s of submissions) {
+    const l = String(s.language || "OTHER").toUpperCase();
+    langTotalCounts.set(l, (langTotalCounts.get(l) || 0) + 1);
+    if (s.status === "ACCEPTED") {
+      langAcceptedCounts.set(l, (langAcceptedCounts.get(l) || 0) + 1);
+    }
+  }
+  const preferredLanguage =
+    Array.from(langAcceptedCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+    Array.from(langTotalCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+    null;
+
+  let draws = 0;
   let wins = 0;
   let losses = 0;
   for (const bp of battleParts) {
     if (bp.battle.status === "COMPLETED") {
-      if (bp.battle.winnerId === userId) wins += 1;
+      if (!bp.battle.winnerId) draws += 1;
+      else if (bp.battle.winnerId === userId) wins += 1;
       else losses += 1;
     }
   }
@@ -831,10 +849,14 @@ export async function getStudent360Profile(
       registrationNumber: studentMaster.registrationNumber,
       fullName: studentMaster.fullName,
       department: studentMaster.department,
+      academicYear: studentMaster.academicYear || "2026-2027",
       year: studentMaster.year,
       semester: studentMaster.semester,
       section: studentMaster.section || "-",
       group: studentMaster.group,
+      institutionalEmail: officialEmail,
+      mobileNumber: isStaffViewer ? studentMaster.mobileNumber || null : null,
+      accountStatus: user?.status || "ACTIVE",
       assignedSubjects: allocations.map((a) => ({
         subjectCode: a.subjectCode,
         subjectName: a.subjectName,
@@ -862,8 +884,16 @@ export async function getStudent360Profile(
     coding: {
       totalSubmissions: submissions.length,
       acceptedSubmissions: acceptedSubs.length,
+      rejectedSubmissions: Math.max(0, submissions.length - acceptedSubs.length),
+      acceptanceRate: submissions.length > 0 ? Math.round((acceptedSubs.length / submissions.length) * 100) : 0,
       uniqueSolvedProblems: solvedCount,
+      preferredLanguage,
       languagesUsed,
+      languageBreakdown: Array.from(langTotalCounts.entries()).map(([language, total]) => ({
+        language,
+        total,
+        accepted: langAcceptedCounts.get(language) || 0,
+      })),
       currentStreak: user?.codingStreaks?.[0]?.currentStreak ?? 0,
       longestStreak: user?.codingStreaks?.[0]?.longestStreak ?? 0,
     },
@@ -890,6 +920,7 @@ export async function getStudent360Profile(
       battlesParticipated: battleParts.length,
       wins,
       losses,
+      draws,
       communityContributions: forumTopics,
     },
     timeline: submissions.slice(0, 20).map((s) => ({
@@ -1309,4 +1340,296 @@ export async function runSafeDataRepair(
   });
 
   return { action, affected };
+}
+
+export function normalizeSubmissionLanguage(raw?: string | null): string {
+  const s = String(raw || "").trim().toUpperCase();
+  if (s === "C++" || s === "CPP") return "CPP";
+  if (s === "PYTHON3" || s === "PYTHON") return "PYTHON";
+  if (s === "PYTHON_ML" || s === "PYTHONML") return "PYTHON_ML";
+  if (s === "JS" || s === "JAVASCRIPT") return "JAVASCRIPT";
+  if (s === "JAVA" || s === "C") return s;
+  return s || "OTHER";
+}
+
+export interface LanguageAnalyticsFilters {
+  language?: string;
+  year?: number;
+  semester?: number;
+  section?: string;
+  group?: string;
+  activityType?: string; // ALL | PRACTICE | LAB | CONTEST | BATTLE
+  startDate?: string;
+  endDate?: string;
+}
+
+export async function getHodLanguageAnalytics(filters: LanguageAnalyticsFilters = {}) {
+  const subs = await prisma.submission.findMany({
+    where: {
+      ...(filters.startDate || filters.endDate
+        ? {
+            submittedAt: {
+              ...(filters.startDate ? { gte: new Date(`${filters.startDate}T00:00:00+05:30`) } : {}),
+              ...(filters.endDate ? { lte: new Date(`${filters.endDate}T23:59:59+05:30`) } : {}),
+            },
+          }
+        : {}),
+    },
+    select: {
+      id: true,
+      userId: true,
+      language: true,
+      status: true,
+      problemId: true,
+      questionId: true,
+      labScheduleId: true,
+      contestId: true,
+      submittedAt: true,
+      user: {
+        select: {
+          id: true,
+          fullName: true,
+          registrationNumber: true,
+          year: true,
+          semester: true,
+          section: true,
+          studentProfile: { select: { batch: true } },
+        },
+      },
+    },
+    orderBy: { submittedAt: "desc" },
+    take: 15000,
+  });
+
+  const filteredSubs = subs.filter((s) => {
+    const u = s.user;
+    if (!u?.registrationNumber) return false;
+    if (filters.year && u.year !== Number(filters.year)) return false;
+    if (filters.semester && u.semester !== Number(filters.semester)) return false;
+    if (filters.section && String(u.section || "").toUpperCase() !== filters.section.trim().toUpperCase()) return false;
+    if (filters.group) {
+      const g = String(u.studentProfile?.batch || "").replace(/^(group|batch)\s*/i, "").trim().toUpperCase();
+      if (g !== filters.group.trim().toUpperCase()) return false;
+    }
+    const act = String(filters.activityType || "ALL").toUpperCase();
+    if (act === "LAB" && !s.labScheduleId) return false;
+    if (act === "CONTEST" && !s.contestId) return false;
+    if (act === "PRACTICE" && (s.labScheduleId || s.contestId)) return false;
+    return true;
+  });
+
+  const langs = ["C", "CPP", "JAVA", "PYTHON", "PYTHON_ML", "JAVASCRIPT"];
+  const langStatsMap = new Map<
+    string,
+    {
+      language: string;
+      studentIds: Set<string>;
+      totalSubmissions: number;
+      acceptedSubmissions: number;
+      solvedKeys: Set<string>;
+      contestSubmissions: number;
+    }
+  >();
+  for (const l of langs) {
+    langStatsMap.set(l, {
+      language: l,
+      studentIds: new Set(),
+      totalSubmissions: 0,
+      acceptedSubmissions: 0,
+      solvedKeys: new Set(),
+      contestSubmissions: 0,
+    });
+  }
+
+  const studentLangMap = new Map<
+    string,
+    {
+      registrationNumber: string;
+      fullName: string;
+      year: number | null;
+      semester: number | null;
+      section: string | null;
+      languages: Set<string>;
+      acceptedByLang: Map<string, number>;
+      totalByLang: Map<string, number>;
+    }
+  >();
+
+  for (const s of filteredSubs) {
+    const lang = normalizeSubmissionLanguage(s.language);
+    if (!langStatsMap.has(lang)) {
+      langStatsMap.set(lang, {
+        language: lang,
+        studentIds: new Set(),
+        totalSubmissions: 0,
+        acceptedSubmissions: 0,
+        solvedKeys: new Set(),
+        contestSubmissions: 0,
+      });
+    }
+    const st = langStatsMap.get(lang)!;
+    st.studentIds.add(s.userId);
+    st.totalSubmissions += 1;
+    if (s.contestId) st.contestSubmissions += 1;
+    if (s.status === "ACCEPTED") {
+      st.acceptedSubmissions += 1;
+      const pKey = s.questionId || s.problemId;
+      if (pKey) st.solvedKeys.add(`${s.userId}:${pKey}`);
+    }
+
+    if (!studentLangMap.has(s.userId)) {
+      studentLangMap.set(s.userId, {
+        registrationNumber: s.user.registrationNumber!,
+        fullName: s.user.fullName,
+        year: s.user.year ?? null,
+        semester: s.user.semester ?? null,
+        section: s.user.section ?? null,
+        languages: new Set(),
+        acceptedByLang: new Map(),
+        totalByLang: new Map(),
+      });
+    }
+    const stu = studentLangMap.get(s.userId)!;
+    stu.languages.add(lang);
+    stu.totalByLang.set(lang, (stu.totalByLang.get(lang) || 0) + 1);
+    if (s.status === "ACCEPTED") {
+      stu.acceptedByLang.set(lang, (stu.acceptedByLang.get(lang) || 0) + 1);
+    }
+  }
+
+  const targetLang = filters.language && filters.language.toUpperCase() !== "ALL"
+    ? normalizeSubmissionLanguage(filters.language)
+    : null;
+
+  const students = Array.from(studentLangMap.values())
+    .filter((stu) => !targetLang || stu.languages.has(targetLang))
+    .map((stu) => {
+      // Preferred language rule: highest accepted submissions, tie-breaker highest total submissions
+      const preferred =
+        Array.from(stu.acceptedByLang.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+        Array.from(stu.totalByLang.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ||
+        null;
+      const totalSubs = Array.from(stu.totalByLang.values()).reduce((a, b) => a + b, 0);
+      const acceptedSubs = Array.from(stu.acceptedByLang.values()).reduce((a, b) => a + b, 0);
+      return {
+        registrationNumber: stu.registrationNumber,
+        fullName: stu.fullName,
+        institutionalEmail: `${stu.registrationNumber.toLowerCase()}@rgmcet.edu.in`,
+        year: stu.year,
+        semester: stu.semester,
+        section: stu.section,
+        languagesUsed: Array.from(stu.languages),
+        preferredLanguage: preferred,
+        totalSubmissions: targetLang ? stu.totalByLang.get(targetLang) || 0 : totalSubs,
+        acceptedSubmissions: targetLang ? stu.acceptedByLang.get(targetLang) || 0 : acceptedSubs,
+      };
+    })
+    .sort((a, b) => b.acceptedSubmissions - a.acceptedSubmissions || a.registrationNumber.localeCompare(b.registrationNumber));
+
+  const languages = Array.from(langStatsMap.values()).map((st) => ({
+    language: st.language,
+    uniqueStudents: st.studentIds.size,
+    totalSubmissions: st.totalSubmissions,
+    acceptedSubmissions: st.acceptedSubmissions,
+    uniqueProblemsSolved: st.solvedKeys.size,
+    acceptanceRate: st.totalSubmissions > 0 ? Math.round((st.acceptedSubmissions / st.totalSubmissions) * 100) : 0,
+    contestSubmissions: st.contestSubmissions,
+  }));
+
+  const multiLanguageStudents = Array.from(studentLangMap.values()).filter((s) => s.languages.size > 1).length;
+
+  return {
+    preferredRule: "Determined by highest accepted submissions (tie-breaker: highest total submissions).",
+    multiLanguageStudents,
+    totalActiveStudents: studentLangMap.size,
+    languages,
+    students: students.slice(0, 200),
+  };
+}
+
+export async function exportLanguageAnalyticsCsv(filters: LanguageAnalyticsFilters = {}) {
+  const data = await getHodLanguageAnalytics(filters);
+  const header = [
+    "Registration Number",
+    "Student Name",
+    "Institutional Email",
+    "Year",
+    "Semester",
+    "Section",
+    "Preferred Language",
+    "Languages Used",
+    "Total Submissions",
+    "Accepted Submissions",
+  ].join(",");
+  const rows = data.students.map((s) =>
+    [
+      s.registrationNumber,
+      `"${s.fullName.replace(/"/g, '""')}"`,
+      s.institutionalEmail,
+      s.year ?? "",
+      s.semester ?? "",
+      s.section ?? "",
+      s.preferredLanguage ?? "",
+      `"${s.languagesUsed.join("; ")}"`,
+      s.totalSubmissions,
+      s.acceptedSubmissions,
+    ].join(",")
+  );
+  return {
+    filename: `rgmcse-language-analytics-${filters.language || "all"}.csv`,
+    contentType: "text/csv; charset=utf-8",
+    buffer: Buffer.from([header, ...rows].join("\n"), "utf8"),
+  };
+}
+
+export async function getHodFacultyWorkload() {
+  const allocations = await prisma.labAllocation.findMany({
+    where: { isActive: true },
+    include: {
+      faculty: { select: { id: true, fullName: true, title: true, employeeId: true } },
+    },
+  });
+  const pendingLabApprovalsTotal = await prisma.laboratoryRecord.count({
+    where: { approvalStatus: "PENDING" },
+  });
+  const facultyMap = new Map<
+    string,
+    {
+      facultyId: string;
+      employeeId: string | null;
+      facultyName: string;
+      subjects: Set<string>;
+      sections: Set<string>;
+      assignedStudents: Set<string>;
+    }
+  >();
+  for (const a of allocations) {
+    if (!a.faculty) continue;
+    if (!facultyMap.has(a.facultyId)) {
+      facultyMap.set(a.facultyId, {
+        facultyId: a.facultyId,
+        employeeId: a.faculty.employeeId || null,
+        facultyName: formatFacultyName(a.faculty.title, a.faculty.fullName),
+        subjects: new Set(),
+        sections: new Set(),
+        assignedStudents: new Set(),
+      });
+    }
+    const entry = facultyMap.get(a.facultyId)!;
+    entry.subjects.add(a.subjectCode);
+    if (a.section) entry.sections.add(`${a.section}${a.group ? `-${a.group}` : ""}`);
+    entry.assignedStudents.add(a.studentId);
+  }
+  return {
+    pendingLabApprovalsTotal,
+    faculty: Array.from(facultyMap.values()).map((f) => ({
+      facultyId: f.facultyId,
+      employeeId: f.employeeId,
+      facultyName: f.facultyName,
+      subjectCount: f.subjects.size,
+      subjects: Array.from(f.subjects),
+      sectionGroups: Array.from(f.sections),
+      assignedStudentCount: f.assignedStudents.size,
+    })),
+  };
 }
