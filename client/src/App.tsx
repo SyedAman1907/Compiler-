@@ -11,6 +11,65 @@ import { StudentFeedbackPage } from "@/pages/student/StudentFeedbackPage";
 import { ProfileComplete } from "@/pages/student/ProfileComplete";
 import { PageSkeleton } from "@/components/skeletons/Skeletons";
 
+const CHUNK_RELOAD_KEY = "rgmcse_chunk_reload_v1";
+const CHUNK_ERROR_RE =
+  /Failed to fetch dynamically imported module|ChunkLoadError|Importing a module script failed|Loading chunk|MIME type|text\/html|timed out/i;
+
+function withImportTimeout<T>(promise: Promise<T>, ms = 20000): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => {
+      reject(new Error(`Page module loading timed out after ${Math.round(ms / 1000)}s`));
+    }, ms);
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function lazyWithRetry<T extends ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      const mod = await withImportTimeout(factory());
+      try {
+        sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      } catch {}
+      return mod;
+    } catch (firstErr: any) {
+      // Brief in-memory retry for transient network hiccups before triggering a full reload
+      try {
+        await new Promise((r) => setTimeout(r, 600));
+        const mod = await withImportTimeout(factory());
+        try {
+          sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+        } catch {}
+        return mod;
+      } catch (err: any) {
+        const msg = String(err?.message || firstErr?.message || err || "");
+        if (CHUNK_ERROR_RE.test(msg)) {
+          try {
+            const alreadyReloaded = sessionStorage.getItem(CHUNK_RELOAD_KEY) === "1";
+            if (!alreadyReloaded) {
+              sessionStorage.setItem(CHUNK_RELOAD_KEY, "1");
+              window.location.reload();
+              return await new Promise<{ default: T }>(() => {});
+            }
+          } catch {}
+        }
+        throw err;
+      }
+    }
+  });
+}
+
 const ContributeQuestionPage = lazyWithRetry(() =>
   import("@/pages/student/ContributeQuestionPage").then((m) => ({ default: m.ContributeQuestionPage }))
 );
@@ -23,40 +82,6 @@ const HodQuestionBankPage = lazyWithRetry(() =>
 const UnifiedLeaderboardPage = lazyWithRetry(() =>
   import("@/pages/student/UnifiedLeaderboardPage").then((m) => ({ default: m.UnifiedLeaderboardPage }))
 );
-
-const CHUNK_RELOAD_KEY = "rgmcse_chunk_reload_v1";
-
-function lazyWithRetry<T extends ComponentType<any>>(
-  factory: () => Promise<{ default: T }>
-) {
-  return lazy(async () => {
-    try {
-      const mod = await factory();
-      try {
-        sessionStorage.removeItem(CHUNK_RELOAD_KEY);
-      } catch {}
-      return mod;
-    } catch (err: any) {
-      const msg = String(err?.message || err || "");
-      const isChunkError =
-        /Failed to fetch dynamically imported module|ChunkLoadError|Importing a module script failed|Loading chunk/i.test(
-          msg
-        );
-      if (isChunkError) {
-        let alreadyReloaded = false;
-        try {
-          alreadyReloaded = sessionStorage.getItem(CHUNK_RELOAD_KEY) === "1";
-          if (!alreadyReloaded) {
-            sessionStorage.setItem(CHUNK_RELOAD_KEY, "1");
-            window.location.reload();
-            return await new Promise<{ default: T }>(() => {});
-          }
-        } catch {}
-      }
-      throw err;
-    }
-  });
-}
 
 // Lazy-loaded Student pages
 const StudentDashboardPage = lazyWithRetry(() =>

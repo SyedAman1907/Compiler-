@@ -54,7 +54,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { PageSkeleton } from "@/components/skeletons/Skeletons";
+import { RouteLoadingFallback } from "@/components/skeletons/Skeletons";
 import { StudentFeedbackModal } from "@/components/StudentFeedbackModal";
 
 interface NavItem {
@@ -457,7 +457,7 @@ export function AppShell() {
     return (
       <div className="h-screen w-screen overflow-hidden bg-background text-foreground">
         <ErrorBoundary>
-          <Suspense fallback={<PageSkeleton />}>
+          <Suspense fallback={<RouteLoadingFallback compiler={isCompilerRoute} />}>
             <Outlet />
           </Suspense>
         </ErrorBoundary>
@@ -568,7 +568,7 @@ export function AppShell() {
 
         <main className="flex-1 overflow-y-auto p-4 md:p-6">
           <ErrorBoundary key={location.pathname}>
-            <Suspense fallback={<PageSkeleton />}>
+            <Suspense fallback={<RouteLoadingFallback compiler={isCompilerRoute} />}>
               <Outlet />
             </Suspense>
           </ErrorBoundary>

@@ -30,9 +30,13 @@ import { useThemeStore } from "@/stores/themeStore";
 import { useAuthStore } from "@/stores/authStore";
 import { toast } from "@/components/ui/sonner";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { CodeEditorPane } from "./compiler/CodeEditorPane";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { useCompilerStatus } from "./compiler/useCompilerStatus";
 import { getSocket } from "@/services/socket";
+
+const CodeEditorPane = lazy(() =>
+  import("./compiler/CodeEditorPane").then((m) => ({ default: m.CodeEditorPane }))
+);
 
 const InteractiveTerminal = lazy(() =>
   import("./compiler/InteractiveTerminal").then((m) => ({ default: m.InteractiveTerminal }))
@@ -1196,19 +1200,48 @@ export function CompilerWorkspacePage() {
         {/* Right Side: Monaco Editor + Bottom Execution Console */}
         <div className="flex flex-1 flex-col overflow-hidden">
           <div className="min-h-[200px] flex-1 overflow-hidden">
-            <CodeEditorPane
-              modelPath={`file:///rgmcse/${studentKey}/${workspaceScope}/${problemScope}/${language}.${(LANGUAGES.find((l) => l.id === language) || LANGUAGES[0]).ext}`}
-              language={language}
-              value={code}
-              onChange={handleCodeChange}
-              themeMode={themeMode}
-              fontSize={fontSize}
-              wordWrap={wordWrap}
-              readOnly={isSuspended}
-              allowClipboard={policy?.allowClipboard !== false}
-              onRunShortcut={() => void handleRun()}
-              onSaveShortcut={handleManualSave}
-            />
+            {(() => {
+              const editorFallback = (
+                <div className="relative flex h-full w-full flex-col">
+                  <div className="pointer-events-none absolute right-3 top-2 z-10 rounded border border-border bg-card/90 px-2 py-0.5 text-[11px] text-muted-foreground shadow-sm">
+                    Loading IDE editor...
+                  </div>
+                  <textarea
+                    value={code}
+                    onChange={(e) => handleCodeChange(e.target.value)}
+                    readOnly={isSuspended}
+                    spellCheck={false}
+                    aria-label="Code editor"
+                    className="h-full w-full flex-1 resize-none border-0 p-4 font-mono outline-none"
+                    style={{
+                      fontSize: `${fontSize}px`,
+                      lineHeight: 1.55,
+                      backgroundColor: palette.editorBg,
+                      color: themeMode === "dark" ? "#F8FAFC" : "#0F172A",
+                    }}
+                  />
+                </div>
+              );
+              return (
+                <ErrorBoundary fallback={editorFallback}>
+                  <Suspense fallback={editorFallback}>
+                    <CodeEditorPane
+                      modelPath={`file:///rgmcse/${studentKey}/${workspaceScope}/${problemScope}/${language}.${(LANGUAGES.find((l) => l.id === language) || LANGUAGES[0]).ext}`}
+                      language={language}
+                      value={code}
+                      onChange={handleCodeChange}
+                      themeMode={themeMode}
+                      fontSize={fontSize}
+                      wordWrap={wordWrap}
+                      readOnly={isSuspended}
+                      allowClipboard={policy?.allowClipboard !== false}
+                      onRunShortcut={() => void handleRun()}
+                      onSaveShortcut={handleManualSave}
+                    />
+                  </Suspense>
+                </ErrorBoundary>
+              );
+            })()}
           </div>
 
           {/* Vertical Resize Handle */}

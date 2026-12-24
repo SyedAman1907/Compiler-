@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export function StatisticsCardSkeleton() {
@@ -254,6 +255,39 @@ export function PageSkeleton() {
       <Skeleton className="h-7 w-64" />
       <Skeleton className="h-4 w-96" />
       <TableSkeleton rows={5} cols={4} />
+    </div>
+  );
+}
+
+/**
+ * Bounded Suspense fallback for lazy-loaded routes so slow/stalled chunk loads
+ * surface an actionable Retry control instead of an infinite skeleton.
+ */
+export function RouteLoadingFallback({ compiler = false }: { compiler?: boolean }) {
+  const [slow, setSlow] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 8000);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  return (
+    <div className="space-y-4">
+      {slow && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-sm">
+          <span className="text-foreground">
+            Loading is taking longer than expected. Check your connection or retry.
+          </span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
+          >
+            Retry Loading
+          </button>
+        </div>
+      )}
+      {compiler ? <CompilerSkeleton /> : <PageSkeleton />}
     </div>
   );
 }
