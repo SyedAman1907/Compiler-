@@ -96,6 +96,9 @@ const BattleMatchmakingPage = lazyWithRetry(() =>
 const BattleWorkspacePage = lazyWithRetry(() =>
   import("@/pages/battles/BattleWorkspace").then((m) => ({ default: m.BattleWorkspace }))
 );
+const BattleDetailsPage = lazyWithRetry(() =>
+  import("@/pages/battles/BattleDetailsPage").then((m) => ({ default: m.BattleDetailsPage }))
+);
 const BattleHistoryPage = lazyWithRetry(() =>
   import("@/pages/battles/BattleHistory").then((m) => ({ default: m.BattleHistory }))
 );
@@ -285,6 +288,7 @@ const router = createBrowserRouter([
               { path: "/student/battles/active", element: <BattleActivePage /> },
               { path: "/student/battles/matchmaking", element: <BattleMatchmakingPage /> },
               { path: "/student/battles/:battleId", element: <BattleWorkspacePage /> },
+              { path: "/student/battles/:battleId/details", element: <BattleDetailsPage /> },
               { path: "/student/battle-history", element: <BattleHistoryPage /> },
               { path: "/student/battles/leaderboard", element: <BattleLeaderboardPage /> },
               { path: "/student/rating-leaderboard", element: <RatingLeaderboardPage /> },
@@ -343,6 +347,7 @@ const router = createBrowserRouter([
               { path: "/admin/violations", element: <AdminViolations /> },
               { path: "/admin/feedback", element: <AdminFeedback /> },
               { path: "/admin/battles", element: <AdminBattleManagementPage /> },
+              { path: "/admin/battles/:battleId/details", element: <BattleDetailsPage /> },
               { path: "/admin/battles/questions", element: <AdminBattleQuestionBankPage /> },
               { path: "/admin/moderation", element: <DiscussionFeed /> },
               { path: "/admin/leaderboard", element: <UnifiedLeaderboardPage defaultTab="overall" /> },

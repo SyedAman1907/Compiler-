@@ -251,9 +251,19 @@ export function AdminBattleManagementPage() {
                 <div className="rounded-xl border border-border p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold">{battle.title} — Participants</h3>
-                    {battle.invitationCode && (
-                      <Badge variant="outline">Code: {battle.invitationCode}</Badge>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {battle.invitationCode && (
+                        <Badge variant="outline">Code: {battle.invitationCode}</Badge>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        onClick={() => navigate(`/admin/battles/${battle.id || battle.battleId}/details`)}
+                      >
+                        View Full Details
+                      </Button>
+                    </div>
                   </div>
                   {participants.length === 0 ? (
                     <p className="text-xs text-muted-foreground">No participants have joined yet.</p>

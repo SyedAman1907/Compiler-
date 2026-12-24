@@ -46,6 +46,7 @@ router.patch("/questions/:questionId", authorize("ADMIN", "SUPER_ADMIN", "FACULT
 router.post("/", battleController.createBattle);
 router.get("/", battleController.listBattles);
 router.get("/active", battleController.getActiveBattles);
+router.get("/history/summary", battleController.getMyBattleHistorySummary);
 router.get("/leaderboard", battleController.getLeaderboard);
 router.post("/join", battleController.joinBattle);
 router.post("/join-team", battleController.joinTeam);
@@ -57,6 +58,9 @@ router.post("/matchmaking/cancel", battleController.cancelMatchmaking);
 router.get("/:userId/rating-history", battleController.getRatingHistory);
 
 router.get("/:battleId", battleController.getBattle);
+router.get("/:battleId/details", battleController.getBattleDetails);
+router.get("/:battleId/result-pdf", battleController.downloadBattleResultPdf);
+router.post("/:battleId/rematch", battleController.requestRematch);
 router.post("/:battleId/leave", battleController.leaveBattle);
 router.post("/:battleId/ready", battleController.toggleReady);
 router.post("/:battleId/move", battleController.moveParticipant);

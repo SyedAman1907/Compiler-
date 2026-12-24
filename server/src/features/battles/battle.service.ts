@@ -1,4 +1,7 @@
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+import PDFDocument from "pdfkit";
 import { Prisma, BattleStatus, BattleType, MatchmakingStatus, RatingDivision } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ApiError } from "@/middleware/error";
@@ -12,6 +15,7 @@ import { enqueueSubmissionProcessing, getIo } from "@/services/submission.servic
 import { addBattleJob } from "@/queues/connection";
 import { logger } from "@/lib/logger";
 import { selectQuestionsForCompetition } from "@/services/communityQuestion.service";
+import { invalidateCachePrefix } from "@/lib/cache";
 
 function generateSharedInvitationCode(prefix = "BTL"): string {
   const cleanPrefix = prefix.replace(/[^A-Z0-9]/gi, "").slice(0, 3).toUpperCase() || "BTL";
@@ -566,6 +570,13 @@ export async function submitBattleSolution(
   if (battle.status !== BattleStatus.STARTED) {
     throw new ApiError("Battle is not active", 400);
   }
+  if (battle.startedAt) {
+    const deadlineMs = new Date(battle.startedAt).getTime() + (battle.timeLimitMinutes || 30) * 60_000;
+    if (Date.now() >= deadlineMs) {
+      await finalizeBattleIdempotent(battleId);
+      throw new ApiError("Battle timer has expired; final results are being computed.", 400);
+    }
+  }
 
   const participant = await prisma.battleParticipant.findUnique({
     where: { battleId_userId: { battleId, userId } },
@@ -755,4 +766,369 @@ export async function getRatingHistoryApi(userId: string, filter: { page?: numbe
 
 export async function getLeaderboardApi(filter: { page?: number; limit?: number; division?: RatingDivision }) {
   return getLeaderboard(filter);
+}
+
+export async function finalizeBattleIdempotent(battleId: string) {
+  const now = new Date();
+  const claimed = await prisma.codingBattle.updateMany({
+    where: { id: battleId, status: BattleStatus.STARTED },
+    data: { status: BattleStatus.COMPLETED, endedAt: now },
+  });
+  if (claimed.count === 0) {
+    return null;
+  }
+
+  const battle = await prisma.codingBattle.findUnique({
+    where: { id: battleId },
+    include: {
+      participants: {
+        include: { user: { select: { id: true, fullName: true } } },
+        orderBy: [{ score: "desc" }, { totalPenalty: "asc" }, { joinedAt: "asc" }],
+      },
+    },
+  });
+  if (!battle) return null;
+
+  const participants = battle.participants || [];
+  let winnerId: string | null = null;
+  let winningTeam: "A" | "B" | null = null;
+
+  const teamA = participants.filter((p) => (p.team || "A") === "A");
+  const teamB = participants.filter((p) => p.team === "B");
+
+  if (teamA.length > 0 && teamB.length > 0) {
+    const scoreA = teamA.reduce((s, p) => s + (p.score || 0), 0);
+    const scoreB = teamB.reduce((s, p) => s + (p.score || 0), 0);
+    const penA = teamA.reduce((s, p) => s + (p.totalPenalty || 0), 0);
+    const penB = teamB.reduce((s, p) => s + (p.totalPenalty || 0), 0);
+
+    if (scoreA > scoreB || (scoreA === scoreB && scoreA > 0 && penA < penB)) {
+      winningTeam = "A";
+      winnerId = teamA[0]?.userId ?? null;
+    } else if (scoreB > scoreA || (scoreA === scoreB && scoreB > 0 && penB < penA)) {
+      winningTeam = "B";
+      winnerId = teamB[0]?.userId ?? null;
+    }
+  } else if (participants.length >= 2) {
+    const [top, second] = participants;
+    if ((top.score || 0) > (second.score || 0)) {
+      winnerId = top.userId;
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    if (winningTeam) {
+      await tx.battleParticipant.updateMany({
+        where: { battleId, team: winningTeam },
+        data: { isWinner: true },
+      });
+    } else if (winnerId) {
+      await tx.battleParticipant.updateMany({
+        where: { battleId, userId: winnerId },
+        data: { isWinner: true },
+      });
+    }
+
+    await tx.codingBattle.update({
+      where: { id: battleId },
+      data: { winnerId },
+    });
+
+    if (battle.type === BattleType.DUEL_1V1 && participants.length === 2 && winnerId) {
+      const playerAScore = winnerId === participants[0].userId ? 1 : 0;
+      await updateRatingAfterBattle(battleId, participants[0].userId, participants[1].userId, playerAScore, tx);
+    }
+
+    if (participants.length > 0) {
+      await tx.notification.createMany({
+        data: participants.map((p) => ({
+          userId: p.userId,
+          type: "INFO" as any,
+          title: `Battle Completed: ${battle.title}`,
+          content: winnerId
+            ? p.userId === winnerId || (winningTeam && p.team === winningTeam)
+              ? `Victory! You finished with ${p.score} pts.`
+              : `Battle finalized. Your final score: ${p.score} pts.`
+            : `Battle ended in a draw (${p.score} pts).`,
+          link: `/student/battles/${battleId}`,
+        })),
+        skipDuplicates: true,
+      });
+    }
+  });
+
+  await invalidateCachePrefix("leaderboard:").catch(() => {});
+  emitBattleUpdate(battleId, "battle:completed", { winnerId, winningTeam });
+  emitBattleUpdate(battleId, "battle:updated", { action: "completed", winnerId, winningTeam });
+  return { battleId, winnerId, winningTeam };
+}
+
+export async function getBattleDetails(battleId: string, viewerUserId: string, viewerRole: string) {
+  const battle = await prisma.codingBattle.findUnique({
+    where: { id: battleId },
+    include: {
+      creator: { select: { id: true, fullName: true, registrationNumber: true } },
+      winner: { select: { id: true, fullName: true, registrationNumber: true } },
+      participants: {
+        include: {
+          user: {
+            select: {
+              id: true,
+              fullName: true,
+              registrationNumber: true,
+              department: true,
+              year: true,
+              section: true,
+            },
+          },
+        },
+        orderBy: [{ score: "desc" }, { totalPenalty: "asc" }, { joinedAt: "asc" }],
+      },
+      problem: { select: { id: true, title: true, difficulty: true } },
+    },
+  });
+  if (!battle) throw new ApiError("Battle not found", 404);
+
+  const isPrivileged = ["FACULTY", "ADMIN", "SUPER_ADMIN"].includes(String(viewerRole || "").toUpperCase());
+  const isParticipant =
+    battle.creatorId === viewerUserId ||
+    battle.participants.some((p) => p.userId === viewerUserId);
+
+  const rawSubmissions = await prisma.submission.findMany({
+    where: {
+      contestId: battleId,
+      ...(isPrivileged ? {} : { userId: viewerUserId }),
+    },
+    orderBy: { submittedAt: "desc" },
+    take: 40,
+    select: {
+      id: true,
+      userId: true,
+      questionId: true,
+      language: true,
+      status: true,
+      score: true,
+      passedTestCases: true,
+      totalTestCases: true,
+      executionTime: true,
+      submittedAt: true,
+      question: { select: { id: true, title: true, difficulty: true } },
+    },
+  });
+  const mySubmissions = rawSubmissions.map((s) => ({
+    ...s,
+    executionTimeMs: s.executionTime,
+    createdAt: s.submittedAt,
+  }));
+
+  const teamA = battle.participants.filter((p) => (p.team || "A") === "A");
+  const teamB = battle.participants.filter((p) => p.team === "B");
+
+  return {
+    battle: {
+      id: battle.id,
+      title: battle.title,
+      description: battle.description,
+      type: battle.type,
+      difficulty: battle.difficulty,
+      status: battle.status,
+      timeLimitMinutes: battle.timeLimitMinutes,
+      maxParticipants: battle.maxParticipants,
+      startedAt: battle.startedAt,
+      endedAt: battle.endedAt,
+      createdAt: battle.createdAt,
+      creator: battle.creator,
+      winner: battle.winner,
+      invitationCode: battle.isPrivate && !isParticipant && !isPrivileged ? null : battle.invitationCode,
+      expiryReason:
+        battle.status === BattleStatus.EXPIRED
+          ? "Joining deadline elapsed before the battle was started."
+          : null,
+    },
+    teams: {
+      A: {
+        totalScore: teamA.reduce((s, p) => s + (p.score || 0), 0),
+        totalSolved: teamA.reduce((s, p) => s + (p.problemsSolved || 0), 0),
+        members: teamA,
+      },
+      B: {
+        totalScore: teamB.reduce((s, p) => s + (p.score || 0), 0),
+        totalSolved: teamB.reduce((s, p) => s + (p.problemsSolved || 0), 0),
+        members: teamB,
+      },
+    },
+    scoreboard: battle.participants.map((p, idx) => ({
+      rank: idx + 1,
+      userId: p.userId,
+      fullName: p.user?.fullName || "Participant",
+      registrationNumber: p.user?.registrationNumber || "-",
+      team: p.team || "A",
+      score: p.score ?? 0,
+      problemsSolved: p.problemsSolved ?? 0,
+      totalPenalty: p.totalPenalty ?? 0,
+      isWinner: p.isWinner,
+      violationCount: p.violationCount ?? 0,
+      isSuspended: p.isSuspended ?? false,
+    })),
+    submissions: mySubmissions,
+  };
+}
+
+export async function requestRematch(battleId: string, actorUserId: string) {
+  const prev = await prisma.codingBattle.findUnique({
+    where: { id: battleId },
+    select: {
+      id: true,
+      title: true,
+      type: true,
+      difficulty: true,
+      timeLimitMinutes: true,
+      maxParticipants: true,
+      isPrivate: true,
+    },
+  });
+  if (!prev) throw new ApiError("Original battle not found", 404);
+
+  const cleanTitle = prev.title.startsWith("Rematch:") ? prev.title : `Rematch: ${prev.title}`;
+  return createBattle(
+    {
+      title: cleanTitle.slice(0, 120),
+      type: prev.type,
+      difficulty: prev.difficulty || "MEDIUM",
+      timeLimitMinutes: prev.timeLimitMinutes || 30,
+      maxPlayers: prev.maxParticipants || 2,
+      isPrivate: prev.isPrivate,
+    },
+    actorUserId
+  );
+}
+
+export async function getMyBattleHistorySummary(userId: string) {
+  const battles = await prisma.codingBattle.findMany({
+    where: {
+      OR: [{ creatorId: userId }, { participants: { some: { userId } } }],
+    },
+    include: {
+      participants: {
+        select: { userId: true, score: true, totalPenalty: true, isWinner: true, team: true },
+      },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+  });
+
+  let victories = 0;
+  let defeats = 0;
+  let draws = 0;
+  let expired = 0;
+  let cancelled = 0;
+  let totalPointsEarned = 0;
+  let penaltySum = 0;
+  let completedCount = 0;
+
+  for (const b of battles) {
+    if (b.status === BattleStatus.EXPIRED) {
+      expired += 1;
+      continue;
+    }
+    if (b.status === BattleStatus.CANCELLED) {
+      cancelled += 1;
+      continue;
+    }
+    if (b.status === BattleStatus.COMPLETED) {
+      completedCount += 1;
+      const mine = b.participants.find((p) => p.userId === userId);
+      totalPointsEarned += mine?.score ?? 0;
+      penaltySum += mine?.totalPenalty ?? 0;
+      if (!b.winnerId && !b.participants.some((p) => p.isWinner)) {
+        draws += 1;
+      } else if (b.winnerId === userId || mine?.isWinner) {
+        victories += 1;
+      } else {
+        defeats += 1;
+      }
+    }
+  }
+
+  return {
+    totalBattles: battles.length,
+    completedBattles: completedCount,
+    victories,
+    defeats,
+    draws,
+    expired,
+    cancelled,
+    winPercentage: completedCount > 0 ? Math.round((victories / completedCount) * 100) : 0,
+    totalPointsEarned,
+    averagePenaltySec: completedCount > 0 ? Math.round(penaltySum / completedCount) : 0,
+  };
+}
+
+export async function generateBattleResultPdf(
+  battleId: string,
+  viewerUserId: string,
+  viewerRole: string
+): Promise<Buffer> {
+  const details = await getBattleDetails(battleId, viewerUserId, viewerRole);
+  const { battle, teams, scoreboard } = details;
+
+  return new Promise<Buffer>((resolve, reject) => {
+    const doc = new PDFDocument({ size: "A4", margin: 40 });
+    const chunks: Buffer[] = [];
+    doc.on("data", (c) => chunks.push(c));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+
+    const rgmLogo = path.resolve(process.cwd(), "assets/branding/rgmcet-logo.jpg");
+    const cseLogo = path.resolve(process.cwd(), "assets/branding/cse-logo.png");
+    if (fs.existsSync(rgmLogo)) {
+      try { doc.image(rgmLogo, 40, 32, { width: 48, height: 48 }); } catch {}
+    }
+    if (fs.existsSync(cseLogo)) {
+      try { doc.image(cseLogo, 507, 32, { width: 48, height: 48 }); } catch {}
+    }
+
+    doc
+      .fontSize(12)
+      .fillColor("#064E3B")
+      .text("RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY", 95, 34, { width: 405, align: "center" });
+    doc
+      .fontSize(8.5)
+      .fillColor("#4B5563")
+      .text("(AUTONOMOUS) · NANDYAL – 518501, ANDHRA PRADESH, INDIA", 95, 50, { width: 405, align: "center" })
+      .text("DEPARTMENT OF COMPUTER SCIENCE AND ENGINEERING · RGMCSE COMPILER", 95, 62, { width: 405, align: "center" });
+
+    doc.moveTo(40, 90).lineTo(555, 90).strokeColor("#064E3B").lineWidth(1.2).stroke();
+
+    doc.fontSize(15).fillColor("#111827").text("OFFICIAL CODING BATTLE RESULT REPORT", 40, 102, { align: "center" });
+    doc.fontSize(10).fillColor("#374151").text(`${battle.title} (${battle.type} • ${battle.difficulty || "MEDIUM"})`, { align: "center" });
+    doc.moveDown(0.8);
+
+    doc
+      .fontSize(9.5)
+      .fillColor("#111827")
+      .text(`Status: ${battle.status}   |   Duration: ${battle.timeLimitMinutes || 30} min   |   Winner: ${battle.winner?.fullName || "Draw / N/A"}`);
+    doc.text(`Team Alpha Total: ${teams.A.totalScore} pts (${teams.A.totalSolved} solved)   |   Team Bravo Total: ${teams.B.totalScore} pts (${teams.B.totalSolved} solved)`);
+    doc.moveDown(0.8);
+
+    doc.fontSize(11).fillColor("#064E3B").text("Final Scoreboard");
+    doc.moveDown(0.3);
+
+    scoreboard.forEach((row) => {
+      doc
+        .fontSize(9)
+        .fillColor("#1F2937")
+        .text(
+          `#${row.rank}  ${row.fullName} (${row.registrationNumber}) — Team ${row.team} — Score: ${row.score} pts — Solved: ${row.problemsSolved} — Penalty: ${row.totalPenalty}s${row.isWinner ? " [WINNER]" : ""}`
+        );
+    });
+
+    doc.moveDown(1.5);
+    doc
+      .fontSize(8)
+      .fillColor("#6B7280")
+      .text(`Generated by RGMCSE Compiler on ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST`, { align: "center" });
+
+    doc.end();
+  });
 }

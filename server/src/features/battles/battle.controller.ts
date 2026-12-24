@@ -315,6 +315,52 @@ export async function getBattleScoreboard(req: Request, res: Response, next: Nex
   }
 }
 
+export async function getBattleDetails(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const user = (req as any).user;
+    if (!user?.id) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const data = await battleService.getBattleDetails(req.params.battleId, user.id, user.role || "STUDENT");
+    res.json({ success: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function requestRematch(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const battle = await battleService.requestRematch(req.params.battleId, userId);
+    res.status(201).json({ success: true, data: battle });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function getMyBattleHistorySummary(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const userId = (req as any).user?.id;
+    if (!userId) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const data = await battleService.getMyBattleHistorySummary(userId);
+    res.json({ success: true, data });
+  } catch (err) {
+    return next(err);
+  }
+}
+
+export async function downloadBattleResultPdf(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const user = (req as any).user;
+    if (!user?.id) { res.status(401).json({ success: false, error: "Authentication required" }); return; }
+    const buf = await battleService.generateBattleResultPdf(req.params.battleId, user.id, user.role || "STUDENT");
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `attachment; filename="RGMCSE_BATTLE_RESULT_${req.params.battleId.slice(0, 8)}.pdf"`);
+    res.send(buf);
+  } catch (err) {
+    return next(err);
+  }
+}
+
 export const battleController = {
   createBattle,
   createTeam,
@@ -322,6 +368,10 @@ export const battleController = {
   getActiveBattles,
   listBattles,
   getBattle,
+  getBattleDetails,
+  requestRematch,
+  getMyBattleHistorySummary,
+  downloadBattleResultPdf,
   joinBattle,
   leaveBattle,
   toggleReady,

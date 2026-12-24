@@ -743,33 +743,101 @@ export function BattleWorkspace() {
   // ===========================================================================
   if (isFinished) {
     const winner = participants.find((p: any) => p.isWinner);
+    const teamAScore = teamA.reduce((s: number, p: any) => s + (p.score || 0), 0);
+    const teamBScore = teamB.reduce((s: number, p: any) => s + (p.score || 0), 0);
+
     return (
-      <div className="p-4 md:p-6 space-y-4 max-w-5xl mx-auto">
-        <div className="flex items-center justify-between">
+      <div className="p-4 md:p-6 space-y-5 max-w-5xl mx-auto">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-bold tracking-tight flex items-center gap-2">
               <Trophy className="h-5 w-5 text-yellow-500" /> Battle Results
             </h1>
-            <p className="text-xs text-muted-foreground">{battle.title}</p>
+            <p className="text-xs text-muted-foreground">
+              {battle.title} • {battle.type} • {battle.status}
+            </p>
           </div>
-          <Button variant="outline" size="sm" onClick={() => navigate("/student/battles")}>
-            <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Battles
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => navigate(`/student/battles/${battleId}/details`)}>
+              <Eye className="h-3.5 w-3.5 mr-1.5" /> View Detailed Results
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={async () => {
+                try {
+                  const res = await api.get(`/battles/${battleId}/result-pdf`, { responseType: "blob" });
+                  const url = URL.createObjectURL(res.data);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = `RGMCSE_BATTLE_RESULT_${String(battleId).slice(0, 8)}.pdf`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                } catch {
+                  toast.error("Failed to download PDF");
+                }
+              }}
+            >
+              Download Result PDF
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => navigate("/student/leaderboard")}>
+              View Leaderboard
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => navigate("/student/battle-history")}>
+              View Battle History
+            </Button>
+            <Button
+              variant="orange"
+              size="sm"
+              onClick={async () => {
+                try {
+                  const res = await api.post(`/battles/${battleId}/rematch`);
+                  const created = res.data?.data;
+                  toast.success("Rematch lobby created!");
+                  if (created?.id) navigate(`/student/battles/${created.id}`);
+                } catch (err: any) {
+                  toast.error(err?.response?.data?.error || "Failed to request rematch");
+                }
+              }}
+            >
+              Request Rematch
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => navigate("/student/battles")}>
+              <ArrowLeft className="h-3.5 w-3.5 mr-1.5" /> Back to Battle Arena
+            </Button>
+          </div>
         </div>
 
-        <Card>
-          <CardContent className="py-4">
-            <p className="text-sm">
-              {winner ? (
-                <>
-                  Winner: <span className="font-semibold">{winner.user?.fullName || "Unknown"}</span>
-                </>
-              ) : battle.status === "CANCELLED"
-              ? "This battle was cancelled."
-              : "Battle completed."}
-            </p>
-          </CardContent>
-        </Card>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <Card>
+            <CardContent className="py-4">
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Outcome</p>
+              <p className="text-base font-bold mt-1">
+                {winner
+                  ? `Winner: ${winner.user?.fullName || "Participant"}`
+                  : battle.status === "CANCELLED"
+                  ? "This battle was cancelled."
+                  : battle.status === "EXPIRED"
+                  ? "Expired before starting."
+                  : "Completed (Draw)"}
+              </p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="py-4">
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Team Alpha</p>
+              <p className="text-lg font-bold font-mono mt-1">{teamAScore} pts</p>
+            </CardContent>
+          </Card>
+          <Card>
+            <CardContent className="py-4">
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Team Bravo</p>
+              <p className="text-lg font-bold font-mono mt-1">{teamBScore} pts</p>
+            </CardContent>
+          </Card>
+        </div>
 
         <ScoreboardTable rows={scoreboard} viewerId={user.id} />
       </div>
