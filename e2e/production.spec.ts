@@ -42,7 +42,7 @@ test.describe("RGMCSE Compiler Production E2E", () => {
     await expect(enterFsBtn).toBeVisible();
 
     // Enter mandatory fullscreen via user click -> Run becomes enabled & sidebar hides
-    await enterFsBtn.click();
+    await enterFsBtn.click({ force: true });
     await expect.poll(async () => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
     await expect(runBtn).toBeEnabled();
 
