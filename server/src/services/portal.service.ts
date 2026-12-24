@@ -1673,6 +1673,7 @@ async function verifyAdminReauth(adminUserId: string, adminPassword: string) {
 export async function listHodFacultyCredentials() {
   const [facultyList, allocations, users] = await Promise.all([
     prisma.facultyMaster.findMany({
+      where: { isActive: true },
       orderBy: { employeeId: "asc" },
     }),
     prisma.labAllocation.findMany({
@@ -2287,6 +2288,17 @@ export async function reconcileOfficialFacultyAndAllocations(
         await tx.user.updateMany({
           where: { id: { in: placeholderUserIds } },
           data: { status: "SUSPENDED", isSuspended: true },
+        });
+        await tx.facultyProfile.updateMany({
+          where: { userId: { in: placeholderUserIds } },
+          data: { isActive: false },
+        });
+      }
+      const activeSectionCodes = Array.from(new Set(payload.studentRoster.map((r) => r.section.trim().toUpperCase())));
+      if (activeSectionCodes.length > 0) {
+        await tx.section.updateMany({
+          where: { code: { notIn: activeSectionCodes }, isActive: true },
+          data: { isActive: false },
         });
       }
 

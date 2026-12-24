@@ -144,14 +144,12 @@ export async function getHodLabScheduleOptions(actor?: { id: string; role: strin
     where: { yearId: activeYear.id, name: { startsWith: "3-2" } },
   }) || (await prisma.semester.findFirst({ where: { yearId: activeYear.id } }));
 
+  const discoveredCodes = [
+    ...masterGroups.map((g) => String(g.section || "").trim().toUpperCase()),
+    ...officialAllocations.map((a) => String(a.section || "").trim().toUpperCase()),
+  ].filter(Boolean);
   const sectionCodes = Array.from(
-    new Set([
-      ...masterGroups.map((g) => String(g.section || "").trim().toUpperCase()),
-      ...officialAllocations.map((a) => String(a.section || "").trim().toUpperCase()),
-      "A",
-      "B",
-      "C",
-    ].filter(Boolean))
+    new Set(discoveredCodes.length > 0 ? discoveredCodes : ["A1", "A2", "A3", "A4", "A5", "A6"])
   ).sort();
 
   if (primarySem) {
@@ -198,7 +196,7 @@ export async function getHodLabScheduleOptions(actor?: { id: string; role: strin
     prisma.subject.findMany({ where: { isActive: true }, orderBy: { code: "asc" } }),
     prisma.section.findMany({ where: { isActive: true }, orderBy: { code: "asc" } }),
     prisma.facultyProfile.findMany({
-      where: { isActive: true },
+      where: { isActive: true, user: { status: "ACTIVE", deletedAt: null } },
       include: { user: { select: { id: true, fullName: true, email: true } } },
       orderBy: { employeeId: "asc" },
     }),
