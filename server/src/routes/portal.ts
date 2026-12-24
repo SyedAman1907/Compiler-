@@ -76,6 +76,11 @@ import {
   hodLanguageAnalyticsHandler,
   hodLanguageAnalyticsExportHandler,
   hodFacultyWorkloadHandler,
+  internalMarksWorkspaceHandler,
+  internalMarksCriteriaHandler,
+  internalMarksBulkSaveHandler,
+  studentInternalMarksHandler,
+  exportInternalMarksHandler,
   hodDataIntegrityReportHandler,
   hodDataIntegrityRepairHandler,
 } from "../controllers/portal.controller";
@@ -357,6 +362,11 @@ router.post("/faculty/reminders", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), 
 router.get("/hod/language-analytics", authorize("ADMIN", "SUPER_ADMIN"), hodLanguageAnalyticsHandler);
 router.get("/hod/language-analytics/export", authorize("ADMIN", "SUPER_ADMIN"), hodLanguageAnalyticsExportHandler);
 router.get("/hod/faculty-workload", authorize("ADMIN", "SUPER_ADMIN"), hodFacultyWorkloadHandler);
+router.get("/internal-marks", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), internalMarksWorkspaceHandler);
+router.post("/internal-marks/criteria", authorize("FACULTY"), internalMarksCriteriaHandler);
+router.post("/internal-marks/save", authorize("FACULTY"), internalMarksBulkSaveHandler);
+router.get("/internal-marks/export", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), exportInternalMarksHandler);
+router.get("/student/internal-marks", authorize("STUDENT"), studentInternalMarksHandler);
 router.get(
   "/students/:registrationNumber/360",
   authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"),

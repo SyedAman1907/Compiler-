@@ -3437,3 +3437,79 @@ model PlatformFeedback {
   @@index([category])
   @@index([status])
 }
+
+model InternalAssessment {
+  id            String   @id @default(uuid()) @db.Uuid
+  title         String
+  description   String?
+  academicYear  String   @default("2026-2027")
+  year          Int      @default(3)
+  semester      Int      @default(2)
+  subjectCode   String
+  subjectName   String?
+  section       String?
+  groupName     String?
+  facultyId     String   @db.Uuid
+  criteria1Name String   @default("Criteria 1")
+  criteria1Max  Float    @default(10)
+  criteria2Name String   @default("Criteria 2")
+  criteria2Max  Float    @default(10)
+  criteria3Name String   @default("Criteria 3")
+  criteria3Max  Float    @default(10)
+  maxTotal      Float    @default(30)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  entries       InternalMarkEntry[]
+  audits        InternalMarkAudit[]
+
+  @@index([facultyId, subjectCode])
+  @@index([academicYear, year, semester, subjectCode])
+}
+
+model InternalMarkEntry {
+  id                 String    @id @default(uuid()) @db.Uuid
+  assessmentId       String    @db.Uuid
+  studentMasterId    String
+  registrationNumber String
+  studentName        String
+  section            String?
+  groupName          String?
+  subjectCode        String
+  facultyId          String    @db.Uuid
+  criteria1          Float?
+  criteria2          Float?
+  criteria3          Float?
+  totalMarks         Float?
+  maxTotal           Float     @default(30)
+  status             String    @default("DRAFT") // DRAFT | PUBLISHED
+  publishedAt        DateTime?
+  updatedBy          String?   @db.Uuid
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  assessment InternalAssessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  @@unique([assessmentId, registrationNumber])
+  @@index([facultyId, subjectCode])
+  @@index([registrationNumber, status])
+  @@index([assessmentId, status])
+}
+
+model InternalMarkAudit {
+  id                 String   @id @default(uuid()) @db.Uuid
+  assessmentId       String   @db.Uuid
+  entryId            String?  @db.Uuid
+  registrationNumber String?
+  actorId            String   @db.Uuid
+  action             String   // CRITERIA_UPDATED | DRAFT_SAVED | PUBLISHED | PUBLISHED_UPDATED | BULK_IMPORTED
+  reason             String?
+  previousValues     Json?
+  newValues          Json?
+  createdAt          DateTime @default(now())
+
+  assessment InternalAssessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  @@index([assessmentId, createdAt])
+  @@index([registrationNumber])
+}

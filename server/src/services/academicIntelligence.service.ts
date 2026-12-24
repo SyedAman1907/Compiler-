@@ -16,7 +16,7 @@ export interface FacultyAnalyticsFilters {
   facultyId?: string;
 }
 
-async function resolveFacultyMaster(userId: string, overrideFacultyId?: string) {
+export async function resolveFacultyMaster(userId: string, overrideFacultyId?: string) {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     include: { facultyProfile: true },

@@ -322,14 +322,9 @@ export function AdminViolations() {
                   </TableCell>
                   <TableCell className="text-right">
                     {v.reviewStatus === "PENDING" ? (
-                      <div className="flex justify-end gap-1">
-                        <Button size="sm" variant="destructive" onClick={() => void handleReview(v.id, "CONFIRM")}>
-                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => void handleReview(v.id, "DISMISS")}>
-                          <XCircle className="h-3.5 w-3.5 mr-1" /> Deny
-                        </Button>
-                      </div>
+                      <span className="text-xs text-muted-foreground italic">
+                        Pending Assigned Faculty Review
+                      </span>
                     ) : (
                       <span className="text-xs text-muted-foreground">
                         {v.reviewNotes ? `Reason: ${v.reviewNotes}` : "Decision finalized"}

@@ -1,4 +1,11 @@
 import { Response, NextFunction } from "express";
+import {
+  getInternalMarksWorkspace,
+  upsertAssessmentCriteria,
+  saveInternalMarksBulk,
+  getStudentPublishedInternalMarks,
+  exportInternalMarksBuffer,
+} from "../services/internalMarks.service";
 import { AuthRequest } from "../middleware/auth";
 import {
   getStudentDashboard,
@@ -1123,6 +1130,78 @@ export async function hodFacultyWorkloadHandler(_req: AuthRequest, res: Response
   try {
     const data = await getHodFacultyWorkload();
     res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function internalMarksWorkspaceHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getInternalMarksWorkspace(req.user!.id, req.user!.role, {
+      academicYear: req.query.academicYear ? String(req.query.academicYear) : undefined,
+      year: req.query.year ? Number(req.query.year) : undefined,
+      semester: req.query.semester ? Number(req.query.semester) : undefined,
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      groupName: req.query.groupName ? String(req.query.groupName) : undefined,
+      assessmentId: req.query.assessmentId ? String(req.query.assessmentId) : undefined,
+      facultyId: req.query.facultyId ? String(req.query.facultyId) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function internalMarksCriteriaHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await upsertAssessmentCriteria(req.user!.id, req.user!.role, req.body || {});
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function internalMarksBulkSaveHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await saveInternalMarksBulk(req.user!.id, req.user!.role, req.body || {});
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function studentInternalMarksHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getStudentPublishedInternalMarks(req.user!.id);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function exportInternalMarksHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const format = String(req.query.format || "excel").toLowerCase() === "pdf" ? "pdf" : "excel";
+    const file = await exportInternalMarksBuffer(
+      req.user!.id,
+      req.user!.role,
+      {
+        academicYear: req.query.academicYear ? String(req.query.academicYear) : undefined,
+        year: req.query.year ? Number(req.query.year) : undefined,
+        semester: req.query.semester ? Number(req.query.semester) : undefined,
+        subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+        section: req.query.section ? String(req.query.section) : undefined,
+        groupName: req.query.groupName ? String(req.query.groupName) : undefined,
+        assessmentId: req.query.assessmentId ? String(req.query.assessmentId) : undefined,
+        facultyId: req.query.facultyId ? String(req.query.facultyId) : undefined,
+      },
+      format
+    );
+    res.setHeader("Content-Type", file.contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${file.filename}"`);
+    res.send(file.buffer);
   } catch (err) {
     next(err);
   }

@@ -115,6 +115,7 @@ const STUDENT_NAV: NavGroup[] = [
     title: "Academics",
     items: [
       { label: "Attendance", href: "/student/attendance", icon: CalendarCheck },
+      { label: "Internal Marks", href: "/student/internal-marks", icon: ClipboardList },
       { label: "Reports", href: "/student/performance", icon: Activity },
       { label: "Feedback", href: "/student/feedback", icon: MessageSquare },
       { label: "Help & Support", href: "/notifications", icon: Bell },
@@ -138,7 +139,9 @@ const FACULTY_NAV: NavGroup[] = [
   {
     title: "Assessment",
     items: [
-      { label: "Submissions", href: "/faculty/submissions", icon: ClipboardList },
+      { label: "Live Labs", href: "/faculty/live-labs", icon: Activity },
+      { label: "Internal Marks", href: "/faculty/internal-marks", icon: ClipboardList },
+      { label: "Submissions", href: "/faculty/submissions", icon: FileSpreadsheet },
       { label: "Laboratory Records", href: "/faculty/lab-records", icon: FileText },
       { label: "Attendance", href: "/faculty/attendance", icon: CalendarCheck },
       { label: "Marks", href: "/faculty/marks", icon: Award },
@@ -181,6 +184,7 @@ const ADMIN_NAV: NavGroup[] = [
     title: "Assessments",
     items: [
       { label: "Live Labs", href: "/admin/live-labs", icon: Activity },
+      { label: "Internal Marks", href: "/admin/internal-marks", icon: ClipboardList },
       { label: "Compiler Engine", href: "/admin/compiler-monitoring", icon: Code2 },
       { label: "Laboratory Records", href: "/admin/lab-records", icon: FileText },
       { label: "Question Bank", href: "/admin/questions", icon: Code2 },

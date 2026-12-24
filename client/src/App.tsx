@@ -251,6 +251,12 @@ const AdminLiveLabs = lazyWithRetry(() =>
 const HodLanguageAnalytics = lazyWithRetry(() =>
   import("@/pages/admin/HodLanguageAnalytics").then((m) => ({ default: m.HodLanguageAnalytics }))
 );
+const InternalMarksPage = lazyWithRetry(() =>
+  import("@/pages/faculty/InternalMarksPage").then((m) => ({ default: m.InternalMarksPage }))
+);
+const StudentInternalMarksPage = lazyWithRetry(() =>
+  import("@/pages/student/StudentInternalMarksPage").then((m) => ({ default: m.StudentInternalMarksPage }))
+);
 const AdminQuestionBank = lazyWithRetry(() =>
   import("@/pages/admin/AdminQuestionBank").then((m) => ({ default: m.AdminQuestionBank }))
 );
@@ -331,6 +337,7 @@ const router = createBrowserRouter([
               { path: "/student/leetcode-leaderboard", element: <UnifiedLeaderboardPage defaultTab="leetcode" /> },
               { path: "/student/attendance", element: <StudentAttendancePage /> },
               { path: "/student/performance", element: <StudentPerformancePage /> },
+              { path: "/student/internal-marks", element: <StudentInternalMarksPage /> },
               { path: "/student/feedback", element: <StudentFeedbackPage /> },
               { path: "/student/profile", element: <MyProfile /> },
             ],
@@ -348,6 +355,7 @@ const router = createBrowserRouter([
               { path: "/faculty/questions", element: <FacultyQuestionBank /> },
               { path: "/faculty/contribute-question", element: <ContributeQuestionPage /> },
               { path: "/faculty/live-labs", element: <AdminLiveLabs /> },
+              { path: "/faculty/internal-marks", element: <InternalMarksPage /> },
               { path: "/faculty/submissions", element: <FacultySubmissions /> },
               { path: "/faculty/lab-records", element: <FacultyLabRecordsPage /> },
               { path: "/faculty/attendance", element: <FacultyAttendance /> },
@@ -371,6 +379,7 @@ const router = createBrowserRouter([
               { path: "/admin/student-allocations", element: <HodAllocationsPage /> },
               { path: "/admin/mapping", element: <FacultyStudentMappingPage /> },
               { path: "/admin/live-labs", element: <AdminLiveLabs /> },
+              { path: "/admin/internal-marks", element: <InternalMarksPage /> },
               { path: "/admin/language-analytics", element: <HodLanguageAnalytics /> },
               { path: "/admin/compiler-monitoring", element: <HodCompilerMonitoringPage /> },
               { path: "/admin/lab-records", element: <HodLabRecordsPage /> },

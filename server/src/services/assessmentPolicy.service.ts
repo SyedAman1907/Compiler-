@@ -1092,7 +1092,7 @@ export async function reviewViolationRecord(
       throw new ApiError(`Violation decision already finalized (${v.reviewStatus}).`, 409);
     }
 
-    if (v.labSchedule?.subject?.code && v.student?.user?.registrationNumber) {
+    if (v.student?.user?.registrationNumber) {
       const actor = await tx.user.findUnique({
         where: { id: actorId },
         select: { email: true, facultyProfile: { select: { employeeId: true } } },
@@ -1104,7 +1104,7 @@ export async function reviewViolationRecord(
         ? await tx.labAllocation.findFirst({
             where: {
               isActive: true,
-              subjectCode: v.labSchedule.subject.code,
+              ...(v.labSchedule?.subject?.code ? { subjectCode: v.labSchedule.subject.code } : {}),
               student: { registrationNumber: v.student.user.registrationNumber },
               faculty: { OR: facultyOr },
             },

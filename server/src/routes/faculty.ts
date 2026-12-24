@@ -307,8 +307,12 @@ router.get("/violations", async (req: AuthRequest, res: Response, next: NextFunc
           ? {}
           : { student: { registrationNumber: { in: scope.regNumbers } } },
       include: {
-        student: { include: { user: { select: { fullName: true, registrationNumber: true } } } },
-        labSchedule: { select: { id: true, title: true } },
+        student: {
+          include: {
+            user: { select: { fullName: true, registrationNumber: true, year: true, semester: true, section: true } },
+          },
+        },
+        labSchedule: { select: { id: true, title: true, subject: { select: { code: true } } } },
       },
       orderBy: { createdAt: "desc" },
       take: 150,
@@ -320,6 +324,11 @@ router.get("/violations", async (req: AuthRequest, res: Response, next: NextFunc
         attemptId: v.attemptId,
         studentName: v.student?.user?.fullName || "Student",
         registrationNumber: v.student?.user?.registrationNumber || "-",
+        year: v.student?.user?.year ?? null,
+        semester: v.student?.user?.semester ?? null,
+        section: v.student?.user?.section ?? null,
+        group: v.student?.batch ?? null,
+        subjectCode: v.labSchedule?.subject?.code || (v.contestId ? "CONTEST" : "PRACTICE"),
         sessionTitle: v.labSchedule?.title || (v.contestId ? "Coding Contest" : "Assessment"),
         type: v.type,
         severity: v.severity,
