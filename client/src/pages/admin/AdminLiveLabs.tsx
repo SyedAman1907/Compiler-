@@ -65,10 +65,10 @@ export function AdminLiveLabs() {
     setLoading(true);
     setOptionsError(null);
     try {
-      const [schedRes, recRes, optRes] = await Promise.all([
-        api.get("/portal/hod/lab-schedules"),
-        api.get("/portal/hod/lab-schedules/recurring").catch(() => ({ data: { data: [] } })),
+      const [optRes, schedRes, recRes] = await Promise.all([
         api.get("/portal/hod/lab-schedules/options"),
+        api.get("/portal/hod/lab-schedules").catch(() => ({ data: { data: [] } })),
+        api.get("/portal/hod/lab-schedules/recurring").catch(() => ({ data: { data: [] } })),
       ]);
       setSchedules(schedRes.data?.data || []);
       setRecurringList(recRes.data?.data || []);
