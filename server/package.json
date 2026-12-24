@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "prisma generate --schema=prisma/student-master.schema.prisma && tsc && tsc-alias -p tsconfig.json && node scripts/write-build-info.js",
-    "start": "npx prisma db push --skip-generate --schema=prisma/schema.prisma && node dist/index.js",
+    "start": "node dist/index.js",
     "prisma:generate": "prisma generate && prisma generate --schema=prisma/student-master.schema.prisma",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
