@@ -193,6 +193,7 @@ const ADMIN_NAV: NavGroup[] = [
     title: "Community & Reports",
     items: [
       { label: "Discussions", href: "/discussions", icon: MessageSquare },
+      { label: "Leaderboard", href: "/admin/leaderboard", icon: BarChart3 },
       { label: "Moderation", href: "/admin/moderation", icon: ShieldCheck },
       { label: "Reports", href: "/admin/reports", icon: FileSpreadsheet },
       { label: "Notifications", href: "/notifications", icon: Bell },

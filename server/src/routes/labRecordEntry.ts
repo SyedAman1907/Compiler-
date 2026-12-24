@@ -34,7 +34,7 @@ router.post(
   "/entries/:entryId/review",
   authenticate,
   requireAuth,
-  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  authorize("FACULTY"),
   reviewEntryHandler
 );
 
@@ -43,7 +43,7 @@ router.post(
   "/entries/:entryId/lock",
   authenticate,
   requireAuth,
-  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  authorize("FACULTY"),
   lockEntryHandler
 );
 

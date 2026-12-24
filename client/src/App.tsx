@@ -345,6 +345,7 @@ const router = createBrowserRouter([
               { path: "/admin/battles", element: <AdminBattleManagementPage /> },
               { path: "/admin/battles/questions", element: <AdminBattleQuestionBankPage /> },
               { path: "/admin/moderation", element: <DiscussionFeed /> },
+              { path: "/admin/leaderboard", element: <UnifiedLeaderboardPage defaultTab="overall" /> },
               { path: "/admin/reports", element: <HodReportsPage /> },
               { path: "/admin/audit-logs", element: <HodAuditLogsPage /> },
               { path: "/admin/settings", element: <AdminSettings /> },

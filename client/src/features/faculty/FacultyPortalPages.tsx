@@ -45,40 +45,47 @@ export function FacultyDashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-bold tracking-tight">
-            Faculty Workspace — {faculty.fullName}
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            {faculty.employeeId} • {faculty.department} • {faculty.email}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline" size="sm">
-            <Link to="/faculty/question-bank">Create / Publish Program</Link>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <Link to="/faculty/lab-sessions">Start Lab Session</Link>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <Link to="/faculty/submissions">Review Submissions</Link>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <Link to="/faculty/attendance">View Attendance</Link>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <Link to="/faculty/reports">Download Reports</Link>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <Link to="/faculty/violations">Review Violations</Link>
-          </Button>
-          <Button asChild variant="orange" size="sm">
-            <Link to="/faculty/students">
-              <Users className="h-3.5 w-3.5 mr-1.5" />
-              My Students
-            </Link>
-          </Button>
+      <div className="relative overflow-hidden rounded-xl border border-[#064E3B]/25 bg-[#063D32] text-white shadow-sm min-h-[112px]">
+        <picture className="pointer-events-none absolute inset-0">
+          <source srcSet="/assets/campus/campus-4.webp" type="image/webp" />
+          <img
+            src="/assets/campus/campus-4.jpg"
+            alt="RGMCET Campus"
+            loading="eager"
+            decoding="async"
+            className="h-full w-full object-cover object-center"
+          />
+        </picture>
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#063D32]/95 via-[#063D32]/75 via-55% to-transparent" />
+        <div className="relative z-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-5 py-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-200">
+              RGMCET • Dept. of CSE • Faculty Portal
+            </p>
+            <h1 className="text-xl font-bold tracking-tight text-white drop-shadow-sm">
+              Faculty Workspace — {faculty.fullName}
+            </h1>
+            <p className="text-xs text-emerald-50 mt-0.5 drop-shadow-sm">
+              {faculty.employeeId} • {faculty.department} • {faculty.email}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="secondary" size="sm" className="bg-white/95 text-[#063D32] hover:bg-white">
+              <Link to="/faculty/question-bank">Create / Publish Program</Link>
+            </Button>
+            <Button asChild variant="secondary" size="sm" className="bg-white/95 text-[#063D32] hover:bg-white">
+              <Link to="/faculty/submissions">Review Submissions</Link>
+            </Button>
+            <Button asChild variant="secondary" size="sm" className="bg-white/95 text-[#063D32] hover:bg-white">
+              <Link to="/faculty/reports">Download Reports</Link>
+            </Button>
+            <Button asChild variant="orange" size="sm">
+              <Link to="/faculty/students">
+                <Users className="h-3.5 w-3.5 mr-1.5" />
+                My Students
+              </Link>
+            </Button>
+          </div>
         </div>
       </div>
 

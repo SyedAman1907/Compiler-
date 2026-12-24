@@ -122,8 +122,8 @@ router.get("/lab-records/:recordId/download", authorize("STUDENT", "FACULTY", "A
 router.get("/lab-records/:recordId/certificate", authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"), downloadLabRecordCertificateHandler);
 router.post("/lab-records/:recordId/retry", authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"), retryLabRecordPdfHandler);
 router.get("/faculty/lab-records", authorize("FACULTY"), facultyLabRecordsHandler);
-router.post("/lab-records/:recordId/approve", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), approveLabRecordHandler);
-router.post("/lab-records/:recordId/request-corrections", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), requestCorrectionsLabRecordHandler);
+router.post("/lab-records/:recordId/approve", authorize("FACULTY"), approveLabRecordHandler);
+router.post("/lab-records/:recordId/request-corrections", authorize("FACULTY"), requestCorrectionsLabRecordHandler);
 router.get("/hod/lab-records", authorize("ADMIN", "SUPER_ADMIN"), hodLabRecordsHandler);
 router.post("/lab-records/bulk-zip", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), bulkZipLabRecordsHandler);
 router.get("/lab-records/:recordId/verify", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), verifyLabRecordHandler);

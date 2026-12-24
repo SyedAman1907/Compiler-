@@ -962,6 +962,7 @@ export async function updateOverallWeightConfig(
 export interface UnifiedStudentRaw {
   registrationNumber: string;
   studentName: string;
+  year: number;
   section: string;
   group: string;
   leetcodeUsername: string | null;
@@ -974,8 +975,10 @@ export interface UnifiedStudentRaw {
   leetcodeWeightedRaw: number;
   contestPoints: number;
   contestsParticipated: number;
+  battleWins: number;
   approvedContributions: number;
   communityPoints: number;
+  academicSolved: number;
 }
 
 export function computeUnifiedLeaderboardRows(
@@ -1044,14 +1047,14 @@ export async function getUnifiedLeaderboard(params: {
   const safePage = Math.max(1, params.page || 1);
   const safeLimit = Math.max(1, Math.min(100, params.limit || 25));
 
-  const snapshot = await cacheAside("leaderboard:unified:snapshot", 60, async () => {
-    const [weights, scoringCfg, masterStudents, users, profiles, contestParts, approvedQs, ledgerSums] =
+  const snapshot = await cacheAside("leaderboard:unified:snapshot:v2", 60, async () => {
+    const [weights, scoringCfg, masterStudents, users, profiles, contestParts, approvedQs, ledgerSums, battleWinsByUser, solvedByUser] =
       await Promise.all([
         getOverallWeightConfig(),
         getLeetCodeScoringConfig(),
         prisma.studentMaster.findMany({
           where: { isActive: true },
-          select: { registrationNumber: true, fullName: true, section: true, group: true },
+          select: { registrationNumber: true, fullName: true, year: true, section: true, group: true },
           orderBy: { registrationNumber: "asc" },
         }),
         prisma.user.findMany({
@@ -1098,6 +1101,15 @@ export async function getUnifiedLeaderboard(params: {
           by: ["userId"],
           _sum: { points: true },
         }),
+        prisma.codingBattle.groupBy({
+          by: ["winnerId"],
+          where: { winnerId: { not: null }, status: "COMPLETED" },
+          _count: { _all: true },
+        }),
+        prisma.solvedProblem.groupBy({
+          by: ["studentId"],
+          _count: { _all: true },
+        }),
       ]);
 
     const userByReg = new Map<string, (typeof users)[0]>();
@@ -1127,6 +1139,8 @@ export async function getUnifiedLeaderboard(params: {
 
     const approvedByUser = new Map(approvedQs.map((q) => [q.createdBy!, q._count._all]));
     const ledgerByUser = new Map(ledgerSums.map((l) => [l.userId, l._sum.points || 0]));
+    const battleWinsMap = new Map(battleWinsByUser.map((b) => [b.winnerId!, b._count._all]));
+    const solvedMap = new Map(solvedByUser.map((s) => [s.studentId, s._count._all]));
 
     const rawRows: UnifiedStudentRaw[] = [];
     let lastSyncedAt: string | null = null;
@@ -1139,6 +1153,8 @@ export async function getUnifiedLeaderboard(params: {
       const contest = contestByReg.get(norm) || { points: 0, count: 0 };
       const approvedCount = u ? approvedByUser.get(u.id) || 0 : 0;
       const commPts = u ? ledgerByUser.get(u.id) || 0 : 0;
+      const battleWins = u ? battleWinsMap.get(u.id) || 0 : 0;
+      const academicSolved = u ? solvedMap.get(u.id) || 0 : 0;
 
       const easy = prof?.easySolved || 0;
       const med = prof?.mediumSolved || 0;
@@ -1158,6 +1174,7 @@ export async function getUnifiedLeaderboard(params: {
       rawRows.push({
         registrationNumber: ms.registrationNumber,
         studentName: ms.fullName || u?.fullName || ms.registrationNumber,
+        year: ms.year || 3,
         section: ms.section || "-",
         group: ms.group || "A",
         leetcodeUsername: prof?.leetcodeUsername || null,
@@ -1170,8 +1187,10 @@ export async function getUnifiedLeaderboard(params: {
         leetcodeWeightedRaw: lcRaw,
         contestPoints: contest.points,
         contestsParticipated: contest.count,
+        battleWins,
         approvedContributions: approvedCount,
         communityPoints: commPts,
+        academicSolved,
       });
     }
 
@@ -1254,18 +1273,35 @@ export async function getUnifiedLeaderboard(params: {
     filtered = [...filtered].sort(
       (a, b) => b.communityPoints - a.communityPoints || (a.rank ?? 999999) - (b.rank ?? 999999)
     );
+  } else if (params.sortBy === "battles") {
+    filtered = [...filtered].sort(
+      (a, b) => b.battleWins - a.battleWins || (a.rank ?? 999999) - (b.rank ?? 999999)
+    );
+  } else if (params.sortBy === "academic" && !isStudentViewer) {
+    filtered = [...filtered].sort(
+      (a, b) => b.academicSolved - a.academicSolved || (a.rank ?? 999999) - (b.rank ?? 999999)
+    );
   }
 
   const total = filtered.length;
   const start = (safePage - 1) * safeLimit;
-  const rows = filtered.slice(start, start + safeLimit);
+  const rows = filtered.slice(start, start + safeLimit).map((r) => {
+    if (isStudentViewer) {
+      const { academicSolved: _omit, ...publicRow } = r;
+      return publicRow;
+    }
+    return r;
+  });
 
   const summary = {
     totalEligibleStudents: ranked.length,
     rankedStudentsCount: rankedCount,
     linkedLeetCodeCount: ranked.filter((r) => r.leetcodeStatus === "LINKED").length,
+    pendingSyncCount: ranked.filter((r) => r.leetcodeStatus === "LINKED" && !r.lastSyncedAt).length,
+    failedSyncCount: ranked.filter((r) => r.leetcodeStatus === "FAILED").length,
     totalLeetCodeSolved: ranked.reduce((acc, r) => acc + r.leetcodeTotal, 0),
     totalContestPoints: ranked.reduce((acc, r) => acc + r.contestPoints, 0),
+    totalBattleWins: ranked.reduce((acc, r) => acc + r.battleWins, 0),
     totalCommunityPoints: ranked.reduce((acc, r) => acc + r.communityPoints, 0),
   };
 
