@@ -32,6 +32,7 @@ import { toast } from "@/components/ui/sonner";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { useCompilerStatus } from "./compiler/useCompilerStatus";
+import { WorkspaceNotificationBell } from "./compiler/WorkspaceNotificationBell";
 import { getSocket } from "@/services/socket";
 
 const CodeEditorPane = lazy(() =>
@@ -1110,6 +1111,10 @@ export function CompilerWorkspacePage() {
           >
             {themeMode === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
           </button>
+          <WorkspaceNotificationBell
+            blockNavigation={true}
+            buttonStyle={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+          />
           <button
             type="button"
             onClick={() => setSettingsOpen((o) => !o)}
@@ -1574,7 +1579,10 @@ export function CompilerWorkspacePage() {
       {/* Blocking Mandatory Fullscreen Overlay */}
       {!isBrowserFullscreen && !isSuspended && !leaseConflict && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 text-center shadow-2xl space-y-4">
+          <div className="relative w-full max-w-md rounded-2xl border border-border bg-card p-6 text-center shadow-2xl space-y-4">
+            <div className="absolute right-4 top-4 z-50">
+              <WorkspaceNotificationBell blockNavigation={true} />
+            </div>
             <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-[#064E3B]">
               <Maximize className="h-6 w-6" />
             </div>
