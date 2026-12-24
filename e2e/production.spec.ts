@@ -33,26 +33,33 @@ test.describe("RGMCSE Compiler Production E2E", () => {
     const compilerLoadMs = Date.now() - t0;
     console.log("Measured /student/compiler UI ready:", compilerLoadMs + "ms");
 
-    // Verify sidebar navigation is visible & compiler opens in normal window (no automatic fullscreen)
-    await expect(page.locator("aside").first()).toBeVisible();
-    const isFs = await page.evaluate(() => Boolean(document.fullscreenElement));
-    expect(isFs).toBe(false);
-    await expect(page.getByRole("button", { name: /Start New Practice Session/i })).toHaveCount(0);
+    // Verify Run is strictly disabled outside mandatory fullscreen and Enter Fullscreen prompt appears
+    const isFsBefore = await page.evaluate(() => Boolean(document.fullscreenElement));
+    expect(isFsBefore).toBe(false);
+    const runBtn = page.getByRole("button", { name: /^Run$/i });
+    await expect(runBtn).toBeDisabled();
+    const enterFsBtn = page.getByRole("button", { name: /Enter Fullscreen|Re-enter Fullscreen/i }).first();
+    await expect(enterFsBtn).toBeVisible();
 
-    // Language switching isolation check
+    // Enter mandatory fullscreen via user click -> Run becomes enabled & sidebar hides
+    await enterFsBtn.click();
+    await expect.poll(async () => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+    await expect(runBtn).toBeEnabled();
+
+    // Language switching isolation check inside fullscreen
     const langSelect = page.getByLabel("Programming language");
     await langSelect.selectOption("C");
-    const runBtn = page.getByRole("button", { name: /^Run$/i });
-    await expect(runBtn).toBeVisible();
-
-    // Switch to Python 3 and verify no C code leaked
     await langSelect.selectOption("PYTHON");
     const pageText = await page.locator("body").innerText();
     expect(pageText).not.toContain("Session locked");
 
+    // Exit fullscreen -> Run immediately disabled again
+    await page.evaluate(() => document.exitFullscreen?.().catch(() => {}));
+    await expect.poll(async () => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+    await expect(runBtn).toBeDisabled();
+
     // Anti-cheating check: verify internal navigation & language switching did NOT trigger violations
-    await page.getByRole("link", { name: /My Laboratories/i }).first().click();
-    await page.waitForURL(/\/student\/labs/, { timeout: 15_000 });
+    await page.goto("/student/labs");
     await expect(page.getByText(/Machine Learning|Cryptography/i).first()).toBeVisible();
     await page.goto("/student/practice");
     await expect(page.getByText(/Practice/i).first()).toBeVisible();

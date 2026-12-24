@@ -208,13 +208,20 @@ export function CompilerWorkspacePage() {
     fullscreenEnteredRef.current = false;
   }, []);
 
-  // Track fullscreen changes
+  // Track fullscreen changes & safely stop active interactive execution on exit
   useEffect(() => {
     const onFullscreenChange = () => {
-      setIsBrowserFullscreen(Boolean(document.fullscreenElement));
+      const inFs = Boolean(document.fullscreenElement);
+      setIsBrowserFullscreen(inFs);
+      if (!inFs && interactiveIdRef.current) {
+        const sid = interactiveIdRef.current;
+        interactiveIdRef.current = null;
+        void api.post(`/compiler/interactive/${sid}/stop`).catch(() => {});
+        setRunning(false);
+        setExecState("Paused (Fullscreen Exited)");
+      }
     };
     const onFullscreenError = () => {
-      // Not a violation — student must click Enter Fullscreen button
       setIsBrowserFullscreen(false);
     };
     document.addEventListener("fullscreenchange", onFullscreenChange);
@@ -278,12 +285,14 @@ export function CompilerWorkspacePage() {
     maxViolations,
     isSuspended,
     violationBanner,
+    leaseConflict,
   } = useAssessmentGuard({
     policy,
     code,
     language,
     problemId,
     isExecuting: running || submitting,
+    requireFullscreenViolation: Boolean(policy?.antiCheatingEnabled),
   });
 
   useEffect(() => {
@@ -439,15 +448,22 @@ export function CompilerWorkspacePage() {
   }, []);
 
   const handleRun = useCallback(async (overrideStdin?: string) => {
-    // Mandatory fullscreen enforcement
-    if (!isBrowserFullscreen) {
-      await enterFullscreen();
-      if (!document.fullscreenElement) {
-        toast.warning("Browser fullscreen is required to run code in this session.");
-        return;
-      }
+    // Strict mandatory fullscreen enforcement using authoritative document.fullscreenElement
+    if (!document.fullscreenElement) {
+      toast.warning("Enter fullscreen mode to run code.");
+      return;
     }
-    if (runInFlightRef.current || running || submitting || isSuspended || !compilerStatus.canExecute) return;
+    if (
+      runInFlightRef.current ||
+      running ||
+      submitting ||
+      isSuspended ||
+      leaseConflict ||
+      violationCount >= maxViolations ||
+      !compilerStatus.canExecute
+    ) {
+      return;
+    }
     if (!compilerStatus.interactiveSupported && typeof overrideStdin !== "string") {
       setBatchInputModalOpen(true);
       return;
@@ -771,15 +787,20 @@ export function CompilerWorkspacePage() {
       await handleRun();
       return;
     }
-    // Mandatory fullscreen enforcement
-    if (!isBrowserFullscreen) {
-      await enterFullscreen();
-      if (!document.fullscreenElement) {
-        toast.warning("Browser fullscreen is required to submit code in this session.");
-        return;
-      }
+    // Strict mandatory fullscreen enforcement
+    if (!document.fullscreenElement) {
+      toast.warning("Enter fullscreen mode to submit code.");
+      return;
     }
-    if (running || submitting || !compilerStatus.canExecute) return;
+    if (
+      running ||
+      submitting ||
+      leaseConflict ||
+      violationCount >= maxViolations ||
+      !compilerStatus.canExecute
+    ) {
+      return;
+    }
     const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
     setSubmitting(true);
     setConsoleCollapsed(false);
@@ -1021,7 +1042,7 @@ export function CompilerWorkspacePage() {
           <button
             type="button"
             onClick={() => void handleRun()}
-            disabled={!compilerStatus.canExecute || running || submitting || isSuspended}
+            disabled={!compilerStatus.canExecute || !isBrowserFullscreen || running || submitting || isSuspended || leaseConflict || violationCount >= maxViolations}
             className="inline-flex items-center gap-1 rounded bg-[#FF6D24] px-3 py-1 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
             title="Run Interactive Console (Ctrl+Enter)"
           >
@@ -1057,7 +1078,7 @@ export function CompilerWorkspacePage() {
             <button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={!compilerStatus.canExecute || running || submitting || isSuspended}
+              disabled={!compilerStatus.canExecute || !isBrowserFullscreen || running || submitting || isSuspended || leaseConflict || violationCount >= maxViolations}
               className="inline-flex items-center gap-1 rounded px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
               style={{ backgroundColor: palette.success }}
             >
@@ -1517,35 +1538,62 @@ export function CompilerWorkspacePage() {
         </div>
       </div>
 
+      {/* Blocking Mandatory Fullscreen Overlay */}
+      {!isBrowserFullscreen && !isSuspended && !leaseConflict && (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 text-center shadow-2xl space-y-4">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-[#064E3B]">
+              <Maximize className="h-6 w-6" />
+            </div>
+            <h2 className="text-lg font-bold text-foreground">
+              {violationCount > 0 ? "Re-enter Fullscreen Required" : "Mandatory Fullscreen Mode"}
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              {violationCount > 0
+                ? `Fullscreen was exited (${violationCount}/${maxViolations} violations). Your code is preserved. Re-enter fullscreen to resume Run and Submit.`
+                : "Run and Submit are enabled only inside active browser fullscreen mode. Your code is preserved."}
+            </p>
+            <button
+              type="button"
+              onClick={() => void enterFullscreen()}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-[#F58220] px-4 py-2.5 text-sm font-semibold text-white hover:opacity-90"
+            >
+              <Maximize className="h-4 w-4" />
+              {violationCount > 0 ? "Re-enter Fullscreen" : "Enter Fullscreen"}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Bottom Status Strip */}
-      {(isSuspended || violationCount > 0 || policy?.lastViolation?.reviewStatus === "DISMISSED") && (
+      {(policy?.compilerAccessStatus === "SUSPENDED" || isSuspended || violationCount > 0) && (
         <div
           className="border-t px-4 py-3 text-xs space-y-1.5"
           style={{
-            borderColor: policy?.lastViolation?.reviewStatus === "DISMISSED" && !isSuspended ? palette.success : palette.error,
+            borderColor: palette.error,
             backgroundColor: palette.surface,
             color: palette.text,
           }}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-bold text-sm flex items-center gap-2" style={{ color: policy?.lastViolation?.reviewStatus === "DISMISSED" && !isSuspended ? palette.success : palette.error }}>
+            <div className="font-bold text-sm flex items-center gap-2" style={{ color: palette.error }}>
               <ShieldAlert className="h-4 w-4 shrink-0" />
               {policy?.compilerAccessStatus === "SUSPENDED"
                 ? "COMPILER ACCESS SUSPENDED"
-                : policy?.lastViolation?.reviewStatus === "DISMISSED" && !isSuspended
-                ? "VIOLATION DENIED"
-                : "ANTI-CHEATING VIOLATION DETECTED"}
+                : isSuspended || policy?.compilerAccessStatus === "REVIEW_LOCKED"
+                ? "COMPILER LOCKED — PENDING FACULTY REVIEW"
+                : `ANTI-CHEATING WARNING (${violationCount}/${maxViolations})`}
             </div>
             <span className="font-mono font-semibold">
-              Violations: {violationCount}/{maxViolations} • Status: {policy?.compilerAccessStatus || (isSuspended ? "REVIEW_LOCKED" : "ACTIVE")}
+              Violations: {violationCount}/{maxViolations} • Status: {policy?.compilerAccessStatus === "SUSPENDED" ? "SUSPENDED" : isSuspended ? "REVIEW_LOCKED" : "WARNING"}
             </span>
           </div>
           <p className="text-xs">
             {policy?.compilerAccessStatus === "SUSPENDED"
-              ? "Your violation has been approved. Compiler access will automatically resume after 24 hours."
-              : policy?.lastViolation?.reviewStatus === "DISMISSED" && !isSuspended
-              ? "Your compiler access has been restored. You can continue coding."
-              : "Your compiler access is temporarily locked while your violation is being reviewed. Your latest code has been saved."}
+              ? "Your violation has been approved by faculty. Compiler access will automatically resume after 24 hours."
+              : isSuspended || policy?.compilerAccessStatus === "REVIEW_LOCKED"
+              ? "Your compiler access is temporarily locked while your violation is being reviewed by your assigned faculty. Your latest code has been saved."
+              : violationBanner || "Stay in fullscreen and avoid switching tabs. Reaching 3 violations locks execution."}
           </p>
           <div className="flex flex-wrap gap-4 text-[11px]" style={{ color: palette.muted }}>
             {policy?.lastViolation?.type && <span>Type: {policy.lastViolation.type}</span>}

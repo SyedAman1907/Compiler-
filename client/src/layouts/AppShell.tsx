@@ -436,7 +436,22 @@ export function AppShell() {
       ? "/faculty/dashboard"
       : "/student/profile";
 
-  if (isProtectedBattleActive) {
+  const isCompilerRoute =
+    location.pathname === "/student/compiler" ||
+    /^\/problems\/[^/]+\/compiler$/.test(location.pathname) ||
+    /^\/contests\/[^/]+\/compiler$/.test(location.pathname);
+
+  const [inFullscreen, setInFullscreen] = useState<boolean>(() =>
+    typeof document !== "undefined" ? Boolean(document.fullscreenElement) : false
+  );
+
+  useEffect(() => {
+    const sync = () => setInFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", sync);
+    return () => document.removeEventListener("fullscreenchange", sync);
+  }, []);
+
+  if (isProtectedBattleActive || (isCompilerRoute && inFullscreen)) {
     return (
       <div className="h-screen w-screen overflow-hidden bg-background text-foreground">
         <ErrorBoundary>

@@ -125,15 +125,17 @@ export function useAssessmentGuard({
         const d = res.data?.data;
         if (d) {
           setViolationCount(d.violationCount);
-          const maxV = d.maxViolations || policy.maxViolations || 1;
+          const maxV = d.maxViolations || policy.maxViolations || 3;
           if (d.isSuspended) {
             setIsSuspended(true);
             setViolationBanner(
-              `ANTI-CHEATING VIOLATION DETECTED (${d.violationCount}/${maxV}) — Temporarily locked pending faculty/HOD review.`
+              `ANTI-CHEATING VIOLATION DETECTED (${d.violationCount}/${maxV}) — Temporarily locked pending assigned faculty review.`
             );
           } else {
             setViolationBanner(
-              `Warning ${d.violationCount}/${maxV} — External tab switching detected.`
+              d.violationCount >= maxV - 1
+                ? `FINAL WARNING (${d.violationCount}/${maxV}) — Next violation will temporarily lock execution.`
+                : `Warning ${d.violationCount}/${maxV} — Stay in fullscreen and do not switch tabs.`
             );
           }
         }
@@ -210,8 +212,17 @@ export function useAssessmentGuard({
         wasFullscreenRef.current = true;
       } else if (wasFullscreenRef.current) {
         wasFullscreenRef.current = false;
-        void reportViolation("FULLSCREEN_EXIT", "Exited mandatory battle fullscreen");
+        void reportViolation("FULLSCREEN_EXIT", "Exited mandatory fullscreen");
       }
+    };
+
+    const onWindowBlur = () => {
+      if (completedRef.current) return;
+      window.setTimeout(() => {
+        if (!document.hasFocus() && !completedRef.current) {
+          void reportViolation("WINDOW_BLUR", "External window focus loss detected");
+        }
+      }, 250);
     };
 
     if (requireFullscreenViolation && document.fullscreenElement) {
@@ -229,6 +240,7 @@ export function useAssessmentGuard({
 
     document.addEventListener("visibilitychange", onVisibility);
     document.addEventListener("fullscreenchange", onFullscreenChange);
+    window.addEventListener("blur", onWindowBlur);
     window.addEventListener("pagehide", onPageHide);
     document.addEventListener("copy", onClipboard);
     document.addEventListener("paste", onClipboard);
@@ -237,6 +249,7 @@ export function useAssessmentGuard({
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("fullscreenchange", onFullscreenChange);
+      window.removeEventListener("blur", onWindowBlur);
       window.removeEventListener("pagehide", onPageHide);
       document.removeEventListener("copy", onClipboard);
       document.removeEventListener("paste", onClipboard);
@@ -246,7 +259,7 @@ export function useAssessmentGuard({
 
   return {
     violationCount,
-    maxViolations: policy?.maxViolations || 1,
+    maxViolations: policy?.maxViolations || 3,
     isSuspended,
     violationBanner,
     leaseConflict,

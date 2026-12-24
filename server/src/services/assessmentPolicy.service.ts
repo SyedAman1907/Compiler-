@@ -519,22 +519,26 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       where: { userId: user.id },
       select: { id: true },
     });
-    const vCount = studentProfile
-      ? await prisma.violation.count({
-          where: {
-            studentId: studentProfile.id,
-            attemptId: sessionId,
-            reviewStatus: { not: "DISMISSED" },
-            createdAt: { gte: effectiveStart },
-          },
-        })
-      : await prisma.auditLog.count({
-          where: {
-            actorId: user.id,
-            action: "PRACTICE_VIOLATION",
-            createdAt: { gte: effectiveStart },
-          },
-        });
+    const [auditViolCount, formalViolCount] = await Promise.all([
+      prisma.auditLog.count({
+        where: {
+          actorId: user.id,
+          action: "PRACTICE_VIOLATION",
+          createdAt: { gte: effectiveStart },
+        },
+      }),
+      studentProfile
+        ? prisma.violation.count({
+            where: {
+              studentId: studentProfile.id,
+              attemptId: sessionId,
+              reviewStatus: { not: "DISMISSED" },
+              createdAt: { gte: effectiveStart },
+            },
+          })
+        : Promise.resolve(0),
+    ]);
+    const vCount = Math.max(auditViolCount, formalViolCount);
     const maxV = thresholds.maxLabViolations;
     const [suspSetting, latestViolation] = await Promise.all([
       prisma.platformSettings.findUnique({ where: { key: `suspension:${user.id}` } }).catch(() => null),
@@ -1129,6 +1133,16 @@ export async function reviewViolationRecord(
         await tx.battleParticipant.updateMany({
           where: { id: v.attemptId },
           data: { isSuspended: false, violationCount: 0, suspensionReason: null, suspensionAt: null },
+        });
+      } else if (studentUserId) {
+        await tx.auditLog.create({
+          data: {
+            actorId,
+            action: "PRACTICE_SESSION_REACTIVATED",
+            resource: "PracticeSession",
+            resourceId: v.attemptId || `practice-${studentUserId}`,
+            details: { reason, violationId },
+          },
         });
       }
     }

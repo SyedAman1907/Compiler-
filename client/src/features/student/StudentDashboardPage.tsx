@@ -88,7 +88,12 @@ export function StudentDashboardPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Button asChild variant="secondary" size="sm" className="bg-white/95 text-[#063D32] hover:bg-white shadow-sm">
-              <Link to="/student/compiler">
+              <Link
+                to="/student/compiler"
+                onClick={() => {
+                  try { void document.documentElement.requestFullscreen?.(); } catch {}
+                }}
+              >
                 <Terminal className="h-3.5 w-3.5 mr-1.5" />
                 Open Compiler
               </Link>
@@ -172,7 +177,14 @@ export function StudentDashboardPage() {
               </p>
             </div>
             <Button asChild variant="orange" size="sm">
-              <Link to="/student/compiler">Continue Coding →</Link>
+              <Link
+                to="/student/compiler"
+                onClick={() => {
+                  try { void document.documentElement.requestFullscreen?.(); } catch {}
+                }}
+              >
+                Continue Coding →
+              </Link>
             </Button>
           </div>
         );
