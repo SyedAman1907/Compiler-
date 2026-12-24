@@ -510,7 +510,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       orderBy: { createdAt: "desc" },
       select: { createdAt: true },
     });
-    const effectiveStart =
+    let effectiveStart =
       latestReactivated && latestReactivated.createdAt > windowStart
         ? latestReactivated.createdAt
         : windowStart;
@@ -519,6 +519,25 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       where: { userId: user.id },
       select: { id: true },
     });
+    const [suspSetting, latestViolation] = await Promise.all([
+      prisma.platformSettings.findUnique({ where: { key: `suspension:${user.id}` } }).catch(() => null),
+      studentProfile
+        ? prisma.violation.findFirst({
+            where: { studentId: studentProfile.id, attemptId: sessionId },
+            orderBy: { createdAt: "desc" },
+            select: { type: true, createdAt: true, reviewStatus: true, reviewNotes: true, reviewedAt: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (
+      latestViolation?.reviewStatus === "DISMISSED" &&
+      latestViolation.reviewedAt &&
+      latestViolation.reviewedAt > effectiveStart
+    ) {
+      effectiveStart = latestViolation.reviewedAt;
+    }
+
     const [auditViolCount, formalViolCount] = await Promise.all([
       prisma.auditLog.count({
         where: {
@@ -538,18 +557,8 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
           })
         : Promise.resolve(0),
     ]);
-    const vCount = Math.max(auditViolCount, formalViolCount);
     const maxV = thresholds.maxLabViolations;
-    const [suspSetting, latestViolation] = await Promise.all([
-      prisma.platformSettings.findUnique({ where: { key: `suspension:${user.id}` } }).catch(() => null),
-      studentProfile
-        ? prisma.violation.findFirst({
-            where: { studentId: studentProfile.id, attemptId: sessionId },
-            orderBy: { createdAt: "desc" },
-            select: { type: true, createdAt: true, reviewStatus: true, reviewNotes: true, reviewedAt: true },
-          })
-        : Promise.resolve(null),
-    ]);
+    const vCount = Math.min(maxV, Math.max(auditViolCount, formalViolCount));
 
     const suspVal = (suspSetting?.value as Record<string, any> | null) || null;
     let compilerAccessStatus: "ACTIVE" | "REVIEW_LOCKED" | "SUSPENDED" | "ACTIVE_AFTER_EXPIRY" = "ACTIVE";
@@ -829,6 +838,15 @@ export async function recordAssessmentViolation(
   ]);
   if (!policy.antiCheatingEnabled || !policy.sessionId) {
     throw new ApiError("Violation tracking is disabled in unrestricted practice mode", 400);
+  }
+  if (policy.isSuspended || policy.violationCount >= policy.maxViolations) {
+    return {
+      deduplicated: true,
+      violationCount: policy.maxViolations,
+      maxViolations: policy.maxViolations,
+      isSuspended: true,
+      action: "SUSPENDED",
+    };
   }
 
   // Deduplicate rapid browser visibility + blur + fullscreen events within grace window
