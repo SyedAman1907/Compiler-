@@ -419,31 +419,10 @@ export async function previewFacultyAllocationMapping(params: {
         officialDepartment: official.department,
         officialYear: official.year,
         officialSemester: official.semester,
-        officialSection: official.section,
-        officialGroup: official.group,
+        officialSection: params.section || official.section,
+        officialGroup: params.group || official.group,
         status: "academic_mismatch",
         reason: `Student enrolled in Year ${official.year} Sem ${official.semester}, expected Year ${params.year} Sem ${params.semester}`,
-      });
-      return;
-    }
-
-    const reqSection = String(params.section || "").trim().toUpperCase();
-    const reqGroup = String(params.group || "").trim().toUpperCase();
-    const offSection = String(official.section || "").trim().toUpperCase();
-    const offGroup = String(official.group || "").trim().toUpperCase();
-    if ((reqSection && offSection && offSection !== reqSection) || (reqGroup && offGroup && offGroup !== reqGroup)) {
-      rows.push({
-        rowNumber: idx + 1,
-        registrationNumber: reg,
-        uploadedName: item.name,
-        officialName: official.fullName,
-        officialDepartment: official.department,
-        officialYear: official.year,
-        officialSemester: official.semester,
-        officialSection: official.section,
-        officialGroup: official.group,
-        status: "academic_mismatch",
-        reason: `Section/Group conflict: student is in Section ${offSection || "N/A"} Group ${offGroup || "N/A"}, selected Section ${reqSection || "N/A"} Group ${reqGroup || "N/A"}`,
       });
       return;
     }
@@ -492,8 +471,8 @@ export async function previewFacultyAllocationMapping(params: {
       officialDepartment: official.department,
       officialYear: official.year,
       officialSemester: official.semester,
-      officialSection: official.section,
-      officialGroup: official.group,
+      officialSection: params.section ? params.section.toUpperCase() : official.section,
+      officialGroup: params.group ? params.group.toUpperCase() : official.group,
       status: "valid",
       reason: null,
     });
