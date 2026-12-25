@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Upload,
+  UserPlus,
   Users,
 } from "lucide-react";
 import {
@@ -31,6 +32,7 @@ import { EmptyState, ErrorState } from "@/components/feedback/States";
 import { DataTable, type Column } from "@/components/tables/DataTable";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { SearchField } from "@/components/ui/search-field";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Progress } from "@/components/ui/progress";
@@ -259,6 +261,63 @@ export function HodStudentsPage() {
     type: "toggle" | "revoke";
     student: any;
   } | null>(null);
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [newStu, setNewStu] = useState({
+    registrationNumber: "",
+    fullName: "",
+    dateOfBirth: "",
+    academicYear: "2026-2027",
+    year: 3,
+    semester: 2,
+    department: "CSE",
+    subjectCode: "ML",
+    facultyId: "",
+    section: "A1",
+    group: "A",
+    email: "",
+    mobileNumber: "",
+  });
+
+  const { data: facultyListData } = useQuery({
+    queryKey: ["hod-faculty-credentials-for-add"],
+    queryFn: async () => {
+      const res = await api.get("/portal/hod/faculty-credentials");
+      return res.data?.data || [];
+    },
+    enabled: addModalOpen,
+  });
+
+  const createStudentMutation = useMutation({
+    mutationFn: async () => {
+      const res = await api.post("/portal/allocations/confirm", {
+        registrationNumbers: [],
+        newStudents: [
+          {
+            registrationNumber: newStu.registrationNumber.trim().toUpperCase(),
+            fullName: newStu.fullName.trim(),
+            dateOfBirth: newStu.dateOfBirth.trim(),
+            email: newStu.email.trim() || undefined,
+            mobileNumber: newStu.mobileNumber.trim() || undefined,
+          },
+        ],
+        academicYear: newStu.academicYear,
+        year: newStu.year,
+        semester: newStu.semester,
+        subjectCode: newStu.subjectCode,
+        section: newStu.section,
+        group: newStu.group,
+        facultyId: newStu.facultyId || undefined,
+      });
+      return res.data?.data;
+    },
+    onSuccess: () => {
+      toast.success("Student created and allocated successfully");
+      setAddModalOpen(false);
+      setNewStu((prev) => ({ ...prev, registrationNumber: "", fullName: "", dateOfBirth: "", email: "", mobileNumber: "" }));
+      queryClient.invalidateQueries({ queryKey: ["hod-students"] });
+    },
+    onError: (err: any) => toast.error(err?.response?.data?.error || "Failed to add student"),
+  });
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["hod-students", page, search, group, statusFilter],
@@ -390,13 +449,132 @@ export function HodStudentsPage() {
             Official student master records (DOB values are never exposed in plaintext)
           </p>
         </div>
-        <Button asChild variant="orange" size="sm">
-          <Link to="/admin/credential-import">
-            <Upload className="h-3.5 w-3.5 mr-1.5" />
-            Import DOB Excel
-          </Link>
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" size="sm" onClick={() => setAddModalOpen(true)}>
+            <UserPlus className="h-3.5 w-3.5 mr-1.5" />
+            Add Student
+          </Button>
+          <Button asChild variant="orange" size="sm">
+            <Link to="/admin/credential-import">
+              <Upload className="h-3.5 w-3.5 mr-1.5" />
+              Import DOB Excel
+            </Link>
+          </Button>
+        </div>
       </div>
+
+      {addModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-lg rounded-xl border border-border bg-card p-5 space-y-3 shadow-lg text-xs">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold">Add Student &amp; Laboratory Allocation</h2>
+              <Button variant="ghost" size="sm" onClick={() => setAddModalOpen(false)}>Close</Button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="font-medium">Registration Number *</label>
+                <Input value={newStu.registrationNumber} onChange={(e) => setNewStu({ ...newStu, registrationNumber: e.target.value.toUpperCase() })} placeholder="24091A0514" />
+              </div>
+              <div>
+                <label className="font-medium">Full Name *</label>
+                <Input value={newStu.fullName} onChange={(e) => setNewStu({ ...newStu, fullName: e.target.value })} placeholder="Student Full Name" />
+              </div>
+              <div>
+                <label className="font-medium">Date of Birth (DD/MM/YYYY) *</label>
+                <Input value={newStu.dateOfBirth} onChange={(e) => setNewStu({ ...newStu, dateOfBirth: e.target.value })} placeholder="15/08/2005" />
+              </div>
+              <div>
+                <label className="font-medium">Academic Year</label>
+                <Input value={newStu.academicYear} onChange={(e) => setNewStu({ ...newStu, academicYear: e.target.value })} />
+              </div>
+              <div>
+                <label className="font-medium">Year &amp; Semester</label>
+                <select
+                  value={`${newStu.year}-${newStu.semester}`}
+                  onChange={(e) => {
+                    const [y, s] = e.target.value.split("-").map(Number);
+                    setNewStu({ ...newStu, year: y, semester: s });
+                  }}
+                  className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  <option value="3-2">III B.Tech — II Sem (3-2)</option>
+                  <option value="2-2">II B.Tech — II Sem (2-2)</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-medium">Department</label>
+                <Input value={newStu.department} onChange={(e) => setNewStu({ ...newStu, department: e.target.value.toUpperCase() })} />
+              </div>
+              <div>
+                <label className="font-medium">Laboratory Subject</label>
+                <select
+                  value={newStu.subjectCode}
+                  onChange={(e) => setNewStu({ ...newStu, subjectCode: e.target.value })}
+                  className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  <option value="ML">Machine Learning Lab (ML)</option>
+                  <option value="CNS">Cryptography &amp; Network Security Lab (CNS)</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-medium">Assigned Faculty</label>
+                <select
+                  value={newStu.facultyId}
+                  onChange={(e) => setNewStu({ ...newStu, facultyId: e.target.value })}
+                  className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  <option value="">-- Select Faculty --</option>
+                  {(facultyListData || []).map((f: any) => (
+                    <option key={f.id} value={f.id}>{f.fullName} ({f.employeeId})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="font-medium">Section</label>
+                <select
+                  value={newStu.section}
+                  onChange={(e) => setNewStu({ ...newStu, section: e.target.value })}
+                  className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  {["A1", "A2", "A3", "A4", "A5", "A6"].map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="font-medium">Group</label>
+                <select
+                  value={newStu.group}
+                  onChange={(e) => setNewStu({ ...newStu, group: e.target.value })}
+                  className="w-full h-9 rounded-md border border-input bg-background px-2 text-xs"
+                >
+                  <option value="A">Group A</option>
+                  <option value="B">Group B</option>
+                </select>
+              </div>
+              <div>
+                <label className="font-medium">Email (Optional)</label>
+                <Input value={newStu.email} onChange={(e) => setNewStu({ ...newStu, email: e.target.value })} placeholder="student@rgmcet.edu.in" />
+              </div>
+              <div>
+                <label className="font-medium">Mobile (Optional)</label>
+                <Input value={newStu.mobileNumber} onChange={(e) => setNewStu({ ...newStu, mobileNumber: e.target.value })} placeholder="9876543210" />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" size="sm" onClick={() => setAddModalOpen(false)}>Cancel</Button>
+              <Button
+                variant="orange"
+                size="sm"
+                disabled={createStudentMutation.isPending || !newStu.registrationNumber || !newStu.fullName || !newStu.dateOfBirth}
+                onClick={() => createStudentMutation.mutate()}
+              >
+                Create &amp; Allocate
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-3">
         <SearchField

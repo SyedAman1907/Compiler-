@@ -21,6 +21,8 @@ export interface AllocationUploadRow {
   registrationNumber: string;
   uploadedName: string | null;
   uploadedDob?: string | null;
+  uploadedEmail?: string | null;
+  uploadedMobile?: string | null;
   officialName: string | null;
   officialDepartment: string | null;
   officialYear: number | null;
@@ -75,12 +77,14 @@ function isLegacyXlsBuffer(buffer: Buffer): boolean {
   );
 }
 
-function extractRowsFromMatrix(rows: string[][]): Array<{ regNo: string; name: string | null; dob: string | null }> {
+function extractRowsFromMatrix(rows: string[][]): Array<{ regNo: string; name: string | null; dob: string | null; email: string | null; mobile: string | null }> {
   if (rows.length === 0) return [];
   let headerRowIdx = -1;
   let regIdx = -1;
   let nameIdx = -1;
   let dobIdx = -1;
+  let emailIdx = -1;
+  let mobileIdx = -1;
   const maxScan = Math.min(10, rows.length);
   for (let r = 0; r < maxScan; r++) {
     const headers = rows[r].map((h) => String(h || "").trim().toLowerCase());
@@ -92,23 +96,27 @@ function extractRowsFromMatrix(rows: string[][]): Array<{ regNo: string; name: s
       regIdx = foundReg;
       nameIdx = headers.findIndex((h) => /(name|student)/.test(h));
       dobIdx = headers.findIndex((h) => /(dob|birth|date\s*of\s*birth)/.test(h));
+      emailIdx = headers.findIndex((h) => /(email|mail)/.test(h));
+      mobileIdx = headers.findIndex((h) => /(mobile|phone|contact)/.test(h));
       break;
     }
   }
   const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 0;
   const colReg = regIdx >= 0 ? regIdx : 0;
-  const out: Array<{ regNo: string; name: string | null; dob: string | null }> = [];
+  const out: Array<{ regNo: string; name: string | null; dob: string | null; email: string | null; mobile: string | null }> = [];
   for (let i = startRow; i < rows.length; i++) {
     const reg = normalizeRegNo(rows[i][colReg]);
     if (!reg || /^(REG|ROLL|REGISTRATION|HTNO)/i.test(reg)) continue;
     const nm = nameIdx >= 0 ? String(rows[i][nameIdx] || "").trim() || null : null;
     const dob = dobIdx >= 0 ? String(rows[i][dobIdx] || "").trim() || null : null;
-    out.push({ regNo: reg, name: nm, dob });
+    const email = emailIdx >= 0 ? String(rows[i][emailIdx] || "").trim() || null : null;
+    const mobile = mobileIdx >= 0 ? String(rows[i][mobileIdx] || "").trim() || null : null;
+    out.push({ regNo: reg, name: nm, dob, email, mobile });
   }
   return out;
 }
 
-function parseRowsFromBuffer(fileName: string, buffer: Buffer): Array<{ regNo: string; name: string | null; dob: string | null }> {
+function parseRowsFromBuffer(fileName: string, buffer: Buffer): Array<{ regNo: string; name: string | null; dob: string | null; email: string | null; mobile: string | null }> {
   const lower = fileName.toLowerCase();
   if (lower.endsWith(".csv") || (!isZipBuffer(buffer) && !isLegacyXlsBuffer(buffer))) {
     const records = parseCsv(buffer.toString("utf8"), {
@@ -120,7 +128,7 @@ function parseRowsFromBuffer(fileName: string, buffer: Buffer): Array<{ regNo: s
   return [];
 }
 
-async function parseRowsAsync(fileName: string, buffer: Buffer): Promise<Array<{ regNo: string; name: string | null; dob: string | null }>> {
+async function parseRowsAsync(fileName: string, buffer: Buffer): Promise<Array<{ regNo: string; name: string | null; dob: string | null; email: string | null; mobile: string | null }>> {
   if (!buffer || buffer.length === 0) {
     throw new ApiError("Uploaded file is empty. Please select a valid .xlsx or .csv file.", 400);
   }
@@ -183,8 +191,8 @@ async function parseRowsAsync(fileName: string, buffer: Buffer): Promise<Array<{
   return extractRowsFromMatrix(rows);
 }
 
-function parsePastedText(text: string): Array<{ regNo: string; name: string | null; dob: string | null }> {
-  const out: Array<{ regNo: string; name: string | null; dob: string | null }> = [];
+function parsePastedText(text: string): Array<{ regNo: string; name: string | null; dob: string | null; email: string | null; mobile: string | null }> {
+  const out: Array<{ regNo: string; name: string | null; dob: string | null; email: string | null; mobile: string | null }> = [];
   const lines = String(text || "")
     .split(/[\r\n]+/)
     .map((l) => l.trim())
@@ -193,7 +201,13 @@ function parsePastedText(text: string): Array<{ regNo: string; name: string | nu
     const parts = line.split(/[,\t;]+/).map((p) => p.trim());
     const reg = normalizeRegNo(parts[0]);
     if (!reg || /^(REG|ROLL|REGISTRATION|HTNO)/i.test(reg)) continue;
-    out.push({ regNo: reg, name: parts[1] || null, dob: parts[2] || null });
+    out.push({
+      regNo: reg,
+      name: parts[1] || null,
+      dob: parts[2] || null,
+      email: parts[3] || null,
+      mobile: parts[4] || null,
+    });
   }
   return out;
 }
@@ -244,7 +258,7 @@ export async function previewFacultyAllocationMapping(params: {
     throw new ApiError("Semester must be 1 or 2.", 400);
   }
   const faculty = await resolveFacultyActor(params.actorId, params.actorRole, params.facultyId);
-  let rawItems: Array<{ regNo: string; name: string | null; dob: string | null }>;
+  let rawItems: Array<{ regNo: string; name: string | null; dob: string | null; email: string | null; mobile: string | null }>;
   if (params.inputType === "paste") {
     rawItems = parsePastedText(params.pastedText || "");
   } else if (params.inputType === "file") {
@@ -333,6 +347,8 @@ export async function previewFacultyAllocationMapping(params: {
             registrationNumber: reg,
             uploadedName: item.name,
             uploadedDob: parsedDob.display,
+            uploadedEmail: item.email,
+            uploadedMobile: item.mobile,
             officialName: item.name,
             officialDepartment: params.department || "CSE",
             officialYear: params.year,
@@ -360,12 +376,14 @@ export async function previewFacultyAllocationMapping(params: {
         });
         return;
       }
-      if (isHod && (item.name || item.dob)) {
+      if (isHod) {
         rows.push({
           rowNumber: idx + 1,
           registrationNumber: reg,
           uploadedName: item.name,
           uploadedDob: item.dob,
+          uploadedEmail: item.email,
+          uploadedMobile: item.mobile,
           officialName: null,
           officialDepartment: null,
           officialYear: null,
@@ -373,7 +391,7 @@ export async function previewFacultyAllocationMapping(params: {
           officialSection: null,
           officialGroup: null,
           status: "missing_credentials",
-          reason: "Both Full Name and Date of Birth (DD/MM/YYYY) are required to create a new student",
+          reason: "Enter Full Name and Date of Birth (DD/MM/YYYY) or upload complete file",
         });
         return;
       }
@@ -501,7 +519,7 @@ export async function confirmFacultyAllocationMapping(params: {
   actorId: string;
   actorRole: string;
   registrationNumbers: string[];
-  newStudents?: Array<{ registrationNumber: string; fullName: string; dateOfBirth: string }>;
+  newStudents?: Array<{ registrationNumber: string; fullName: string; dateOfBirth: string; email?: string; mobileNumber?: string }>;
   academicYear: string;
   year: number;
   semester: number;
@@ -535,6 +553,8 @@ export async function confirmFacultyAllocationMapping(params: {
     reg: string;
     fullName: string;
     dobHash: string;
+    email?: string;
+    mobileNumber?: string;
   }> = [];
   for (const ns of newStudentList) {
     const reg = normalizeRegNo(ns.registrationNumber);
@@ -542,7 +562,13 @@ export async function confirmFacultyAllocationMapping(params: {
     const parsedDob = normalizeDob(String(ns.dateOfBirth || ""));
     if (!reg || !fullName || !parsedDob.iso) continue;
     const dobHash = await argon2.hash(parsedDob.iso + env.DOB_PEPPER);
-    preparedNewStudents.push({ reg, fullName, dobHash });
+    preparedNewStudents.push({
+      reg,
+      fullName,
+      dobHash,
+      email: ns.email ? String(ns.email).trim() : undefined,
+      mobileNumber: ns.mobileNumber ? String(ns.mobileNumber).trim() : undefined,
+    });
   }
 
   const existingMasterStudents = await prisma.studentMaster.findMany({
@@ -567,6 +593,8 @@ export async function confirmFacultyAllocationMapping(params: {
           group: ((params.group || "A").toUpperCase() === "B" ? "B" : "A") as AllocationGroup,
           dobHash: pns.dobHash,
           dobConfigured: true,
+          ...(pns.email ? { email: pns.email } : {}),
+          ...(pns.mobileNumber ? { mobileNumber: pns.mobileNumber } : {}),
           isActive: true,
         },
       });
@@ -578,7 +606,7 @@ export async function confirmFacultyAllocationMapping(params: {
         const disabledHash = await argon2.hash("disabled-dob-auth-" + pns.reg);
         await tx.user.create({
           data: {
-            email: `${pns.reg.toLowerCase()}@college.edu`,
+            email: pns.email || `${pns.reg.toLowerCase()}@college.edu`,
             passwordHash: disabledHash,
             fullName: pns.fullName,
             registrationNumber: pns.reg,

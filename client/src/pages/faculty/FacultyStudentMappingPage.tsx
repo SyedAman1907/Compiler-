@@ -42,6 +42,7 @@ export function FacultyStudentMappingPage() {
   const [dragActive, setDragActive] = useState(false);
   const [preview, setPreview] = useState<any | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [manualEdits, setManualEdits] = useState<Record<string, { fullName: string; dateOfBirth: string }>>({});
   const [lastFile, setLastFile] = useState<File | null>(null);
   const [lastMode, setLastMode] = useState<"file" | "paste" | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -166,6 +167,12 @@ export function FacultyStudentMappingPage() {
     }
   };
 
+  const isValidManualEntry = (regNo: string) => {
+    const entry = manualEdits[regNo];
+    if (!entry?.fullName?.trim() || !entry?.dateOfBirth?.trim()) return false;
+    return /^\d{2}\/\d{2}\/\d{4}$/.test(entry.dateOfBirth.trim());
+  };
+
   const confirmMutation = useMutation({
     mutationFn: async () => {
       const validRegs = (preview?.rows || [])
@@ -174,16 +181,25 @@ export function FacultyStudentMappingPage() {
             r.status === "valid" || (allowReassign && isHod && r.status === "faculty_conflict")
         )
         .map((r: any) => r.registrationNumber);
-      const newStudents = (preview?.rows || [])
+      const newStudentsFromPreview = (preview?.rows || [])
         .filter((r: any) => r.status === "new_student" && r.uploadedName && r.uploadedDob)
         .map((r: any) => ({
           registrationNumber: r.registrationNumber,
           fullName: r.uploadedName,
           dateOfBirth: r.uploadedDob,
+          email: r.uploadedEmail || undefined,
+          mobileNumber: r.uploadedMobile || undefined,
+        }));
+      const manualNewStudents = (preview?.rows || [])
+        .filter((r: any) => r.status === "missing_credentials" && isValidManualEntry(r.registrationNumber))
+        .map((r: any) => ({
+          registrationNumber: r.registrationNumber,
+          fullName: manualEdits[r.registrationNumber].fullName.trim(),
+          dateOfBirth: manualEdits[r.registrationNumber].dateOfBirth.trim(),
         }));
       const res = await api.post("/portal/allocations/confirm", {
         registrationNumbers: validRegs,
-        newStudents,
+        newStudents: [...newStudentsFromPreview, ...manualNewStudents],
         academicYear,
         year,
         semester,
@@ -217,7 +233,10 @@ export function FacultyStudentMappingPage() {
   });
 
   function downloadTemplate() {
-    const csv = "Registration Number,Student Name\n24091A0514,SYED AMAN MIRZANULLAH\n24091A05C6,\n";
+    const csv =
+      "Registration Number,Student Name,Date of Birth (DD/MM/YYYY),Email,Mobile Number\n" +
+      "24091A0514,SYED AMAN MIRZANULLAH,15/08/2005,24091a0514@rgmcet.edu.in,\n" +
+      "24091A05C6,BUDATALA MAHAMMAD RAFI,20/06/2005,,\n";
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -472,21 +491,57 @@ export function FacultyStudentMappingPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {preview.rows.map((r: any) => (
+                      {preview.rows.map((r: any) => {
+                        const manual = manualEdits[r.registrationNumber] || {
+                          fullName: r.uploadedName || "",
+                          dateOfBirth: r.uploadedDob || "",
+                        };
+                        const manualReady = r.status === "missing_credentials" && isValidManualEntry(r.registrationNumber);
+                        return (
                         <TableRow key={`${r.rowNumber}-${r.registrationNumber}`}>
                           <TableCell className="font-mono text-xs">{r.registrationNumber}</TableCell>
-                          <TableCell className="text-xs">{r.officialName || "—"}</TableCell>
+                          <TableCell className="text-xs">
+                            {r.status === "missing_credentials" && isHod ? (
+                              <div className="space-y-1">
+                                <Input
+                                  value={manual.fullName}
+                                  onChange={(e) =>
+                                    setManualEdits((prev) => ({
+                                      ...prev,
+                                      [r.registrationNumber]: { ...manual, fullName: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="Full Name"
+                                  className="h-7 text-xs"
+                                />
+                                <Input
+                                  value={manual.dateOfBirth}
+                                  onChange={(e) =>
+                                    setManualEdits((prev) => ({
+                                      ...prev,
+                                      [r.registrationNumber]: { ...manual, dateOfBirth: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="DD/MM/YYYY"
+                                  className="h-7 text-xs font-mono"
+                                />
+                              </div>
+                            ) : (
+                              r.officialName || r.uploadedName || "—"
+                            )}
+                          </TableCell>
                           <TableCell className="text-xs font-mono">
                             {r.officialSection ? `${r.officialSection} / ${r.officialGroup || "-"}` : "—"}
                           </TableCell>
                           <TableCell>
-                            <Badge variant={r.status === "valid" ? "success" : "destructive"} className="text-[10px]">
-                              {r.status}
+                            <Badge variant={r.status === "valid" || r.status === "new_student" || manualReady ? "success" : "destructive"} className="text-[10px]">
+                              {manualReady ? "new_student" : r.status}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">{r.reason || "Ready"}</TableCell>
+                          <TableCell className="text-xs text-muted-foreground">{manualReady ? "Ready to create & allocate" : (r.reason || "Ready")}</TableCell>
                         </TableRow>
-                      ))}
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 </div>
@@ -502,7 +557,7 @@ export function FacultyStudentMappingPage() {
                       variant="orange"
                       disabled={
                         confirmMutation.isPending ||
-                        ((preview.summary.validCount + (preview.summary.newStudentCount ?? 0)) === 0 && !(allowReassign && isHod && preview.summary.conflictCount > 0))
+                        ((preview.summary.validCount + (preview.summary.newStudentCount ?? 0) + (preview.rows || []).filter((r: any) => r.status === "missing_credentials" && isValidManualEntry(r.registrationNumber)).length) === 0 && !(allowReassign && isHod && preview.summary.conflictCount > 0))
                       }
                       onClick={() => confirmMutation.mutate()}
                     >
