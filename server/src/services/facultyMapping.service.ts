@@ -579,127 +579,173 @@ export async function confirmFacultyAllocationMapping(params: {
   }
 
   const batchId = `alloc-${crypto.randomBytes(6).toString("hex")}`;
+  const sharedDisabledHash =
+    preparedNewStudents.length > 0 ? await argon2.hash("disabled-dob-auth-student") : "";
 
-  const result = await prisma.$transaction(async (tx) => {
-    let studentsCreated = 0;
-    for (const pns of preparedNewStudents) {
-      if (studentByReg.has(pns.reg)) continue;
-      const createdMaster = await tx.studentMaster.create({
-        data: {
-          registrationNumber: pns.reg,
-          fullName: pns.fullName,
-          department: "CSE",
-          academicYear: params.academicYear || "2026-2027",
-          batch: params.academicYear || "2026-2027",
-          year: params.year || 3,
-          semester: params.semester || 2,
-          section: params.section ? params.section.toUpperCase() : "A1",
-          group: ((params.group || "A").toUpperCase() === "B" ? "B" : "A") as AllocationGroup,
-          dobHash: pns.dobHash,
-          dobConfigured: pns.dobConfigured,
-          profileCompleted: pns.profileCompleted,
-          ...(pns.email ? { email: pns.email } : {}),
-          ...(pns.mobileNumber ? { mobileNumber: pns.mobileNumber } : {}),
-          isActive: true,
-        },
-      });
-      studentsCreated += 1;
-      const existingUser = await tx.user.findFirst({
-        where: { registrationNumber: pns.reg },
-        select: { id: true },
-      });
-      if (!existingUser) {
-        const disabledHash = await argon2.hash("disabled-dob-auth-" + pns.reg);
-        await tx.user.create({
-          data: {
-            email: pns.email || `${pns.reg.toLowerCase()}@college.edu`,
-            passwordHash: disabledHash,
-            fullName: pns.fullName,
+  const result = await prisma.$transaction(
+    async (tx) => {
+      let studentsCreated = 0;
+      const toCreateMaster = preparedNewStudents.filter((pns) => !studentByReg.has(pns.reg));
+      if (toCreateMaster.length > 0) {
+        const secUpper = params.section ? params.section.toUpperCase() : "A1";
+        const grpVal = ((params.group || "A").toUpperCase() === "B" ? "B" : "A") as AllocationGroup;
+        const acadYear = params.academicYear || "2026-2027";
+        const yr = params.year || 3;
+        const sem = params.semester || 2;
+
+        const masterRes = await tx.studentMaster.createMany({
+          data: toCreateMaster.map((pns) => ({
             registrationNumber: pns.reg,
+            fullName: pns.fullName,
             department: "CSE",
-            year: params.year || 3,
-            semester: params.semester || 2,
-            section: params.section ? params.section.toUpperCase() : "A1",
-            role: "STUDENT",
-            status: "ACTIVE",
-            emailVerified: false,
-          },
+            academicYear: acadYear,
+            batch: acadYear,
+            year: yr,
+            semester: sem,
+            section: secUpper,
+            group: grpVal,
+            dobHash: pns.dobHash,
+            dobConfigured: pns.dobConfigured,
+            profileCompleted: pns.profileCompleted,
+            email: pns.email || null,
+            mobileNumber: pns.mobileNumber || null,
+            isActive: true,
+          })),
+          skipDuplicates: true,
         });
-      }
-      studentByReg.set(pns.reg, createdMaster);
-    }
+        studentsCreated = masterRes.count;
 
-    let created = 0;
-    let reassigned = 0;
-    const createdIds: string[] = [];
-
-    for (const reg of cleanRegs) {
-      const stu = studentByReg.get(reg);
-      if (!stu) continue;
-
-      const existing = await tx.labAllocation.findFirst({
-        where: {
-          studentId: stu.id,
-          subjectCode,
-          academicYear: params.academicYear || stu.academicYear || "2025-26",
-          year: params.year || stu.year,
-          semester: params.semester || stu.semester,
-          isActive: true,
-        },
-      });
-
-      if (existing) {
-        if (existing.facultyId !== faculty.id && params.allowReassign && isHod) {
-          await tx.labAllocation.update({
-            where: { id: existing.id },
-            data: { facultyId: faculty.id },
-          });
-          reassigned += 1;
+        const createdMasters = await tx.studentMaster.findMany({
+          where: { registrationNumber: { in: toCreateMaster.map((p) => p.reg) } },
+        });
+        for (const m of createdMasters) {
+          studentByReg.set(normalizeRegNo(m.registrationNumber), m);
         }
-        continue;
+
+        const existingUsers = await tx.user.findMany({
+          where: { registrationNumber: { in: toCreateMaster.map((p) => p.reg) } },
+          select: { registrationNumber: true },
+        });
+        const existingUserRegs = new Set(existingUsers.map((u) => normalizeRegNo(u.registrationNumber)));
+        const usersToCreate = toCreateMaster
+          .filter((p) => !existingUserRegs.has(p.reg))
+          .map((p) => ({
+            email: p.email || `${p.reg.toLowerCase()}@college.edu`,
+            passwordHash: sharedDisabledHash,
+            fullName: p.fullName,
+            registrationNumber: p.reg,
+            department: "CSE",
+            year: yr,
+            semester: sem,
+            section: secUpper,
+            role: "STUDENT" as const,
+            status: "ACTIVE" as const,
+            emailVerified: false,
+          }));
+        if (usersToCreate.length > 0) {
+          await tx.user.createMany({ data: usersToCreate, skipDuplicates: true });
+        }
       }
 
-      const grp: AllocationGroup =
-        String(params.group || stu.group || "A").toUpperCase() === "B" ? "B" : "A";
-      const alloc = await tx.labAllocation.create({
-        data: {
+      const targetStudents = cleanRegs
+        .map((reg) => studentByReg.get(reg))
+        .filter((s): s is NonNullable<typeof s> => Boolean(s));
+      const targetStudentIds = targetStudents.map((s) => s.id);
+      const acadYear = params.academicYear || "2026-2027";
+      const yr = params.year || 3;
+      const sem = params.semester || 2;
+
+      const existingAllocs = targetStudentIds.length > 0
+        ? await tx.labAllocation.findMany({
+            where: {
+              studentId: { in: targetStudentIds },
+              subjectCode,
+              academicYear: acadYear,
+              year: yr,
+              semester: sem,
+              isActive: true,
+            },
+          })
+        : [];
+      const existingByStudentId = new Map(existingAllocs.map((a) => [a.studentId, a]));
+
+      let created = 0;
+      let reassigned = 0;
+      const reassignIds: string[] = [];
+      const allocsToCreate: Array<{
+        studentId: string;
+        facultyId: string;
+        subjectCode: string;
+        subjectName: string;
+        group: AllocationGroup;
+        section: string;
+        academicYear: string;
+        batch: string;
+        year: number;
+        semester: number;
+        isActive: boolean;
+      }> = [];
+
+      for (const stu of targetStudents) {
+        const existing = existingByStudentId.get(stu.id);
+        if (existing) {
+          if (existing.facultyId !== faculty.id && params.allowReassign && isHod) {
+            reassignIds.push(existing.id);
+          }
+          continue;
+        }
+        const grp: AllocationGroup =
+          String(params.group || stu.group || "A").toUpperCase() === "B" ? "B" : "A";
+        allocsToCreate.push({
           studentId: stu.id,
           facultyId: faculty.id,
           subjectCode,
           subjectName,
           group: grp,
-          section: params.section || stu.section || "A",
-          academicYear: params.academicYear || stu.academicYear || "2025-26",
-          batch: stu.batch || "2024",
-          year: params.year || stu.year,
-          semester: params.semester || stu.semester,
+          section: params.section || stu.section || "A1",
+          academicYear: acadYear,
+          batch: stu.batch || acadYear,
+          year: yr,
+          semester: sem,
           isActive: true,
+        });
+      }
+
+      if (reassignIds.length > 0) {
+        const r = await tx.labAllocation.updateMany({
+          where: { id: { in: reassignIds } },
+          data: { facultyId: faculty.id },
+        });
+        reassigned = r.count;
+      }
+
+      if (allocsToCreate.length > 0) {
+        const c = await tx.labAllocation.createMany({ data: allocsToCreate, skipDuplicates: true });
+        created = c.count;
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorId: params.actorId,
+          action: "FACULTY_ALLOCATION_BATCH_IMPORTED",
+          resource: "LabAllocation",
+          resourceId: batchId,
+          details: {
+            batchId,
+            facultyId: faculty.id,
+            facultyName: faculty.fullName,
+            subjectCode,
+            studentsCreated,
+            created,
+            reassigned,
+          } as any,
         },
       });
-      createdIds.push(alloc.id);
-      created += 1;
-    }
 
-    await tx.auditLog.create({
-      data: {
-        actorId: params.actorId,
-        action: "FACULTY_ALLOCATION_BATCH_IMPORTED",
-        resource: "LabAllocation",
-        resourceId: batchId,
-        details: {
-          batchId,
-          facultyId: faculty.id,
-          facultyName: faculty.fullName,
-          subjectCode,
-          created,
-          reassigned,
-          createdIds,
-        } as any,
-      },
-    });
-
-    return { batchId, studentsCreated, created, reassigned };
-  });
+      return { batchId, studentsCreated, created, reassigned };
+    },
+    { maxWait: 10000, timeout: 60000 }
+  );
 
   await Promise.all([
     invalidateCachePrefix("leaderboard:").catch(() => {}),
