@@ -235,11 +235,6 @@ export async function linkStudentLeetCodeProfile(userId: string, usernameOrUrl: 
     throw new ApiError("This LeetCode profile is already linked to another student account", 409);
   }
 
-  const probe = await fetchPublicLeetCodeStats(username);
-  if (!probe.exists) {
-    throw new ApiError(probe.error || "LeetCode profile does not exist", 404);
-  }
-
   const verificationCode = `RGMCSE-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
   const profile = await prisma.codingProfile.upsert({
     where: { studentId: student.id },
@@ -250,6 +245,7 @@ export async function linkStudentLeetCodeProfile(userId: string, usernameOrUrl: 
       verificationCode,
       verificationStatus: "PENDING",
       verified: false,
+      lastSyncStatus: "SYNCING",
     },
     update: {
       leetcodeUsername: username,
@@ -257,11 +253,13 @@ export async function linkStudentLeetCodeProfile(userId: string, usernameOrUrl: 
       verificationCode,
       verificationStatus: "PENDING",
       verified: false,
+      lastSyncStatus: "SYNCING",
     },
   });
 
-  // Immediately attempt sync (if rate-limited/blocked, preserves profile link & records status)
-  return syncSingleCodingProfile(profile.id);
+  // Trigger bounded background sync so the HTTP request never blocks or times out
+  void syncSingleCodingProfile(profile.id).catch(() => {});
+  return profile;
 }
 
 export async function unlinkStudentLeetCodeProfile(userId: string) {

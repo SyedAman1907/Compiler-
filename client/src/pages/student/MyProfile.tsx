@@ -258,12 +258,20 @@ export function MyProfile() {
         </CardContent>
       </Card>
 
-      {profile.profileCompleted && (
-        <div className="flex items-center gap-2 p-3 rounded border border-success bg-success/5">
-          <CheckCircle2 className="h-4 w-4 text-success" />
-          <p className="text-sm text-success/80 font-medium">Profile completed on {new Date(profile.profileCompletedAt || 0).toLocaleDateString()}</p>
-        </div>
-      )}
+      {profile.profileCompleted && (() => {
+        const dt = profile.profileCompletedAt ? new Date(profile.profileCompletedAt) : null;
+        const isValidDate = dt && !Number.isNaN(dt.getTime()) && dt.getTime() > Date.UTC(2020, 0, 1);
+        return (
+          <div className="flex items-center gap-2 p-3 rounded border border-success bg-success/5">
+            <CheckCircle2 className="h-4 w-4 text-success" />
+            <p className="text-sm text-success/80 font-medium">
+              {isValidDate
+                ? `Profile completed on ${dt.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`
+                : "Profile completed (completion date unavailable)"}
+            </p>
+          </div>
+        );
+      })()}
 
       {/* Coding Profiles (LeetCode) */}
       <Card>

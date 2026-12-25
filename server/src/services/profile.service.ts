@@ -157,7 +157,7 @@ export async function updateStudentProfile(
       email: emailToSave,
       mobileNumber: mobileNormalized,
       profileCompleted: true,
-      profileCompletedAt: alreadyCompleted ? studentMaster.profileCompletedAt : new Date(),
+      profileCompletedAt: studentMaster.profileCompletedAt || new Date(),
     },
   });
 
