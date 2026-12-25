@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import ExcelJS from "exceljs";
+import * as XLSX from "xlsx";
 import { parse as parseCsv } from "csv-parse/sync";
 import { AllocationGroup } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -119,10 +120,25 @@ async function parseRowsAsync(fileName: string, buffer: Buffer): Promise<Array<{
     return parseRowsFromBuffer(fileName, buffer);
   }
   if (isLegacyXlsBuffer(buffer)) {
-    throw new ApiError(
-      "Legacy .xls binary format is not supported. Please save or export your spreadsheet as .xlsx or .csv and upload again.",
-      400
-    );
+    try {
+      const wb = XLSX.read(buffer, { type: "buffer" });
+      const firstSheetName = wb.SheetNames[0];
+      if (!firstSheetName) {
+        throw new ApiError("No worksheet found in the uploaded .xls file.", 400);
+      }
+      const ws = wb.Sheets[firstSheetName];
+      const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" }) as unknown[][];
+      const rows = matrix
+        .map((row) => (Array.isArray(row) ? row.map((c) => extractCellText(c)) : []))
+        .filter((vals) => vals.some(Boolean));
+      return extractRowsFromMatrix(rows);
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+      throw new ApiError(
+        "Unable to read .xls workbook. Ensure the file is an unencrypted, valid .xls, .xlsx, or .csv file.",
+        400
+      );
+    }
   }
   if (!isZipBuffer(buffer)) {
     // Some .xls exports are actually HTML/CSV/TSV text; try CSV fallback if plain text
@@ -199,6 +215,7 @@ async function resolveFacultyActor(userId: string, role: string, requestedFacult
 export async function previewFacultyAllocationMapping(params: {
   actorId: string;
   actorRole: string;
+  inputType?: "file" | "paste";
   file?: { originalname: string; buffer: Buffer };
   pastedText?: string;
   academicYear: string;
@@ -218,9 +235,19 @@ export async function previewFacultyAllocationMapping(params: {
     throw new ApiError("Semester must be 1 or 2.", 400);
   }
   const faculty = await resolveFacultyActor(params.actorId, params.actorRole, params.facultyId);
-  const rawItems = params.file
-    ? await parseRowsAsync(params.file.originalname, params.file.buffer)
-    : parsePastedText(params.pastedText || "");
+  let rawItems: Array<{ regNo: string; name: string | null }>;
+  if (params.inputType === "paste") {
+    rawItems = parsePastedText(params.pastedText || "");
+  } else if (params.inputType === "file") {
+    if (!params.file) {
+      throw new ApiError("Please select an .xlsx, .xls, or .csv file to preview.", 400);
+    }
+    rawItems = await parseRowsAsync(params.file.originalname, params.file.buffer);
+  } else {
+    rawItems = params.file
+      ? await parseRowsAsync(params.file.originalname, params.file.buffer)
+      : parsePastedText(params.pastedText || "");
+  }
 
   if (rawItems.length === 0) {
     throw new ApiError("No registration numbers found in the uploaded file or pasted list.", 400);
@@ -335,6 +362,27 @@ export async function previewFacultyAllocationMapping(params: {
         officialGroup: official.group,
         status: "academic_mismatch",
         reason: `Student enrolled in Year ${official.year} Sem ${official.semester}, expected Year ${params.year} Sem ${params.semester}`,
+      });
+      return;
+    }
+
+    const reqSection = String(params.section || "").trim().toUpperCase();
+    const reqGroup = String(params.group || "").trim().toUpperCase();
+    const offSection = String(official.section || "").trim().toUpperCase();
+    const offGroup = String(official.group || "").trim().toUpperCase();
+    if ((reqSection && offSection && offSection !== reqSection) || (reqGroup && offGroup && offGroup !== reqGroup)) {
+      rows.push({
+        rowNumber: idx + 1,
+        registrationNumber: reg,
+        uploadedName: item.name,
+        officialName: official.fullName,
+        officialDepartment: official.department,
+        officialYear: official.year,
+        officialSemester: official.semester,
+        officialSection: official.section,
+        officialGroup: official.group,
+        status: "academic_mismatch",
+        reason: `Section/Group conflict: student is in Section ${offSection || "N/A"} Group ${offGroup || "N/A"}, selected Section ${reqSection || "N/A"} Group ${reqGroup || "N/A"}`,
       });
       return;
     }

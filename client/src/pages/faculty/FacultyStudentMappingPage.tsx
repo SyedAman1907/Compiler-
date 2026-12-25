@@ -97,7 +97,7 @@ export function FacultyStudentMappingPage() {
         fd.append("section", section);
         fd.append("group", group);
         if (facultyId) fd.append("facultyId", facultyId);
-        const res = await api.post("/portal/allocations/preview", fd, {
+        const res = await api.post("/portal/allocations/preview/file", fd, {
           headers: { "Content-Type": "multipart/form-data" },
         });
         setPreview(res.data?.data);
@@ -106,7 +106,7 @@ export function FacultyStudentMappingPage() {
         const msg =
           status && status < 500 && err?.response?.data?.error
             ? err.response.data.error
-            : "Unable to generate preview right now. Please verify your file (.xlsx or .csv) and try again.";
+            : "Unable to parse uploaded spreadsheet right now. Please verify your file (.xlsx, .xls, or .csv) and try again.";
         setPreview(null);
         setPreviewError(msg);
         toast.error(msg);
@@ -129,7 +129,7 @@ export function FacultyStudentMappingPage() {
     setPreviewError(null);
     setUploading(true);
     try {
-      const res = await api.post("/portal/allocations/preview", {
+      const res = await api.post("/portal/allocations/preview/paste", {
         pastedText,
         academicYear,
         year,
@@ -378,9 +378,25 @@ export function FacultyStudentMappingPage() {
                 placeholder={"24091A0514\n24091A05C6, BUDATALA MAHAMMAD RAFI"}
                 className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-xs font-mono"
               />
-              <Button size="sm" variant="orange" className="w-full" disabled={uploading} onClick={() => void handlePastePreview()}>
-                Validate &amp; Preview Pasted List
-              </Button>
+              <div className="flex gap-2">
+                <Button size="sm" variant="orange" className="flex-1" disabled={uploading} onClick={() => void handlePastePreview()}>
+                  Validate &amp; Preview Pasted List
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={uploading}
+                  onClick={() => {
+                    setPastedText("");
+                    setPreview(null);
+                    setPreviewError(null);
+                    setLastFile(null);
+                    setLastMode(null);
+                  }}
+                >
+                  Clear
+                </Button>
+              </div>
             </div>
           </CardContent>
         </Card>
@@ -442,6 +458,7 @@ export function FacultyStudentMappingPage() {
                       <TableRow>
                         <TableHead>Reg. No</TableHead>
                         <TableHead>Official Name</TableHead>
+                        <TableHead>Sec / Grp</TableHead>
                         <TableHead>Status</TableHead>
                         <TableHead>Notes</TableHead>
                       </TableRow>
@@ -451,6 +468,9 @@ export function FacultyStudentMappingPage() {
                         <TableRow key={`${r.rowNumber}-${r.registrationNumber}`}>
                           <TableCell className="font-mono text-xs">{r.registrationNumber}</TableCell>
                           <TableCell className="text-xs">{r.officialName || "—"}</TableCell>
+                          <TableCell className="text-xs font-mono">
+                            {r.officialSection ? `${r.officialSection} / ${r.officialGroup || "-"}` : "—"}
+                          </TableCell>
                           <TableCell>
                             <Badge variant={r.status === "valid" ? "success" : "destructive"} className="text-[10px]">
                               {r.status}
@@ -478,7 +498,7 @@ export function FacultyStudentMappingPage() {
                       }
                       onClick={() => confirmMutation.mutate()}
                     >
-                      <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" /> Confirm Allocation
+                      <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" /> Confirm Mapping
                     </Button>
                   </div>
                 </div>

@@ -440,6 +440,61 @@ router.get(
 );
 
 router.post(
+  "/allocations/preview/file",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  mappingUpload.single("file"),
+  async (req: any, res, next) => {
+    try {
+      const data = await previewFacultyAllocationMapping({
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        inputType: "file",
+        file: req.file ? { originalname: req.file.originalname, buffer: req.file.buffer } : undefined,
+        academicYear: String(req.body?.academicYear || "2026-2027"),
+        year: Number(req.body?.year || 3),
+        semester: Number(req.body?.semester || 2),
+        department: String(req.body?.department || "CSE"),
+        subjectCode: String(req.body?.subjectCode || "ML"),
+        subjectName: req.body?.subjectName,
+        section: req.body?.section,
+        group: req.body?.group,
+        facultyId: req.body?.facultyId,
+      });
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  "/allocations/preview/paste",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  async (req: any, res, next) => {
+    try {
+      const data = await previewFacultyAllocationMapping({
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        inputType: "paste",
+        pastedText: req.body?.pastedText,
+        academicYear: String(req.body?.academicYear || "2026-2027"),
+        year: Number(req.body?.year || 3),
+        semester: Number(req.body?.semester || 2),
+        department: String(req.body?.department || "CSE"),
+        subjectCode: String(req.body?.subjectCode || "ML"),
+        subjectName: req.body?.subjectName,
+        section: req.body?.section,
+        group: req.body?.group,
+        facultyId: req.body?.facultyId,
+      });
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
   "/allocations/preview",
   authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
   mappingUpload.single("file"),
@@ -448,9 +503,10 @@ router.post(
       const data = await previewFacultyAllocationMapping({
         actorId: req.user!.id,
         actorRole: req.user!.role,
+        inputType: req.file ? "file" : "paste",
         file: req.file ? { originalname: req.file.originalname, buffer: req.file.buffer } : undefined,
         pastedText: req.body?.pastedText,
-        academicYear: String(req.body?.academicYear || "2025-26"),
+        academicYear: String(req.body?.academicYear || "2026-2027"),
         year: Number(req.body?.year || 3),
         semester: Number(req.body?.semester || 2),
         department: String(req.body?.department || "CSE"),
