@@ -39,6 +39,10 @@ import {
   getStudent360Profile,
   previewAndSendFacultyReminder,
   getHodAcademicIntelligence,
+  getHodExperimentMatrix,
+  getHodAcademicSupportAlerts,
+  updateAcademicSupportAlertAction,
+  exportHodAcademicIntelligence,
   getHodLanguageAnalytics,
   exportLanguageAnalyticsCsv,
   getHodFacultyWorkload,
@@ -1089,11 +1093,78 @@ export async function facultyReminderHandler(req: AuthRequest, res: Response, ne
 export async function hodAcademicIntelligenceHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
     const data = await getHodAcademicIntelligence({
+      academicYear: req.query.academicYear ? String(req.query.academicYear) : undefined,
+      year: req.query.year ? Number(req.query.year) : undefined,
+      semester: req.query.semester ? Number(req.query.semester) : undefined,
       subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      facultyId: req.query.facultyId ? String(req.query.facultyId) : undefined,
       section: req.query.section ? String(req.query.section) : undefined,
       group: req.query.group ? String(req.query.group) : undefined,
     });
     res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodExperimentMatrixHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodExperimentMatrix({
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      facultyId: req.query.facultyId ? String(req.query.facultyId) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      limit: req.query.limit ? Number(req.query.limit) : 25,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodAcademicSupportAlertsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodAcademicSupportAlerts({
+      completionThreshold: req.query.completionThreshold ? Number(req.query.completionThreshold) : 50,
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodAcademicSupportAlertActionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await updateAcademicSupportAlertAction(req.user!.id, {
+      alertId: String(req.body?.alertId || ""),
+      action: req.body?.action,
+      note: req.body?.note ? String(req.body.note) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodAcademicIntelligenceExportHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const fmt = String(req.query.format || "csv").toLowerCase();
+    const format: "csv" | "xlsx" | "pdf" = fmt === "xlsx" ? "xlsx" : fmt === "pdf" ? "pdf" : "csv";
+    const file = await exportHodAcademicIntelligence(format, {
+      academicYear: req.query.academicYear ? String(req.query.academicYear) : undefined,
+      year: req.query.year ? Number(req.query.year) : undefined,
+      semester: req.query.semester ? Number(req.query.semester) : undefined,
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      facultyId: req.query.facultyId ? String(req.query.facultyId) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+    });
+    res.setHeader("Content-Type", file.contentType);
+    res.setHeader("Content-Disposition", `attachment; filename="${file.filename}"`);
+    res.send(file.buffer);
   } catch (err) {
     next(err);
   }

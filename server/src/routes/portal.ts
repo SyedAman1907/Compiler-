@@ -76,6 +76,10 @@ import {
   student360ProfileHandler,
   facultyReminderHandler,
   hodAcademicIntelligenceHandler,
+  hodExperimentMatrixHandler,
+  hodAcademicSupportAlertsHandler,
+  hodAcademicSupportAlertActionHandler,
+  hodAcademicIntelligenceExportHandler,
   hodLanguageAnalyticsHandler,
   hodLanguageAnalyticsExportHandler,
   hodFacultyWorkloadHandler,
@@ -396,6 +400,10 @@ router.get(
   }
 );
 router.get("/hod/academic-intelligence", authorize("ADMIN", "SUPER_ADMIN"), hodAcademicIntelligenceHandler);
+router.get("/hod/academic-intelligence/matrix", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), hodExperimentMatrixHandler);
+router.get("/hod/academic-intelligence/alerts", authorize("ADMIN", "SUPER_ADMIN"), hodAcademicSupportAlertsHandler);
+router.post("/hod/academic-intelligence/alerts/action", authorize("ADMIN", "SUPER_ADMIN"), hodAcademicSupportAlertActionHandler);
+router.get("/hod/academic-intelligence/export", authorize("ADMIN", "SUPER_ADMIN"), hodAcademicIntelligenceExportHandler);
 router.get("/hod/data-integrity", authorize("ADMIN", "SUPER_ADMIN"), hodDataIntegrityReportHandler);
 router.post("/hod/data-integrity/repair", authorize("ADMIN", "SUPER_ADMIN"), hodDataIntegrityRepairHandler);
 

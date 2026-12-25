@@ -251,6 +251,9 @@ const AdminLiveLabs = lazyWithRetry(() =>
 const HodLanguageAnalytics = lazyWithRetry(() =>
   import("@/pages/admin/HodLanguageAnalytics").then((m) => ({ default: m.HodLanguageAnalytics }))
 );
+const HodAcademicIntelligencePage = lazyWithRetry(() =>
+  import("@/pages/admin/HodAcademicIntelligencePage").then((m) => ({ default: m.HodAcademicIntelligencePage }))
+);
 const InternalMarksPage = lazyWithRetry(() =>
   import("@/pages/faculty/InternalMarksPage").then((m) => ({ default: m.InternalMarksPage }))
 );
@@ -372,6 +375,8 @@ const router = createBrowserRouter([
             element: <ProtectedRoute allowedRoles={["ADMIN", "SUPER_ADMIN"]} />,
             children: [
               { path: "/admin/dashboard", element: <HodDashboardPage /> },
+              { path: "/admin/academic-intelligence", element: <HodAcademicIntelligencePage /> },
+              { path: "/admin/academic-intelligence/:tab", element: <HodAcademicIntelligencePage /> },
               { path: "/admin/students", element: <HodStudentsPage /> },
               { path: "/admin/credential-import", element: <StudentCredentialImport /> },
               { path: "/admin/faculty", element: <HodFacultyPage /> },

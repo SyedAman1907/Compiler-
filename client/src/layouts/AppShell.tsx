@@ -171,6 +171,23 @@ const ADMIN_NAV: NavGroup[] = [
     ],
   },
   {
+    title: "Academic Intelligence",
+    items: [
+      { label: "Department Overview", href: "/admin/academic-intelligence/overview", icon: BarChart3 },
+      { label: "Faculty Analytics", href: "/admin/academic-intelligence/faculty", icon: GraduationCap },
+      { label: "Subject Analytics", href: "/admin/academic-intelligence/subjects", icon: FlaskConical },
+      { label: "Student Analytics", href: "/admin/academic-intelligence/students", icon: Users },
+      { label: "Language Analytics", href: "/admin/language-analytics", icon: Code2 },
+      { label: "Section Comparison", href: "/admin/academic-intelligence/sections", icon: GitBranch },
+      { label: "Laboratory Analytics", href: "/admin/academic-intelligence/laboratories", icon: Activity },
+      { label: "Internal Assessment", href: "/admin/internal-marks", icon: ClipboardList },
+      { label: "Competitive Analytics", href: "/admin/leaderboard", icon: Trophy },
+      { label: "Feedback Analytics", href: "/admin/feedback", icon: FileText },
+      { label: "Academic Support Alerts", href: "/admin/academic-intelligence/alerts", icon: ShieldAlert },
+      { label: "Reports", href: "/admin/reports", icon: FileSpreadsheet },
+    ],
+  },
+  {
     title: "People & Academics",
     items: [
       { label: "Search Student", href: "/admin/students", icon: Users },

@@ -1,3 +1,5 @@
+import ExcelJS from "exceljs";
+import PDFDocument from "pdfkit";
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { cacheAside, invalidateCachePrefix } from "../lib/cache";
@@ -1030,25 +1032,56 @@ export async function previewAndSendFacultyReminder(
   };
 }
 
-export async function getHodAcademicIntelligence(filters: { subjectCode?: string; section?: string; group?: string } = {}) {
-  const key = `hod:academic-intel:${filters.subjectCode || "ALL"}:${filters.section || "ALL"}:${filters.group || "ALL"}`;
+export interface HodAcademicIntelligenceFilters {
+  academicYear?: string;
+  year?: number;
+  semester?: number;
+  subjectCode?: string;
+  facultyId?: string;
+  section?: string;
+  group?: string;
+}
+
+export async function getHodAcademicIntelligence(filters: HodAcademicIntelligenceFilters = {}) {
+  const key = `hod:academic-intel:${filters.academicYear || "ALL"}:${filters.year || "ALL"}:${filters.semester || "ALL"}:${filters.subjectCode || "ALL"}:${filters.facultyId || "ALL"}:${filters.section || "ALL"}:${filters.group || "ALL"}`;
   return cacheAside(key, 30, () => _getHodAcademicIntelligence(filters));
 }
 
-async function _getHodAcademicIntelligence(filters: { subjectCode?: string; section?: string; group?: string }) {
+async function _getHodAcademicIntelligence(filters: HodAcademicIntelligenceFilters) {
   const allocWhere: any = { isActive: true };
+  if (filters.academicYear) allocWhere.academicYear = filters.academicYear;
+  if (filters.year) allocWhere.year = filters.year;
+  if (filters.semester) allocWhere.semester = filters.semester;
   if (filters.subjectCode) allocWhere.subjectCode = filters.subjectCode.toUpperCase();
-  if (filters.section) allocWhere.section = filters.section;
-  if (filters.group) allocWhere.group = filters.group;
+  if (filters.facultyId) allocWhere.facultyId = filters.facultyId;
+  if (filters.section) allocWhere.section = filters.section.toUpperCase();
+  if (filters.group) allocWhere.group = filters.group.toUpperCase();
 
-  const [totalUniqueStudents, totalAllocations, allocs, subjects, records] = await Promise.all([
+  const [
+    totalUniqueStudents,
+    totalFaculty,
+    totalAllocations,
+    allocs,
+    subjects,
+    records,
+    pendingViolationReviews,
+    attendanceCounts,
+    feedbackCount,
+    solvedCount,
+    contestRegCount,
+    battlePartCount,
+    internalEntries,
+    yearSemGroups,
+    activeFacultyOptions,
+  ] = await Promise.all([
     prisma.studentMaster.count({ where: { isActive: true } }),
+    prisma.facultyMaster.count({ where: { isActive: true } }),
     prisma.labAllocation.count({ where: { isActive: true } }),
     prisma.labAllocation.findMany({
       where: allocWhere,
       include: {
         faculty: true,
-        student: { select: { id: true, registrationNumber: true, fullName: true, section: true, group: true } },
+        student: { select: { id: true, registrationNumber: true, fullName: true, section: true, group: true, year: true, semester: true, dobConfigured: true } },
       },
     }),
     prisma.subject.findMany({ where: { isLab: true }, select: { id: true, code: true, name: true } }),
@@ -1061,7 +1094,28 @@ async function _getHodAcademicIntelligence(filters: { subjectCode?: string; sect
         pendingPrograms: true,
         completionPct: true,
         pdfStatus: true,
+        approvalStatus: true,
       },
+    }),
+    prisma.violation.count({ where: { reviewStatus: "PENDING" } }),
+    prisma.attendance.groupBy({ by: ["status"], _count: { _all: true } }),
+    prisma.feedbackResponse.count(),
+    prisma.solvedProblem.count(),
+    prisma.contestRegistration.count(),
+    prisma.battleParticipant.count(),
+    prisma.internalMarkEntry.findMany({
+      select: { criteria1: true, criteria2: true, criteria3: true, subjectCode: true },
+    }),
+    prisma.studentMaster.groupBy({
+      by: ["year", "semester"],
+      where: { isActive: true },
+      _count: { _all: true },
+      orderBy: [{ year: "asc" }, { semester: "asc" }],
+    }),
+    prisma.facultyMaster.findMany({
+      where: { isActive: true },
+      select: { id: true, employeeId: true, title: true, fullName: true, email: true },
+      orderBy: { employeeId: "asc" },
     }),
   ]);
 
@@ -1098,11 +1152,17 @@ async function _getHodAcademicIntelligence(filters: { subjectCode?: string; sect
     : [];
   const userByReg = new Map(users.map((u) => [u.registrationNumber!, u]));
 
-  // Group by Faculty + Subject + Section + Group
+  // Group by Faculty + Subject + Section + Group (detailed) AND deduplicated by Faculty ID
   const facultyRowsMap = new Map<string, any>();
-  const subjectAgg = new Map<string, { subjectCode: string; allocations: number; completedPctSum: number; eligible: number }>();
+  const facultyUniqueMap = new Map<string, any>();
+  const subjectAgg = new Map<string, { subjectCode: string; subjectName: string; allocations: number; completedPctSum: number; eligible: number; approved: number; totalExperiments: number; completedExperiments: number; facultyNames: Set<string>; sections: Set<string> }>();
   const sectionAgg = new Map<string, { section: string; allocations: number; completedPctSum: number }>();
   const groupAgg = new Map<string, { group: string; allocations: number; completedPctSum: number }>();
+
+  let totalAssignedExp = 0;
+  let totalCompletedExp = 0;
+  let totalApprovedRecords = 0;
+  let totalPendingApprovals = 0;
 
   for (const a of allocs) {
     const fKey = `${a.facultyId}:${a.subjectCode}:${a.section || "-"}:${a.group}`;
@@ -1112,11 +1172,18 @@ async function _getHodAcademicIntelligence(filters: { subjectCode?: string; sect
     const comp = rec?.completedPrograms ?? 0;
     const tot = rec?.totalPrograms && rec.totalPrograms > 0 ? rec.totalPrograms : published;
     const pct = tot > 0 ? Math.min(100, Math.round((comp / tot) * 100)) : 0;
-    const elig = evaluateLabRecordEligibility(comp, tot).eligible;
+    const elig = evaluateLabRecordEligibility(comp, tot, rec?.approvalStatus).eligible;
+    const isApproved = rec?.approvalStatus === "APPROVED";
 
+    totalAssignedExp += tot;
+    totalCompletedExp += comp;
+    if (isApproved) totalApprovedRecords += 1;
+    else if (tot > 0 && comp >= tot) totalPendingApprovals += 1;
+
+    const fName = a.faculty ? formatFacultyName(a.faculty.title, a.faculty.fullName) : "Unassigned";
     const row = facultyRowsMap.get(fKey) || {
       facultyId: a.facultyId,
-      facultyName: a.faculty ? formatFacultyName(a.faculty.title, a.faculty.fullName) : "Unassigned",
+      facultyName: fName,
       employeeId: a.faculty?.employeeId || "-",
       subjectCode: a.subjectCode,
       subjectName: a.subjectName,
@@ -1130,6 +1197,7 @@ async function _getHodAcademicIntelligence(filters: { subjectCode?: string; sect
       studentsWithPending: 0,
       pctSum: 0,
       recordEligibleCount: 0,
+      pendingApprovalsCount: 0,
       linkedLeetCodeCount: 0,
     };
 
@@ -1140,13 +1208,59 @@ async function _getHodAcademicIntelligence(filters: { subjectCode?: string; sect
     else if (tot > 0) row.studentsWithPending += 1;
     row.pctSum += pct;
     if (elig) row.recordEligibleCount += 1;
+    if (rec?.approvalStatus === "PENDING" && tot > 0 && comp >= tot) row.pendingApprovalsCount += 1;
     if (u?.studentProfile?.codingProfile?.leetcodeUsername) row.linkedLeetCodeCount += 1;
     facultyRowsMap.set(fKey, row);
 
-    const sEntry = subjectAgg.get(a.subjectCode) || { subjectCode: a.subjectCode, allocations: 0, completedPctSum: 0, eligible: 0 };
+    const fu = facultyUniqueMap.get(a.facultyId) || {
+      facultyId: a.facultyId,
+      employeeId: a.faculty?.employeeId || "-",
+      facultyName: fName,
+      email: a.faculty?.email || "",
+      subjects: new Set<string>(),
+      sectionsSet: new Set<string>(),
+      groupsSet: new Set<string>(),
+      studentIds: new Set<string>(),
+      totalAssignedAssignments: 0,
+      completedAssignments: 0,
+      pendingAssignments: 0,
+      pendingApprovals: 0,
+      approvedRecords: 0,
+      pctSum: 0,
+      rowCount: 0,
+    };
+    fu.subjects.add(a.subjectCode);
+    if (a.section) fu.sectionsSet.add(a.section);
+    if (a.group) fu.groupsSet.add(a.group);
+    fu.studentIds.add(a.studentId);
+    fu.totalAssignedAssignments += tot;
+    fu.completedAssignments += comp;
+    fu.pendingAssignments += Math.max(0, tot - comp);
+    if (isApproved) fu.approvedRecords += 1;
+    else if (tot > 0 && comp >= tot) fu.pendingApprovals += 1;
+    fu.pctSum += pct;
+    fu.rowCount += 1;
+    facultyUniqueMap.set(a.facultyId, fu);
+
+    const sEntry = subjectAgg.get(a.subjectCode) || {
+      subjectCode: a.subjectCode,
+      subjectName: a.subjectName || subjectByCode.get(a.subjectCode.toUpperCase())?.name || a.subjectCode,
+      allocations: 0,
+      completedPctSum: 0,
+      eligible: 0,
+      approved: 0,
+      totalExperiments: published,
+      completedExperiments: 0,
+      facultyNames: new Set<string>(),
+      sections: new Set<string>(),
+    };
     sEntry.allocations += 1;
     sEntry.completedPctSum += pct;
+    sEntry.completedExperiments += comp;
     if (elig) sEntry.eligible += 1;
+    if (isApproved) sEntry.approved += 1;
+    sEntry.facultyNames.add(fName);
+    if (a.section) sEntry.sections.add(a.section);
     subjectAgg.set(a.subjectCode, sEntry);
 
     const secKey = a.section || "-";
@@ -1166,6 +1280,79 @@ async function _getHodAcademicIntelligence(filters: { subjectCode?: string; sect
     avgCompletionPct: r.assignedStudents > 0 ? Math.round(r.pctSum / r.assignedStudents) : 0,
   }));
 
+  // Ensure every active official faculty appears even when 0 students are allocated
+  for (const fm of activeFacultyOptions) {
+    if (!facultyUniqueMap.has(fm.id)) {
+      facultyUniqueMap.set(fm.id, {
+        facultyId: fm.id,
+        employeeId: fm.employeeId,
+        facultyName: formatFacultyName(fm.title, fm.fullName),
+        email: fm.email || "",
+        subjects: new Set<string>(),
+        sectionsSet: new Set<string>(),
+        groupsSet: new Set<string>(),
+        studentIds: new Set<string>(),
+        totalAssignedAssignments: 0,
+        completedAssignments: 0,
+        pendingAssignments: 0,
+        pendingApprovals: 0,
+        approvedRecords: 0,
+        pctSum: 0,
+        rowCount: 0,
+      });
+    }
+  }
+
+  const facultySummaries = Array.from(facultyUniqueMap.values())
+    .map((f) => ({
+      facultyId: f.facultyId,
+      employeeId: f.employeeId,
+      facultyName: f.facultyName,
+      email: f.email,
+      subjects: Array.from(f.subjects).sort(),
+      assignedSections: Array.from(f.sectionsSet).sort(),
+      assignedGroups: Array.from(f.groupsSet).sort(),
+      totalStudents: f.studentIds.size,
+      totalAssignedExperiments: f.totalAssignedAssignments,
+      completedAssignments: f.completedAssignments,
+      pendingAssignments: f.pendingAssignments,
+      pendingApprovals: f.pendingApprovals,
+      approvedRecords: f.approvedRecords,
+      avgCompletionPct: f.rowCount > 0 ? Math.round(f.pctSum / f.rowCount) : 0,
+      sections: facultyPerformance.filter((r) => r.facultyId === f.facultyId),
+    }))
+    .sort((a, b) => a.employeeId.localeCompare(b.employeeId));
+
+  // Attendance percentage
+  let totalAtt = 0;
+  let presentAtt = 0;
+  for (const ac of attendanceCounts) {
+    totalAtt += ac._count._all;
+    if (ac.status === "PRESENT" || ac.status === "LATE" || ac.status === "EXCUSED") {
+      presentAtt += ac._count._all;
+    }
+  }
+  const attendancePct = totalAtt > 0 ? Math.round((presentAtt / totalAtt) * 1000) / 10 : 0;
+
+  // Average internal marks (distinguish not entered vs actual 0)
+  const enteredMarks = internalEntries.filter(
+    (e) => e.criteria1 != null || e.criteria2 != null || e.criteria3 != null
+  );
+  const avgInternalMarks =
+    enteredMarks.length > 0
+      ? Math.round(
+          (enteredMarks.reduce(
+            (sum, e) => sum + (e.criteria1 ?? 0) + (e.criteria2 ?? 0) + (e.criteria3 ?? 0),
+            0
+          ) /
+            enteredMarks.length) *
+            10
+        ) / 10
+      : null;
+
+  const feedbackPct =
+    totalUniqueStudents > 0 ? Math.min(100, Math.round((feedbackCount / totalUniqueStudents) * 1000) / 10) : 0;
+
   // Weekly submission trend (last 7 days)
   const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
   const weekSubs = await prisma.submission.findMany({
@@ -1182,6 +1369,24 @@ async function _getHodAcademicIntelligence(filters: { subjectCode?: string; sect
   }
 
   return {
+    overview: {
+      totalStudents: totalUniqueStudents,
+      activeStudents: totalUniqueStudents,
+      totalFaculty,
+      activeLaboratories: subjects.length,
+      assignedExperiments: totalAssignedExp,
+      completedExperiments: totalCompletedExp,
+      approvedRecords: totalApprovedRecords,
+      pendingApprovals: totalPendingApprovals,
+      pendingViolationReviews,
+      attendancePct,
+      feedbackCount,
+      feedbackPct,
+      avgInternalMarks,
+      uniqueProblemsSolved: solvedCount,
+      contestParticipation: contestRegCount,
+      battleParticipation: battlePartCount,
+    },
     totals: {
       deduplicatedStudents: totalUniqueStudents,
       totalAllocations,
@@ -1191,19 +1396,45 @@ async function _getHodAcademicIntelligence(filters: { subjectCode?: string; sect
       readyPdfs: records.filter((r) => r.pdfStatus === "READY").length,
       failedPdfs: records.filter((r) => r.pdfStatus === "FAILED").length,
     },
+    yearSemesterBreakdown: yearSemGroups.map((g) => ({
+      year: g.year,
+      semester: g.semester,
+      label: `${g.year}-${g.semester}`,
+      studentCount: g._count._all,
+    })),
+    facultySummaries,
     facultyPerformance,
+    filterOptions: {
+      academicYears: ["2026-2027", "2025-2026"],
+      subjects: subjects.map((s) => ({ code: s.code, name: s.name })),
+      faculty: activeFacultyOptions.map((f) => ({
+        id: f.id,
+        employeeId: f.employeeId,
+        name: formatFacultyName(f.title, f.fullName),
+      })),
+      sections: ["A1", "A2", "A3", "A4", "A5", "A6"],
+      groups: ["A", "B"],
+    },
     charts: {
       subjectCompletion: Array.from(subjectAgg.values()).map((s) => ({
         label: s.subjectCode,
+        subjectName: s.subjectName,
         avgCompletionPct: s.allocations > 0 ? Math.round(s.completedPctSum / s.allocations) : 0,
         allocations: s.allocations,
         eligibleCount: s.eligible,
+        approvedCount: s.approved,
+        totalExperiments: s.totalExperiments,
+        completedExperiments: s.completedExperiments,
+        facultyNames: Array.from(s.facultyNames),
+        sections: Array.from(s.sections).sort(),
       })),
-      sectionPerformance: Array.from(sectionAgg.values()).map((s) => ({
-        label: s.section,
-        avgCompletionPct: s.allocations > 0 ? Math.round(s.completedPctSum / s.allocations) : 0,
-        allocations: s.allocations,
-      })),
+      sectionPerformance: Array.from(sectionAgg.values())
+        .map((s) => ({
+          label: s.section,
+          avgCompletionPct: s.allocations > 0 ? Math.round(s.completedPctSum / s.allocations) : 0,
+          allocations: s.allocations,
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
       groupPerformance: Array.from(groupAgg.values()).map((g) => ({
         label: g.group,
         avgCompletionPct: g.allocations > 0 ? Math.round(g.completedPctSum / g.allocations) : 0,
@@ -1631,5 +1862,437 @@ export async function getHodFacultyWorkload() {
       sectionGroups: Array.from(f.sections),
       assignedStudentCount: f.assignedStudents.size,
     })),
+  };
+}
+
+export async function getHodExperimentMatrix(filters: {
+  subjectCode?: string;
+  section?: string;
+  group?: string;
+  facultyId?: string;
+  page?: number;
+  limit?: number;
+}) {
+  const page = Math.max(1, Number(filters.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(filters.limit) || 25));
+  const allocWhere: any = { isActive: true };
+  if (filters.subjectCode) allocWhere.subjectCode = filters.subjectCode.toUpperCase();
+  if (filters.section) allocWhere.section = filters.section.toUpperCase();
+  if (filters.group) allocWhere.group = filters.group.toUpperCase();
+  if (filters.facultyId) allocWhere.facultyId = filters.facultyId;
+
+  const [total, allocs, subjects] = await Promise.all([
+    prisma.labAllocation.count({ where: allocWhere }),
+    prisma.labAllocation.findMany({
+      where: allocWhere,
+      include: {
+        student: { select: { id: true, registrationNumber: true, fullName: true } },
+        faculty: { select: { id: true, title: true, fullName: true } },
+      },
+      orderBy: [{ student: { registrationNumber: "asc" } }],
+      skip: (page - 1) * limit,
+      take: limit,
+    }),
+    prisma.subject.findMany({
+      where: filters.subjectCode ? { code: filters.subjectCode.toUpperCase() } : { isLab: true },
+      select: { id: true, code: true, name: true },
+    }),
+  ]);
+
+  const rawQuestions = await prisma.question.findMany({
+    where: {
+      subjectId: { in: subjects.map((s) => s.id) },
+      isPublished: true,
+      isApproved: true,
+    },
+    select: { id: true, title: true, slug: true, subjectId: true, maxMarks: true, marks: true },
+    orderBy: { createdAt: "asc" },
+  });
+  const experiments = rawQuestions.filter((q) => isLegitimateLabExperiment(q));
+
+  const regNos = allocs.map((a) => a.student.registrationNumber);
+  const users = regNos.length
+    ? await prisma.user.findMany({
+        where: { registrationNumber: { in: regNos }, deletedAt: null },
+        select: { id: true, registrationNumber: true },
+      })
+    : [];
+  const userIdByReg = new Map(users.map((u) => [u.registrationNumber!, u.id]));
+  const userIds = users.map((u) => u.id);
+
+  const [submissions, records] = await Promise.all([
+    userIds.length && experiments.length
+      ? prisma.submission.findMany({
+          where: { userId: { in: userIds } },
+          select: {
+            id: true,
+            userId: true,
+            problemId: true,
+            questionId: true,
+            status: true,
+            score: true,
+            submittedAt: true,
+          },
+          orderBy: { submittedAt: "desc" },
+        })
+      : Promise.resolve([]),
+    allocs.length
+      ? prisma.laboratoryRecord.findMany({
+          where: { labAllocationId: { in: allocs.map((a) => a.id) } },
+          select: { labAllocationId: true, approvalStatus: true, correctionNotes: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const recordByAlloc = new Map(records.map((r) => [r.labAllocationId, r]));
+  const latestSubByUserProb = new Map<string, (typeof submissions)[number]>();
+  for (const s of submissions) {
+    const pid = s.questionId || s.problemId;
+    if (!pid) continue;
+    const k = `${s.userId}:${pid}`;
+    if (!latestSubByUserProb.has(k)) latestSubByUserProb.set(k, s);
+  }
+
+  const rows = allocs.map((a) => {
+    const uid = userIdByReg.get(a.student.registrationNumber);
+    const rec = recordByAlloc.get(a.id);
+    const recApproved = rec?.approvalStatus === "APPROVED";
+    const recCorrections = rec?.approvalStatus === "CORRECTIONS_REQUESTED";
+    let completed = 0;
+    const cells = experiments.map((exp) => {
+      const sub = uid ? latestSubByUserProb.get(`${uid}:${exp.id}`) : undefined;
+      let cellStatus:
+        | "NOT_ATTEMPTED"
+        | "IN_PROGRESS"
+        | "SUBMITTED"
+        | "EVALUATED"
+        | "CORRECTION_REQUIRED"
+        | "FACULTY_APPROVED" = "NOT_ATTEMPTED";
+      if (sub) {
+        if (recApproved && sub.status === "ACCEPTED") {
+          cellStatus = "FACULTY_APPROVED";
+          completed += 1;
+        } else if (recCorrections && sub.status !== "ACCEPTED") {
+          cellStatus = "CORRECTION_REQUIRED";
+        } else if (sub.score > 0) {
+          cellStatus = "EVALUATED";
+          if (sub.status === "ACCEPTED") completed += 1;
+        } else if (sub.status === "ACCEPTED") {
+          cellStatus = "SUBMITTED";
+          completed += 1;
+        } else {
+          cellStatus = "IN_PROGRESS";
+        }
+      }
+      return {
+        experimentId: exp.id,
+        status: cellStatus,
+        submissionId: sub?.id || null,
+        marksAwarded: sub ? sub.score : null,
+        maxMarks: exp.maxMarks ?? exp.marks ?? 10,
+        facultyRemarks: rec?.correctionNotes || null,
+        submittedAt: sub?.submittedAt || null,
+      };
+    });
+    return {
+      allocationId: a.id,
+      registrationNumber: a.student.registrationNumber,
+      studentName: a.student.fullName,
+      subjectCode: a.subjectCode,
+      section: a.section || "-",
+      group: a.group,
+      facultyName: a.faculty ? formatFacultyName(a.faculty.title, a.faculty.fullName) : "Unassigned",
+      completionPct: experiments.length > 0 ? Math.round((completed / experiments.length) * 100) : 0,
+      cells,
+    };
+  });
+
+  const experimentTotals = experiments.map((exp, idx) => {
+    const done = rows.filter((r) =>
+      ["SUBMITTED", "EVALUATED", "FACULTY_APPROVED"].includes(r.cells[idx]?.status)
+    ).length;
+    return {
+      experimentId: exp.id,
+      title: exp.title,
+      maxMarks: exp.maxMarks ?? exp.marks ?? 10,
+      completionPct: rows.length > 0 ? Math.round((done / rows.length) * 100) : 0,
+    };
+  });
+
+  return {
+    experiments: experimentTotals,
+    rows,
+    pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
+  };
+}
+
+const ALERT_ACTIONS_KEY = "academic_support_alert_actions";
+
+export async function getHodAcademicSupportAlerts(filters: {
+  completionThreshold?: number;
+  subjectCode?: string;
+  section?: string;
+}) {
+  const completionThreshold = Math.min(100, Math.max(0, Number(filters.completionThreshold ?? 50)));
+  const allocWhere: any = { isActive: true };
+  if (filters.subjectCode) allocWhere.subjectCode = filters.subjectCode.toUpperCase();
+  if (filters.section) allocWhere.section = filters.section.toUpperCase();
+
+  const [allocs, records, actionsSetting, violations] = await Promise.all([
+    prisma.labAllocation.findMany({
+      where: allocWhere,
+      include: {
+        student: { select: { id: true, registrationNumber: true, fullName: true, dobConfigured: true } },
+        faculty: { select: { id: true, title: true, fullName: true } },
+      },
+    }),
+    prisma.laboratoryRecord.findMany({
+      select: { labAllocationId: true, completedPrograms: true, totalPrograms: true, approvalStatus: true },
+    }),
+    prisma.platformSettings.findUnique({ where: { key: ALERT_ACTIONS_KEY } }),
+    prisma.violation.groupBy({
+      by: ["studentId"],
+      where: { reviewStatus: "PENDING" },
+      _count: { _all: true },
+    }),
+  ]);
+
+  const recordByAlloc = new Map(records.map((r) => [r.labAllocationId, r]));
+  const actionMap = (actionsSetting?.value && typeof actionsSetting.value === "object"
+    ? (actionsSetting.value as Record<string, any>)
+    : {});
+
+  const alerts: Array<{
+    id: string;
+    type: string;
+    severity: "HIGH" | "MEDIUM" | "LOW";
+    registrationNumber: string;
+    studentName: string;
+    subjectCode: string;
+    section: string;
+    facultyName: string;
+    reason: string;
+    suggestedAction: string;
+    status: string;
+    updatedBy?: string;
+    note?: string;
+    updatedAt?: string;
+  }> = [];
+
+  for (const a of allocs) {
+    const rec = recordByAlloc.get(a.id);
+    const fName = a.faculty ? formatFacultyName(a.faculty.title, a.faculty.fullName) : "Unassigned";
+    const sec = a.section || "-";
+
+    if (!a.student.dobConfigured) {
+      const id = `creds:${a.student.registrationNumber}`;
+      const act = actionMap[id];
+      alerts.push({
+        id,
+        type: "CREDENTIALS_PENDING",
+        severity: "MEDIUM",
+        registrationNumber: a.student.registrationNumber,
+        studentName: a.student.fullName,
+        subjectCode: a.subjectCode,
+        section: sec,
+        facultyName: fName,
+        reason: "DOB login credential is not yet configured.",
+        suggestedAction: "Configure DOB via HOD Credential Import or Add Student.",
+        status: act?.status || "OPEN",
+        updatedBy: act?.updatedBy,
+        note: act?.note,
+        updatedAt: act?.updatedAt,
+      });
+    }
+
+    if (rec && rec.totalPrograms > 0) {
+      const pct = Math.round((rec.completedPrograms / rec.totalPrograms) * 100);
+      if (pct < completionThreshold) {
+        const id = `lowcomp:${a.id}`;
+        const act = actionMap[id];
+        alerts.push({
+          id,
+          type: "LOW_COMPLETION",
+          severity: pct === 0 ? "HIGH" : "MEDIUM",
+          registrationNumber: a.student.registrationNumber,
+          studentName: a.student.fullName,
+          subjectCode: a.subjectCode,
+          section: sec,
+          facultyName: fName,
+          reason: `Completion ${rec.completedPrograms}/${rec.totalPrograms} (${pct}%) is below ${completionThreshold}% threshold.`,
+          suggestedAction: "Schedule faculty check-in during next lab session.",
+          status: act?.status || "OPEN",
+          updatedBy: act?.updatedBy,
+          note: act?.note,
+          updatedAt: act?.updatedAt,
+        });
+      }
+      if (rec.completedPrograms >= rec.totalPrograms && rec.approvalStatus === "PENDING") {
+        const id = `approval:${a.id}`;
+        const act = actionMap[id];
+        alerts.push({
+          id,
+          type: "PENDING_APPROVAL",
+          severity: "LOW",
+          registrationNumber: a.student.registrationNumber,
+          studentName: a.student.fullName,
+          subjectCode: a.subjectCode,
+          section: sec,
+          facultyName: fName,
+          reason: `All ${rec.totalPrograms} experiments completed; awaiting faculty approval.`,
+          suggestedAction: "Follow up with assigned faculty to review record.",
+          status: act?.status || "OPEN",
+          updatedBy: act?.updatedBy,
+          note: act?.note,
+          updatedAt: act?.updatedAt,
+        });
+      }
+    }
+  }
+
+  return {
+    thresholds: { completionThreshold },
+    pendingViolationStudents: violations.length,
+    summary: {
+      total: alerts.length,
+      open: alerts.filter((a) => a.status === "OPEN").length,
+      acknowledged: alerts.filter((a) => a.status === "ACKNOWLEDGED").length,
+      followUp: alerts.filter((a) => a.status === "FOLLOW_UP").length,
+      resolved: alerts.filter((a) => a.status === "RESOLVED").length,
+    },
+    alerts,
+  };
+}
+
+export async function updateAcademicSupportAlertAction(
+  actorId: string,
+  payload: { alertId: string; action: "ACKNOWLEDGE" | "FOLLOW_UP" | "RESOLVE"; note?: string }
+) {
+  if (!payload.alertId) throw new ApiError("alertId is required", 400);
+  const statusMap = {
+    ACKNOWLEDGE: "ACKNOWLEDGED",
+    FOLLOW_UP: "FOLLOW_UP",
+    RESOLVE: "RESOLVED",
+  } as const;
+  const nextStatus = statusMap[payload.action];
+  if (!nextStatus) throw new ApiError("Invalid alert action", 400);
+
+  const actor = await prisma.user.findUnique({ where: { id: actorId }, select: { email: true, fullName: true } });
+  const existing = await prisma.platformSettings.findUnique({ where: { key: ALERT_ACTIONS_KEY } });
+  const map = existing?.value && typeof existing.value === "object"
+    ? { ...(existing.value as Record<string, any>) }
+    : {};
+  const entry = {
+    status: nextStatus,
+    note: payload.note?.trim() || null,
+    updatedBy: actor?.fullName || actor?.email || actorId,
+    updatedAt: new Date().toISOString(),
+  };
+  map[payload.alertId] = entry;
+
+  await prisma.$transaction([
+    prisma.platformSettings.upsert({
+      where: { key: ALERT_ACTIONS_KEY },
+      create: { key: ALERT_ACTIONS_KEY, value: map as any, updatedBy: actorId },
+      update: { value: map as any, updatedBy: actorId },
+    }),
+    prisma.auditLog.create({
+      data: {
+        actorId,
+        action: `SUPPORT_ALERT_${payload.action}`,
+        resource: "AcademicSupportAlert",
+        resourceId: payload.alertId,
+        details: entry as any,
+      },
+    }),
+  ]);
+
+  return { alertId: payload.alertId, ...entry };
+}
+
+export async function exportHodAcademicIntelligence(
+  format: "csv" | "xlsx" | "pdf",
+  filters: HodAcademicIntelligenceFilters = {}
+): Promise<{ filename: string; contentType: string; buffer: Buffer }> {
+  const data = await getHodAcademicIntelligence(filters);
+  const stamp = new Date().toISOString().slice(0, 10);
+  const rows = data.facultySummaries.map((f) => ({
+    employeeId: f.employeeId,
+    facultyName: f.facultyName,
+    subjects: f.subjects.join(", "),
+    sections: f.assignedSections.join(", "),
+    totalStudents: f.totalStudents,
+    assignedExperiments: f.totalAssignedExperiments,
+    completedAssignments: f.completedAssignments,
+    pendingApprovals: f.pendingApprovals,
+    avgCompletionPct: f.avgCompletionPct,
+  }));
+
+  if (format === "xlsx") {
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("Academic Intelligence");
+    ws.columns = [
+      { header: "Faculty ID", key: "employeeId", width: 14 },
+      { header: "Faculty Name", key: "facultyName", width: 28 },
+      { header: "Subjects", key: "subjects", width: 16 },
+      { header: "Sections", key: "sections", width: 18 },
+      { header: "Assigned Students", key: "totalStudents", width: 18 },
+      { header: "Assigned Exp", key: "assignedExperiments", width: 14 },
+      { header: "Completed", key: "completedAssignments", width: 12 },
+      { header: "Pending Approvals", key: "pendingApprovals", width: 18 },
+      { header: "Completion %", key: "avgCompletionPct", width: 14 },
+    ];
+    ws.addRows(rows);
+    const out = await wb.xlsx.writeBuffer();
+    return {
+      filename: `RGMCSE_Academic_Intelligence_${stamp}.xlsx`,
+      contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      buffer: Buffer.from(out),
+    };
+  }
+
+  if (format === "pdf") {
+    const buf = await new Promise<Buffer>((resolve, reject) => {
+      const doc = new PDFDocument({ margin: 36, size: "A4", layout: "landscape" });
+      const chunks: Buffer[] = [];
+      doc.on("data", (c) => chunks.push(c));
+      doc.on("end", () => resolve(Buffer.concat(chunks)));
+      doc.on("error", reject);
+
+      doc.fontSize(16).fillColor("#2D493B").text("RGMCET — Department of CSE", { align: "center" });
+      doc.fontSize(12).fillColor("#18221D").text("HOD Academic Intelligence Consolidated Report", { align: "center" });
+      doc.fontSize(9).fillColor("#68736C").text(`Generated: ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST`, { align: "center" });
+      doc.moveDown(1);
+
+      doc.fontSize(10).fillColor("#2D493B").text(
+        `Students: ${data.overview.totalStudents} | Faculty: ${data.overview.totalFaculty} | Labs: ${data.overview.activeLaboratories} | Pending Approvals: ${data.overview.pendingApprovals} | Pending Violations: ${data.overview.pendingViolationReviews} | Attendance: ${data.overview.attendancePct}%`
+      );
+      doc.moveDown(0.8);
+
+      for (const r of rows) {
+        doc.fontSize(9).fillColor("#18221D").text(
+          `${r.employeeId} | ${r.facultyName} | Subjects: ${r.subjects || "-"} | Sections: ${r.sections || "-"} | Students: ${r.totalStudents} | Completion: ${r.avgCompletionPct}% | Pending Approvals: ${r.pendingApprovals}`
+        );
+      }
+      doc.end();
+    });
+    return {
+      filename: `RGMCSE_Academic_Intelligence_${stamp}.pdf`,
+      contentType: "application/pdf",
+      buffer: buf,
+    };
+  }
+
+  const header = "Faculty ID,Faculty Name,Subjects,Sections,Assigned Students,Assigned Exp,Completed,Pending Approvals,Completion %";
+  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const csvLines = rows.map((r) =>
+    [r.employeeId, r.facultyName, r.subjects, r.sections, r.totalStudents, r.assignedExperiments, r.completedAssignments, r.pendingApprovals, r.avgCompletionPct]
+      .map(esc)
+      .join(",")
+  );
+  return {
+    filename: `RGMCSE_Academic_Intelligence_${stamp}.csv`,
+    contentType: "text/csv; charset=utf-8",
+    buffer: Buffer.from([header, ...csvLines].join("\n"), "utf8"),
   };
 }
