@@ -62,6 +62,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
   const [monacoMounted, setMonacoMounted] = useState(false);
   const [useFallback, setUseFallback] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const fallbackRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<any>(null);
   const runRef = useRef(onRunShortcut);
   const saveRef = useRef(onSaveShortcut);
@@ -111,7 +112,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
   // clipboard events, shortcuts, beforeinput, drag/drop, middle-click paste,
   // and context menu BEFORE Monaco or textarea handlers can mutate content.
   useEffect(() => {
-    const el = containerRef.current;
+    const el = useFallback ? fallbackRef.current : containerRef.current;
     if (!el) return;
 
     const onKeyDownCapture = (e: KeyboardEvent) => {
@@ -316,7 +317,7 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
   const monacoLang = toMonacoLanguage(language);
   const lines = value.split("\n");
   const fallbackEditor = (
-    <div ref={containerRef} className="flex h-full w-full overflow-hidden font-mono text-sm">
+    <div ref={fallbackRef} className="flex h-full w-full overflow-hidden font-mono text-sm">
       <div
         aria-hidden="true"
         className="select-none border-r px-3 py-3 text-right leading-6 opacity-60"
