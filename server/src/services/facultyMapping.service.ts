@@ -23,6 +23,8 @@ export interface AllocationUploadRow {
   uploadedDob?: string | null;
   uploadedEmail?: string | null;
   uploadedMobile?: string | null;
+  credentialsPending?: boolean;
+  profileIncomplete?: boolean;
   officialName: string | null;
   officialDepartment: string | null;
   officialYear: number | null;
@@ -38,7 +40,8 @@ export interface AllocationUploadRow {
     | "duplicate"
     | "already_allocated"
     | "faculty_conflict"
-    | "academic_mismatch";
+    | "academic_mismatch"
+    | "invalid";
   reason: string | null;
   existingFacultyName?: string | null;
 }
@@ -337,64 +340,7 @@ export async function previewFacultyAllocationMapping(params: {
     }
     seenInFile.add(reg);
 
-    const official = masterMap.get(reg);
-    if (!official) {
-      if (isHod && item.name && item.dob) {
-        const parsedDob = normalizeDob(item.dob);
-        if (parsedDob.iso && parsedDob.display) {
-          rows.push({
-            rowNumber: idx + 1,
-            registrationNumber: reg,
-            uploadedName: item.name,
-            uploadedDob: parsedDob.display,
-            uploadedEmail: item.email,
-            uploadedMobile: item.mobile,
-            officialName: item.name,
-            officialDepartment: params.department || "CSE",
-            officialYear: params.year,
-            officialSemester: params.semester,
-            officialSection: params.section || null,
-            officialGroup: params.group || null,
-            status: "new_student",
-            reason: "New student will be created and allocated",
-          });
-          return;
-        }
-        rows.push({
-          rowNumber: idx + 1,
-          registrationNumber: reg,
-          uploadedName: item.name,
-          uploadedDob: item.dob,
-          officialName: null,
-          officialDepartment: null,
-          officialYear: null,
-          officialSemester: null,
-          officialSection: null,
-          officialGroup: null,
-          status: "missing_credentials",
-          reason: parsedDob.error || "Invalid Date of Birth (expected DD/MM/YYYY)",
-        });
-        return;
-      }
-      if (isHod) {
-        rows.push({
-          rowNumber: idx + 1,
-          registrationNumber: reg,
-          uploadedName: item.name,
-          uploadedDob: item.dob,
-          uploadedEmail: item.email,
-          uploadedMobile: item.mobile,
-          officialName: null,
-          officialDepartment: null,
-          officialYear: null,
-          officialSemester: null,
-          officialSection: null,
-          officialGroup: null,
-          status: "missing_credentials",
-          reason: "Enter Full Name and Date of Birth (DD/MM/YYYY) or upload complete file",
-        });
-        return;
-      }
+    if (!/^[0-9A-Z]{5,20}$/.test(reg)) {
       rows.push({
         rowNumber: idx + 1,
         registrationNumber: reg,
@@ -405,8 +351,39 @@ export async function previewFacultyAllocationMapping(params: {
         officialSemester: null,
         officialSection: null,
         officialGroup: null,
-        status: "not_found",
-        reason: "Not found in authoritative Student Master Database",
+        status: "invalid",
+        reason: "Invalid registration number format",
+      });
+      return;
+    }
+
+    const official = masterMap.get(reg);
+    if (!official) {
+      const parsedDob = item.dob ? normalizeDob(item.dob) : { iso: null, display: null, error: null };
+      const hasValidDob = Boolean(parsedDob.iso && parsedDob.display);
+      const hasName = Boolean(item.name && item.name.trim());
+      const notes: string[] = [];
+      if (!hasName) notes.push("PROFILE_INCOMPLETE");
+      if (!hasValidDob) notes.push(item.dob ? `CREDENTIALS_PENDING (${parsedDob.error || "invalid DOB"})` : "CREDENTIALS_PENDING");
+      rows.push({
+        rowNumber: idx + 1,
+        registrationNumber: reg,
+        uploadedName: item.name,
+        uploadedDob: hasValidDob ? parsedDob.display : null,
+        uploadedEmail: item.email,
+        uploadedMobile: item.mobile,
+        credentialsPending: !hasValidDob,
+        profileIncomplete: !hasName,
+        officialName: item.name || null,
+        officialDepartment: params.department || "CSE",
+        officialYear: params.year,
+        officialSemester: params.semester,
+        officialSection: params.section ? params.section.toUpperCase() : null,
+        officialGroup: params.group ? params.group.toUpperCase() : null,
+        status: "new_student",
+        reason: notes.length > 0
+          ? `New student (${notes.join(" • ")}) — eligible for allocation`
+          : "New student — ready to create & allocate",
       });
       return;
     }
@@ -496,13 +473,25 @@ export async function previewFacultyAllocationMapping(params: {
     });
   });
 
+  const newStudentCount = rows.filter((r) => r.status === "new_student").length;
+  const validCount = rows.filter((r) => r.status === "valid").length;
+  const existingStudentCount = rows.filter((r) =>
+    r.status === "valid" ||
+    r.status === "already_allocated" ||
+    r.status === "faculty_conflict" ||
+    r.status === "name_mismatch" ||
+    r.status === "academic_mismatch"
+  ).length;
+
   return {
     faculty: { id: faculty.id, fullName: faculty.fullName, employeeId: faculty.employeeId },
     summary: {
       totalRows: rows.length,
-      newStudentCount: rows.filter((r) => r.status === "new_student").length,
-      existingStudentCount: rows.filter((r) => r.status === "valid" || r.status === "already_allocated" || r.status === "faculty_conflict" || r.status === "name_mismatch" || r.status === "academic_mismatch").length,
-      validCount: rows.filter((r) => r.status === "valid").length,
+      newStudentCount,
+      existingStudentCount,
+      validCount,
+      readyForAllocationCount: validCount + newStudentCount,
+      credentialsPendingCount: rows.filter((r) => r.status === "new_student" && r.credentialsPending).length,
       nameMismatchCount: rows.filter((r) => r.status === "name_mismatch").length,
       missingCredentialsCount: rows.filter((r) => r.status === "missing_credentials").length,
       notFoundCount: rows.filter((r) => r.status === "not_found").length,
@@ -510,6 +499,7 @@ export async function previewFacultyAllocationMapping(params: {
       alreadyAllocatedCount: rows.filter((r) => r.status === "already_allocated").length,
       conflictCount: rows.filter((r) => r.status === "faculty_conflict").length,
       academicMismatchCount: rows.filter((r) => r.status === "academic_mismatch").length,
+      invalidCount: rows.filter((r) => r.status === "invalid").length,
     },
     rows,
   };
@@ -519,7 +509,7 @@ export async function confirmFacultyAllocationMapping(params: {
   actorId: string;
   actorRole: string;
   registrationNumbers: string[];
-  newStudents?: Array<{ registrationNumber: string; fullName: string; dateOfBirth: string; email?: string; mobileNumber?: string }>;
+  newStudents?: Array<{ registrationNumber: string; fullName?: string; dateOfBirth?: string; email?: string; mobileNumber?: string }>;
   academicYear: string;
   year: number;
   semester: number;
@@ -540,44 +530,58 @@ export async function confirmFacultyAllocationMapping(params: {
   const subjectName =
     String(params.subjectName || "").trim() ||
     (subjectCode === "ML" ? "Machine Learning Lab" : subjectCode === "CNS" ? "Cryptography & Network Security Lab" : `${subjectCode} Lab`);
-  const newStudentList = isHod && Array.isArray(params.newStudents) ? params.newStudents : [];
+  const newStudentList = Array.isArray(params.newStudents) ? params.newStudents : [];
   const cleanRegs = Array.from(
     new Set([
       ...(params.registrationNumbers || []).map(normalizeRegNo),
       ...newStudentList.map((s) => normalizeRegNo(s.registrationNumber)),
-    ].filter(Boolean))
+    ].filter((r) => /^[0-9A-Z]{5,20}$/.test(r)))
   );
   if (cleanRegs.length === 0) throw new ApiError("No valid registration numbers selected for allocation.", 400);
 
-  const preparedNewStudents: Array<{
-    reg: string;
-    fullName: string;
-    dobHash: string;
-    email?: string;
-    mobileNumber?: string;
-  }> = [];
+  const newMetaByReg = new Map<string, { fullName?: string; dateOfBirth?: string; email?: string; mobileNumber?: string }>();
   for (const ns of newStudentList) {
     const reg = normalizeRegNo(ns.registrationNumber);
-    const fullName = String(ns.fullName || "").trim();
-    const parsedDob = normalizeDob(String(ns.dateOfBirth || ""));
-    if (!reg || !fullName || !parsedDob.iso) continue;
-    const dobHash = await argon2.hash(parsedDob.iso + env.DOB_PEPPER);
-    preparedNewStudents.push({
-      reg,
-      fullName,
-      dobHash,
-      email: ns.email ? String(ns.email).trim() : undefined,
-      mobileNumber: ns.mobileNumber ? String(ns.mobileNumber).trim() : undefined,
-    });
+    if (reg) newMetaByReg.set(reg, ns);
   }
 
   const existingMasterStudents = await prisma.studentMaster.findMany({
     where: { registrationNumber: { in: cleanRegs } },
   });
   const studentByReg = new Map(existingMasterStudents.map((s) => [normalizeRegNo(s.registrationNumber), s]));
+
+  const preparedNewStudents: Array<{
+    reg: string;
+    fullName: string;
+    dobHash: string | null;
+    dobConfigured: boolean;
+    profileCompleted: boolean;
+    email?: string;
+    mobileNumber?: string;
+  }> = [];
+
+  for (const reg of cleanRegs) {
+    if (studentByReg.has(reg)) continue;
+    const ns = newMetaByReg.get(reg);
+    const fullName = String(ns?.fullName || "").trim() || reg;
+    const hasRealName = Boolean(ns?.fullName && ns.fullName.trim());
+    const parsedDob = ns?.dateOfBirth ? normalizeDob(String(ns.dateOfBirth)) : { iso: null, display: null };
+    const dobHash = parsedDob.iso ? await argon2.hash(parsedDob.iso + env.DOB_PEPPER) : null;
+    preparedNewStudents.push({
+      reg,
+      fullName,
+      dobHash,
+      dobConfigured: Boolean(dobHash),
+      profileCompleted: Boolean(hasRealName && dobHash),
+      email: ns?.email ? String(ns.email).trim() : undefined,
+      mobileNumber: ns?.mobileNumber ? String(ns.mobileNumber).trim() : undefined,
+    });
+  }
+
   const batchId = `alloc-${crypto.randomBytes(6).toString("hex")}`;
 
   const result = await prisma.$transaction(async (tx) => {
+    let studentsCreated = 0;
     for (const pns of preparedNewStudents) {
       if (studentByReg.has(pns.reg)) continue;
       const createdMaster = await tx.studentMaster.create({
@@ -592,12 +596,14 @@ export async function confirmFacultyAllocationMapping(params: {
           section: params.section ? params.section.toUpperCase() : "A1",
           group: ((params.group || "A").toUpperCase() === "B" ? "B" : "A") as AllocationGroup,
           dobHash: pns.dobHash,
-          dobConfigured: true,
+          dobConfigured: pns.dobConfigured,
+          profileCompleted: pns.profileCompleted,
           ...(pns.email ? { email: pns.email } : {}),
           ...(pns.mobileNumber ? { mobileNumber: pns.mobileNumber } : {}),
           isActive: true,
         },
       });
+      studentsCreated += 1;
       const existingUser = await tx.user.findFirst({
         where: { registrationNumber: pns.reg },
         select: { id: true },
@@ -692,10 +698,15 @@ export async function confirmFacultyAllocationMapping(params: {
       },
     });
 
-    return { batchId, created, reassigned };
+    return { batchId, studentsCreated, created, reassigned };
   });
 
-  await invalidateCachePrefix("leaderboard:").catch(() => {});
+  await Promise.all([
+    invalidateCachePrefix("leaderboard:").catch(() => {}),
+    invalidateCachePrefix("hod:").catch(() => {}),
+    invalidateCachePrefix("faculty:").catch(() => {}),
+    invalidateCachePrefix("student:").catch(() => {}),
+  ]);
   return result;
 }
 

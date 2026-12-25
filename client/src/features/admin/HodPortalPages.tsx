@@ -256,6 +256,7 @@ export function HodStudentsPage() {
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [dobFilter, setDobFilter] = useState("");
   const [page, setPage] = useState(1);
   const [confirmAction, setConfirmAction] = useState<{
     type: "toggle" | "revoke";
@@ -320,7 +321,7 @@ export function HodStudentsPage() {
   });
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["hod-students", page, search, group, statusFilter],
+    queryKey: ["hod-students", page, search, group, statusFilter, dobFilter],
     queryFn: async () => {
       const params = new URLSearchParams();
       params.set("page", String(page));
@@ -328,6 +329,7 @@ export function HodStudentsPage() {
       if (search.trim()) params.set("search", search.trim());
       if (group) params.set("group", group);
       if (statusFilter) params.set("isActive", statusFilter);
+      if (dobFilter) params.set("dobConfigured", dobFilter);
       const res = await api.get(`/portal/hod/students?${params.toString()}`);
       return res.data.data;
     },
@@ -598,6 +600,19 @@ export function HodStudentsPage() {
           <option value="">All Groups</option>
           <option value="A">Group A</option>
           <option value="B">Group B</option>
+        </select>
+        <select
+          value={dobFilter}
+          onChange={(e) => {
+            setDobFilter(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Filter by DOB credentials"
+          className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+        >
+          <option value="">All Credentials</option>
+          <option value="false">Credentials Pending</option>
+          <option value="true">Credentials Configured</option>
         </select>
         <select
           value={statusFilter}

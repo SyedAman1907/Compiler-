@@ -182,14 +182,17 @@ export function FacultyStudentMappingPage() {
         )
         .map((r: any) => r.registrationNumber);
       const newStudentsFromPreview = (preview?.rows || [])
-        .filter((r: any) => r.status === "new_student" && r.uploadedName && r.uploadedDob)
-        .map((r: any) => ({
-          registrationNumber: r.registrationNumber,
-          fullName: r.uploadedName,
-          dateOfBirth: r.uploadedDob,
-          email: r.uploadedEmail || undefined,
-          mobileNumber: r.uploadedMobile || undefined,
-        }));
+        .filter((r: any) => r.status === "new_student")
+        .map((r: any) => {
+          const manual = manualEdits[r.registrationNumber];
+          return {
+            registrationNumber: r.registrationNumber,
+            fullName: (manual?.fullName?.trim() || r.uploadedName || "").trim() || undefined,
+            dateOfBirth: (manual?.dateOfBirth?.trim() || r.uploadedDob || "").trim() || undefined,
+            email: r.uploadedEmail || undefined,
+            mobileNumber: r.uploadedMobile || undefined,
+          };
+        });
       const manualNewStudents = (preview?.rows || [])
         .filter((r: any) => r.status === "missing_credentials" && isValidManualEntry(r.registrationNumber))
         .map((r: any) => ({
@@ -464,12 +467,12 @@ export function FacultyStudentMappingPage() {
             ) : preview ? (
               <>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
-                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Valid</span><strong>{preview.summary.validCount}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Ready</span><strong>{preview.summary.readyForAllocationCount ?? (preview.summary.validCount + (preview.summary.newStudentCount ?? 0))}</strong></div>
                   <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">New Students</span><strong>{preview.summary.newStudentCount ?? 0}</strong></div>
                   <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Existing</span><strong>{preview.summary.existingStudentCount ?? 0}</strong></div>
                   <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Allocated</span><strong>{preview.summary.alreadyAllocatedCount}</strong></div>
-                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Missing / Not Found</span><strong>{(preview.summary.missingCredentialsCount ?? 0) + (preview.summary.notFoundCount ?? 0)}</strong></div>
-                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Conflicts / Dup</span><strong>{(preview.summary.conflictCount ?? 0) + (preview.summary.academicMismatchCount ?? 0) + (preview.summary.duplicateCount ?? 0) + (preview.summary.nameMismatchCount ?? 0)}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Creds Pending</span><strong>{preview.summary.credentialsPendingCount ?? 0}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Conflicts / Dup</span><strong>{(preview.summary.conflictCount ?? 0) + (preview.summary.academicMismatchCount ?? 0) + (preview.summary.duplicateCount ?? 0) + (preview.summary.invalidCount ?? 0)}</strong></div>
                 </div>
 
                 {isHod && preview.summary.conflictCount > 0 && (
