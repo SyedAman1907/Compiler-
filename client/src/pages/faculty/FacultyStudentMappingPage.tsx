@@ -174,8 +174,16 @@ export function FacultyStudentMappingPage() {
             r.status === "valid" || (allowReassign && isHod && r.status === "faculty_conflict")
         )
         .map((r: any) => r.registrationNumber);
+      const newStudents = (preview?.rows || [])
+        .filter((r: any) => r.status === "new_student" && r.uploadedName && r.uploadedDob)
+        .map((r: any) => ({
+          registrationNumber: r.registrationNumber,
+          fullName: r.uploadedName,
+          dateOfBirth: r.uploadedDob,
+        }));
       const res = await api.post("/portal/allocations/confirm", {
         registrationNumbers: validRegs,
+        newStudents,
         academicYear,
         year,
         semester,
@@ -438,11 +446,11 @@ export function FacultyStudentMappingPage() {
               <>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
                   <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Valid</span><strong>{preview.summary.validCount}</strong></div>
-                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Name Mismatch</span><strong>{preview.summary.nameMismatchCount}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">New Students</span><strong>{preview.summary.newStudentCount ?? 0}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Missing Creds</span><strong>{preview.summary.missingCredentialsCount ?? 0}</strong></div>
                   <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Not Found</span><strong>{preview.summary.notFoundCount}</strong></div>
                   <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Duplicate</span><strong>{preview.summary.duplicateCount}</strong></div>
-                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Allocated</span><strong>{preview.summary.alreadyAllocatedCount}</strong></div>
-                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Conflicts</span><strong>{preview.summary.conflictCount}</strong></div>
+                  <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Conflicts</span><strong>{(preview.summary.conflictCount ?? 0) + (preview.summary.academicMismatchCount ?? 0)}</strong></div>
                 </div>
 
                 {isHod && preview.summary.conflictCount > 0 && (
@@ -494,7 +502,7 @@ export function FacultyStudentMappingPage() {
                       variant="orange"
                       disabled={
                         confirmMutation.isPending ||
-                        (preview.summary.validCount === 0 && !(allowReassign && isHod && preview.summary.conflictCount > 0))
+                        ((preview.summary.validCount + (preview.summary.newStudentCount ?? 0)) === 0 && !(allowReassign && isHod && preview.summary.conflictCount > 0))
                       }
                       onClick={() => confirmMutation.mutate()}
                     >
