@@ -485,9 +485,9 @@ export async function retryLabRecordPdfHandler(req: AuthRequest, res: Response, 
         throw new ApiError("You are only authorized to regenerate your own laboratory records", 403);
       }
     }
-    if (record.totalPrograms === 0 || (record.completedPrograms / record.totalPrograms) * 100 <= 70) {
+    if (record.totalPrograms === 0 || record.completedPrograms < record.totalPrograms || record.approvalStatus !== "APPROVED") {
       throw new ApiError(
-        "Strictly greater than 70% laboratory completion is required before generating PDF",
+        "All required experiments must be completed and approved by your assigned faculty before generating the final PDF",
         400
       );
     }

@@ -224,32 +224,43 @@ export function StudentLabsPage() {
             const pendingPrograms = Math.max(0, totalPrograms - completedPrograms);
             const rawPct = totalPrograms > 0 ? (completedPrograms / totalPrograms) * 100 : 0;
             const displayPct = Math.round(rawPct * 10) / 10;
-            const eligibleForPdf = totalPrograms > 0 && rawPct > 70;
+            const approvalStatus = rec?.approvalStatus ?? "PENDING";
+            const canPreview = totalPrograms > 0 && completedPrograms > 0;
+            const eligibleForPdf = totalPrograms > 0 && completedPrograms === totalPrograms && approvalStatus === "APPROVED";
             const marksObtained = rec?.marksObtained ?? 0;
             const maxMarks =
               rec?.maxMarks ??
               experiments.reduce((acc: number, e: any) => acc + (Number(e.maxMarks) || 0), 0);
             const pdfStatus = rec?.pdfStatus ?? "NOT_ELIGIBLE";
-            const pdfState: "LOCKED" | "ELIGIBLE" | "GENERATING" | "READY" | "FAILED" = !eligibleForPdf
-              ? "LOCKED"
-              : (rec?.id && pdfBusyId === rec.id) || pdfStatus === "GENERATING"
-              ? "GENERATING"
-              : pdfStatus === "FAILED"
-              ? "FAILED"
-              : pdfStatus === "READY"
-              ? "READY"
-              : "ELIGIBLE";
+            const isAccountLocked = Boolean(student?.isSuspended);
+            const labStatus: "LOCKED" | "NOT STARTED" | "IN PROGRESS" | "PENDING APPROVAL" | "COMPLETED" =
+              isAccountLocked
+                ? "LOCKED"
+                : totalPrograms > 0 && completedPrograms === totalPrograms && approvalStatus === "APPROVED"
+                ? "COMPLETED"
+                : totalPrograms > 0 && completedPrograms === totalPrograms
+                ? "PENDING APPROVAL"
+                : completedPrograms > 0
+                ? "IN PROGRESS"
+                : "NOT STARTED";
+
+            const pdfState: "NOT_READY" | "GENERATING" | "READY" | "FAILED" =
+              (rec?.id && pdfBusyId === rec.id) || pdfStatus === "GENERATING"
+                ? "GENERATING"
+                : pdfStatus === "FAILED"
+                ? "FAILED"
+                : eligibleForPdf && pdfStatus === "READY"
+                ? "READY"
+                : "NOT_READY";
 
             const pdfStateMessage =
               pdfState === "GENERATING"
                 ? "Generating your laboratory record..."
-                : pdfState === "READY"
-                ? "Your laboratory record is ready."
-                : pdfState === "FAILED"
-                ? "PDF generation failed. Please retry."
-                : pdfState === "ELIGIBLE"
-                ? "Eligible (>70%) — click Preview or Download to generate."
-                : "Complete >70% to unlock PDF.";
+                : eligibleForPdf
+                ? "Approved by faculty — ready to download final PDF."
+                : canPreview
+                ? "Preview available. Final PDF unlocks after all experiments are approved by assigned faculty."
+                : "Allocated & accessible — open IDE to start experiments.";
             const safeName = (student.fullName || "STUDENT")
               .trim()
               .toUpperCase()
@@ -295,19 +306,13 @@ export function StudentLabsPage() {
                     )}
                   </div>
                   <StatusBadge
-                    label={
-                      pdfState === "READY"
-                        ? completedPrograms === totalPrograms
-                          ? "READY (Complete)"
-                          : "READY (>70%)"
-                        : pdfState
-                    }
+                    label={labStatus}
                     variant={
-                      pdfState === "READY"
+                      labStatus === "COMPLETED"
                         ? "success"
-                        : pdfState === "FAILED"
+                        : labStatus === "LOCKED"
                         ? "danger"
-                        : pdfState === "GENERATING" || pdfState === "ELIGIBLE"
+                        : labStatus === "IN PROGRESS" || labStatus === "PENDING APPROVAL"
                         ? "accent"
                         : "neutral"
                     }
@@ -344,7 +349,11 @@ export function StudentLabsPage() {
                       Record Completion: {completedPrograms}/{totalPrograms} ({displayPct}%)
                     </span>
                     <span className="text-[11px] text-muted-foreground">
-                      {eligibleForPdf ? "Eligible for Download" : "Requires > 70% completion"}
+                      {eligibleForPdf
+                        ? "Faculty Approved — Ready for Download"
+                        : canPreview
+                        ? "Preview Available • Final PDF Requires Faculty Approval"
+                        : "Open IDE to begin experiments"}
                     </span>
                   </div>
                   <Progress value={rawPct} className="h-2.5" />
@@ -377,18 +386,20 @@ export function StudentLabsPage() {
                       Open IDE
                     </Link>
                   </Button>
+                  {rec?.id && canPreview && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={pdfBusyId === rec.id}
+                      onClick={() => handlePdf(rec.id, true, fileName)}
+                    >
+                      <Eye className="h-3.5 w-3.5 mr-1" />
+                      Preview Record
+                    </Button>
+                  )}
                   {rec?.id && eligibleForPdf ? (
                     <>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={pdfBusyId === rec.id}
-                        onClick={() => handlePdf(rec.id, true, fileName)}
-                      >
-                        <Eye className="h-3.5 w-3.5 mr-1" />
-                        Preview Record
-                      </Button>
                       <Button
                         type="button"
                         size="sm"
@@ -433,9 +444,9 @@ export function StudentLabsPage() {
                       )}
                     </>
                   ) : (
-                    <Button type="button" size="sm" variant="outline" disabled>
+                    <Button type="button" size="sm" variant="outline" disabled title="All required experiments must be approved by your assigned faculty">
                       <Lock className="h-3.5 w-3.5 mr-1" />
-                      Download Lab Record PDF
+                      Download Final PDF (Faculty Approval Required)
                     </Button>
                   )}
                 </div>
@@ -471,9 +482,14 @@ export function StudentLabsPage() {
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
                               <span className="font-mono text-[11px] text-muted-foreground">
-                                {exp.awardedMarks ?? 0}/{exp.maxMarks ?? 10}
+                                {exp.status === "NOT_ATTEMPTED" ? "—" : (exp.awardedMarks ?? 0)}/{exp.maxMarks ?? 10}
                               </span>
                               {renderExperimentBadge(exp.status)}
+                              <Button asChild size="sm" variant="ghost" className="h-6 px-2 text-[11px]">
+                                <Link to={`/student/compiler?problemId=${exp.id}&labMode=1&subject=${lab.subjectCode}`}>
+                                  {exp.status === "CORRECTIONS_REQUESTED" ? "Resubmit" : "Open IDE"}
+                                </Link>
+                              </Button>
                             </div>
                           </div>
                         ))}

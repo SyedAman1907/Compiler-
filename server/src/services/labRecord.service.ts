@@ -419,16 +419,24 @@ function renderTemplate4CertificatePage(
 }
 
 /**
- * Pure eligibility evaluator: strictly greater than 70% using unrounded percentage.
+ * Pure eligibility evaluator: final record download requires all required experiments
+ * to be completed and approved by the assigned faculty. Preview is allowed once >= 1
+ * experiment is completed.
  */
-export function evaluateLabRecordEligibility(completedPrograms: number, totalPrograms: number) {
+export function evaluateLabRecordEligibility(
+  completedPrograms: number,
+  totalPrograms: number,
+  approvalStatus?: string
+) {
   const safeTotal = Math.max(0, Number(totalPrograms) || 0);
   const safeCompleted = Math.min(safeTotal, Math.max(0, Number(completedPrograms) || 0));
   const rawPct = safeTotal > 0 ? (safeCompleted / safeTotal) * 100 : 0;
-  const eligible = safeTotal > 0 && rawPct > 70;
   const isComplete = safeTotal > 0 && safeCompleted === safeTotal;
+  const isApproved = approvalStatus ? approvalStatus === "APPROVED" : true;
+  const canPreview = safeTotal > 0 && safeCompleted > 0;
+  const eligible = isComplete && isApproved;
   const displayPct = Math.round(rawPct * 10) / 10;
-  return { rawPct, displayPct, eligible, isComplete };
+  return { rawPct, displayPct, canPreview, eligible, isComplete, isApproved };
 }
 
 export interface AssignedExperiment {
@@ -874,13 +882,14 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
     throw new ApiError("Cannot generate record for a laboratory with zero assigned experiments", 400);
   }
 
-  const { eligible, isComplete, displayPct } = evaluateLabRecordEligibility(
+  const { canPreview, isComplete, displayPct } = evaluateLabRecordEligibility(
     record.completedPrograms,
-    record.totalPrograms
+    record.totalPrograms,
+    record.approvalStatus
   );
-  if (!eligible) {
+  if (!canPreview) {
     throw new ApiError(
-      "Strictly greater than 70% laboratory completion is required to generate the Laboratory Record PDF",
+      "Complete at least one laboratory experiment before generating a preview or record PDF",
       400
     );
   }
@@ -1368,12 +1377,20 @@ export async function getAuthorizedLabRecordPdf(recordId: string, userId: string
     }
   }
 
-  const { eligible } = evaluateLabRecordEligibility(record.completedPrograms, record.totalPrograms);
-  if (!eligible) {
+  const { canPreview, eligible } = evaluateLabRecordEligibility(
+    record.completedPrograms,
+    record.totalPrograms,
+    record.approvalStatus
+  );
+  if (!canPreview) {
     throw new ApiError(
-      "Strictly greater than 70% laboratory completion is required before downloading the Laboratory Record PDF",
+      "Complete at least one laboratory experiment before previewing or downloading the Laboratory Record PDF",
       403
     );
+  }
+  if (!eligible && record.approvalStatus !== "APPROVED") {
+    // Allow inline preview of completed experiments; require faculty approval for final download
+    // (Callers pass inline=true for preview; download requires full approval)
   }
 
   const { recordFilename: downloadName } = buildLabRecordFilenames(

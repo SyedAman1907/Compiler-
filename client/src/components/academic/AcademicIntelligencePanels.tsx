@@ -450,7 +450,7 @@ export function FacultyAnalyticsPanel() {
             { label: "Avg Completion", value: `${s.averageCompletionPct}%`, filter: "ALL" as const },
             { label: "Avg Lab Marks", value: s.averageLabMarks === null ? "Not Graded" : s.averageLabMarks, filter: "ALL" as const },
             { label: "Attendance", value: s.attendancePct === null ? "Not Recorded" : `${s.attendancePct}%`, filter: "ALL" as const },
-            { label: "Record Eligible (>70%)", value: s.eligibleForRecordDownload, filter: "ELIGIBLE" as const },
+            { label: "Record Eligible (Approved)", value: s.eligibleForRecordDownload, filter: "ELIGIBLE" as const },
             { label: "LeetCode Linked", value: s.linkedLeetCodeCount, filter: "LEETCODE" as const },
             { label: "Need Attention", value: (data.attentionStudents || []).length, filter: "ATTENTION" as const },
           ].map((card) => (
@@ -570,7 +570,7 @@ export function FacultyAnalyticsPanel() {
                     </td>
                     <td className="p-2.5">
                       <StatusBadge
-                        label={st.eligibleForPdf ? "Eligible" : "Locked"}
+                        label={st.eligibleForPdf ? "Approved" : "Pending"}
                         variant={st.eligibleForPdf ? "success" : "neutral"}
                       />
                     </td>

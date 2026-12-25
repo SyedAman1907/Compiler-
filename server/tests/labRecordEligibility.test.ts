@@ -2,53 +2,56 @@ import { describe, expect, it } from "vitest";
 import { evaluateLabRecordEligibility } from "../src/services/labRecord.service";
 import { isLegitimateLabExperiment } from "../src/services/labProgramLibrary.service";
 
-describe("Laboratory Record Eligibility (>70% Unrounded)", () => {
-  it("locks PDF at 0% and strictly at 70% (7/10)", () => {
-    expect(evaluateLabRecordEligibility(0, 2)).toEqual({
+describe("Laboratory Record Eligibility (Faculty Approval)", () => {
+  it("disables preview and download at 0%", () => {
+    expect(evaluateLabRecordEligibility(0, 2, "PENDING")).toEqual({
       rawPct: 0,
       displayPct: 0,
+      canPreview: false,
       eligible: false,
       isComplete: false,
-    });
-
-    expect(evaluateLabRecordEligibility(7, 10)).toEqual({
-      rawPct: 70,
-      displayPct: 70,
-      eligible: false,
-      isComplete: false,
+      isApproved: false,
     });
   });
 
-  it("enables PDF at >70% (8/10 = 80%, 9/12 = 75%) and marks 10/10 complete", () => {
-    expect(evaluateLabRecordEligibility(8, 10)).toEqual({
-      rawPct: 80,
-      displayPct: 80,
-      eligible: true,
+  it("allows preview on partial completion, requires 100% completion + APPROVED for final download", () => {
+    expect(evaluateLabRecordEligibility(1, 2, "PENDING")).toEqual({
+      rawPct: 50,
+      displayPct: 50,
+      canPreview: true,
+      eligible: false,
       isComplete: false,
+      isApproved: false,
     });
 
-    expect(evaluateLabRecordEligibility(9, 12)).toEqual({
-      rawPct: 75,
-      displayPct: 75,
-      eligible: true,
-      isComplete: false,
-    });
-
-    expect(evaluateLabRecordEligibility(10, 10)).toEqual({
+    expect(evaluateLabRecordEligibility(2, 2, "PENDING")).toEqual({
       rawPct: 100,
       displayPct: 100,
+      canPreview: true,
+      eligible: false,
+      isComplete: true,
+      isApproved: false,
+    });
+
+    expect(evaluateLabRecordEligibility(2, 2, "APPROVED")).toEqual({
+      rawPct: 100,
+      displayPct: 100,
+      canPreview: true,
       eligible: true,
       isComplete: true,
+      isApproved: true,
     });
   });
 
-  it("handles 0/0 locked and 1/1 eligible complete record", () => {
-    expect(evaluateLabRecordEligibility(0, 0).eligible).toBe(false);
-    expect(evaluateLabRecordEligibility(1, 1)).toEqual({
+  it("handles 0/0 ineligible and 1/1 approved complete record", () => {
+    expect(evaluateLabRecordEligibility(0, 0, "PENDING").eligible).toBe(false);
+    expect(evaluateLabRecordEligibility(1, 1, "APPROVED")).toEqual({
       rawPct: 100,
       displayPct: 100,
+      canPreview: true,
       eligible: true,
       isComplete: true,
+      isApproved: true,
     });
   });
 });
