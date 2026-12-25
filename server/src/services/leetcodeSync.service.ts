@@ -200,9 +200,70 @@ async function fetchPublicLeetCodeStats(username: string): Promise<{
   }
 }
 
-export async function getStudentCodingProfile(userId: string) {
-  const student = await prisma.studentProfile.findUnique({
+async function ensureStudentProfile(userId: string) {
+  let student = await prisma.studentProfile.findUnique({
     where: { userId },
+    select: { id: true, userId: true, registrationNumber: true },
+  });
+  if (student) return student;
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, role: true, registrationNumber: true, department: true, deletedAt: true },
+  });
+  if (!user || user.deletedAt) {
+    throw new ApiError("Student account configuration incomplete. Please sign in again or contact HOD.", 404);
+  }
+
+  const regNo = user.registrationNumber ? user.registrationNumber.trim().toUpperCase() : null;
+  if (regNo) {
+    const byReg = await prisma.studentProfile.findUnique({
+      where: { registrationNumber: regNo },
+      select: { id: true, userId: true, registrationNumber: true },
+    });
+    if (byReg) {
+      if (byReg.userId === userId) return byReg;
+      // Re-link orphaned profile if previous user was deleted/reimported
+      const oldUser = await prisma.user.findUnique({
+        where: { id: byReg.userId },
+        select: { deletedAt: true },
+      });
+      if (!oldUser || oldUser.deletedAt) {
+        return prisma.studentProfile.update({
+          where: { id: byReg.id },
+          data: { userId, isActive: true },
+          select: { id: true, userId: true, registrationNumber: true },
+        });
+      }
+      throw new ApiError("A student profile with this registration number is linked to another active account.", 409);
+    }
+  }
+
+  const master = regNo
+    ? await prisma.studentMaster.findUnique({
+        where: { registrationNumber: regNo },
+        select: { registrationNumber: true, batch: true, academicYear: true, isActive: true },
+      })
+    : null;
+
+  return prisma.studentProfile.upsert({
+    where: { userId },
+    update: { isActive: true },
+    create: {
+      userId,
+      registrationNumber: master?.registrationNumber || regNo,
+      rollNumber: master?.registrationNumber || regNo,
+      batch: master?.batch || master?.academicYear || "2026-2027",
+      isActive: master?.isActive ?? true,
+    },
+    select: { id: true, userId: true, registrationNumber: true },
+  });
+}
+
+export async function getStudentCodingProfile(userId: string) {
+  const ensured = await ensureStudentProfile(userId);
+  const student = await prisma.studentProfile.findUnique({
+    where: { id: ensured.id },
     include: {
       codingProfile: {
         include: {
@@ -211,16 +272,11 @@ export async function getStudentCodingProfile(userId: string) {
       },
     },
   });
-  if (!student) throw new ApiError("Student profile not found", 404);
-  return student.codingProfile;
+  return student?.codingProfile ?? null;
 }
 
 export async function linkStudentLeetCodeProfile(userId: string, usernameOrUrl: string) {
-  const student = await prisma.studentProfile.findUnique({
-    where: { userId },
-    select: { id: true },
-  });
-  if (!student) throw new ApiError("Student profile not found", 404);
+  const student = await ensureStudentProfile(userId);
 
   const { username, profileUrl } = parseLeetCodeUsername(usernameOrUrl);
 
@@ -257,20 +313,28 @@ export async function linkStudentLeetCodeProfile(userId: string, usernameOrUrl: 
     },
   });
 
+  await Promise.all([
+    invalidateCachePrefix("leaderboard:").catch(() => {}),
+    invalidateCachePrefix("hod:").catch(() => {}),
+    invalidateCachePrefix("faculty:").catch(() => {}),
+    invalidateCachePrefix("student:").catch(() => {}),
+  ]);
+
   // Trigger bounded background sync so the HTTP request never blocks or times out
   void syncSingleCodingProfile(profile.id).catch(() => {});
   return profile;
 }
 
 export async function unlinkStudentLeetCodeProfile(userId: string) {
-  const student = await prisma.studentProfile.findUnique({
-    where: { userId },
-    select: { id: true },
-  });
-  if (!student) throw new ApiError("Student profile not found", 404);
+  const student = await ensureStudentProfile(userId);
 
   await prisma.codingProfile.deleteMany({ where: { studentId: student.id } });
-  await invalidateCachePrefix("leaderboard:").catch(() => {});
+  await Promise.all([
+    invalidateCachePrefix("leaderboard:").catch(() => {}),
+    invalidateCachePrefix("hod:").catch(() => {}),
+    invalidateCachePrefix("faculty:").catch(() => {}),
+    invalidateCachePrefix("student:").catch(() => {}),
+  ]);
   return { unlinked: true };
 }
 

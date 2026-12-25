@@ -652,6 +652,28 @@ export async function confirmFacultyAllocationMapping(params: {
         if (usersToCreate.length > 0) {
           await tx.user.createMany({ data: usersToCreate, skipDuplicates: true });
         }
+
+        const studentUsersForProfile = await tx.user.findMany({
+          where: { registrationNumber: { in: toCreateMaster.map((p) => p.reg) }, role: "STUDENT" },
+          select: { id: true, registrationNumber: true },
+        });
+        const existingProfiles = await tx.studentProfile.findMany({
+          where: { userId: { in: studentUsersForProfile.map((u) => u.id) } },
+          select: { userId: true },
+        });
+        const hasProfileIds = new Set(existingProfiles.map((p) => p.userId));
+        const profilesToCreate = studentUsersForProfile
+          .filter((u) => !hasProfileIds.has(u.id))
+          .map((u) => ({
+            userId: u.id,
+            registrationNumber: u.registrationNumber,
+            rollNumber: u.registrationNumber,
+            batch: acadYear,
+            isActive: true,
+          }));
+        if (profilesToCreate.length > 0) {
+          await tx.studentProfile.createMany({ data: profilesToCreate, skipDuplicates: true });
+        }
       }
 
       const targetStudents = cleanRegs
