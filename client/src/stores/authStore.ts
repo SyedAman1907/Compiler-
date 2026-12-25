@@ -15,6 +15,7 @@ export interface User {
   collegeName?: string | null;
   emailVerified?: boolean;
   isSuspended?: boolean;
+  mustChangePassword?: boolean;
   createdAt?: string;
 }
 

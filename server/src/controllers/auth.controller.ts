@@ -7,6 +7,7 @@ import {
   requestPasswordReset,
   resetPassword,
   verifyEmail,
+  changeUserPassword,
 } from "../services/auth.service";
 import { ApiError } from "../middleware/error";
 import {
@@ -200,6 +201,7 @@ export async function me(req: AuthRequest, res: Response, next: NextFunction) {
         collegeName: true,
         emailVerified: true,
         isSuspended: true,
+        mustChangePassword: true,
         createdAt: true,
       },
     });
@@ -232,6 +234,21 @@ export async function me(req: AuthRequest, res: Response, next: NextFunction) {
     }
 
     res.json({ success: true, data: { user, student } });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function postChangePassword(
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) {
+  try {
+    const currentPassword = String(req.body?.currentPassword || "");
+    const newPassword = String(req.body?.newPassword || "");
+    const data = await changeUserPassword(req.user!.id, currentPassword, newPassword);
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

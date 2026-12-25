@@ -56,6 +56,7 @@ import {
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { RouteLoadingFallback } from "@/components/skeletons/Skeletons";
 import { StudentFeedbackModal } from "@/components/StudentFeedbackModal";
+import { ForcePasswordChangeModal } from "@/components/ForcePasswordChangeModal";
 
 interface NavItem {
   label: string;
@@ -558,6 +559,7 @@ export function AppShell() {
             </Suspense>
           </ErrorBoundary>
           <StudentFeedbackModal />
+          <ForcePasswordChangeModal />
         </main>
       </div>
     </div>

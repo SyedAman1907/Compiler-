@@ -422,3 +422,45 @@ export async function generateEmailVerificationToken(userId: string) {
     expiresIn: "24h",
   });
 }
+
+export async function changeUserPassword(userId: string, currentPassword: string, newPassword: string) {
+  if (!currentPassword || !newPassword) {
+    throw new ApiError("Current password and new password are required", 400);
+  }
+  if (newPassword.length < 8) {
+    throw new ApiError("New password must be at least 8 characters long", 400);
+  }
+  if (currentPassword === newPassword) {
+    throw new ApiError("New password must be different from your temporary password", 400);
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, passwordHash: true, deletedAt: true },
+  });
+  if (!user || user.deletedAt || !user.passwordHash) {
+    throw new ApiError("Account not found", 404);
+  }
+
+  const valid = await argon2.verify(user.passwordHash, currentPassword);
+  if (!valid) {
+    throw new ApiError("Current password is incorrect", 401);
+  }
+
+  const passwordHash = await argon2.hash(newPassword);
+  await prisma.user.update({
+    where: { id: userId },
+    data: { passwordHash, mustChangePassword: false },
+  });
+
+  await prisma.auditLog.create({
+    data: {
+      actorId: userId,
+      action: "PASSWORD_CHANGED",
+      resource: "User",
+      resourceId: userId,
+    },
+  }).catch(() => {});
+
+  return { message: "Password updated successfully", mustChangePassword: false };
+}

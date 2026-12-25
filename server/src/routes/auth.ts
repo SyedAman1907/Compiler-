@@ -7,6 +7,7 @@ import {
   forgotPassword,
   postResetPassword,
   postVerifyEmail,
+  postChangePassword,
   me,
 } from "../controllers/auth.controller";
 import { authenticate, requireAuth, ensureNotSuspended } from "../middleware/auth";
@@ -22,6 +23,7 @@ router.post("/logout", logout);
 router.post("/forgot-password", authRateLimiter, forgotPassword);
 router.post("/reset-password", postResetPassword);
 router.post("/verify-email", postVerifyEmail);
+router.post("/change-password", authenticate, requireAuth, ensureNotSuspended, postChangePassword);
 
 router.get("/me", authenticate, requireAuth, ensureNotSuspended, me);
 

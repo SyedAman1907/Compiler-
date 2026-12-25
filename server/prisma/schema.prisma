@@ -133,6 +133,7 @@ model User {
   section            String?
   collegeName        String?
   isSuspended        Boolean    @default(false)
+  mustChangePassword Boolean    @default(false)
   suspensionReason   String?
   suspendedAt        DateTime?
   suspendedBy        String?    @db.Uuid

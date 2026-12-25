@@ -484,6 +484,7 @@ export async function ensureAdditiveSchema(): Promise<void> {
       CONSTRAINT "InternalMarkAudit_assessmentId_fkey" FOREIGN KEY ("assessmentId") REFERENCES "InternalAssessment"("id") ON DELETE CASCADE ON UPDATE CASCADE
     )`,
     `CREATE INDEX IF NOT EXISTS "InternalMarkAudit_assessmentId_createdAt_idx" ON "InternalMarkAudit"("assessmentId", "createdAt")`,
+    `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mustChangePassword" BOOLEAN NOT NULL DEFAULT false`,
   ];
 
   for (const sql of statements) {
