@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import {
   ClipboardList,
   Download,
+  Eye,
   FileSpreadsheet,
   FlaskConical,
   MessageSquare,
@@ -21,6 +22,7 @@ import { SearchField } from "@/components/ui/search-field";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { FacultyAnalyticsPanel } from "@/components/academic/AcademicIntelligencePanels";
+import { StudentDetailsDrawer } from "@/components/StudentDetailsDrawer";
 
 export function FacultyDashboardPage() {
   const { data, isLoading, isError, refetch } = useQuery({
@@ -201,6 +203,7 @@ export function FacultyStudentsPage() {
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
   const [page, setPage] = useState(1);
+  const [selectedStudentReg, setSelectedStudentReg] = useState<string | null>(null);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["faculty-students", page, search, group],
@@ -222,9 +225,29 @@ export function FacultyStudentsPage() {
     {
       key: "reg",
       header: "Reg Number",
-      render: (r) => <span className="font-mono text-xs font-semibold">{r.student.registrationNumber}</span>,
+      render: (r) => (
+        <button
+          type="button"
+          onClick={() => setSelectedStudentReg(r.student.registrationNumber)}
+          className="font-mono text-xs font-semibold text-[#2D493B] hover:text-[#C2410C] hover:underline"
+        >
+          {r.student.registrationNumber}
+        </button>
+      ),
     },
-    { key: "name", header: "Student Name", render: (r) => r.student.fullName },
+    {
+      key: "name",
+      header: "Student Name",
+      render: (r) => (
+        <button
+          type="button"
+          onClick={() => setSelectedStudentReg(r.student.registrationNumber)}
+          className="text-left font-medium hover:text-[#C2410C] hover:underline"
+        >
+          {r.student.fullName}
+        </button>
+      ),
+    },
     {
       key: "lab",
       header: "Allocated Lab",
@@ -244,6 +267,22 @@ export function FacultyStudentsPage() {
           label={r.student.profileCompleted ? "Completed" : "Pending"}
           variant={r.student.profileCompleted ? "success" : "warning"}
         />
+      ),
+    },
+    {
+      key: "actions",
+      header: "Actions",
+      className: "text-right",
+      render: (r) => (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 text-xs"
+          onClick={() => setSelectedStudentReg(r.student.registrationNumber)}
+        >
+          <Eye className="h-3 w-3 mr-1" /> Profile
+        </Button>
       ),
     },
   ];
@@ -289,6 +328,10 @@ export function FacultyStudentsPage() {
         totalPages={data?.totalPages || 1}
         totalItems={data?.total}
         onPageChange={setPage}
+      />
+      <StudentDetailsDrawer
+        identifier={selectedStudentReg}
+        onClose={() => setSelectedStudentReg(null)}
       />
     </div>
   );
