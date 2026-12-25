@@ -388,6 +388,7 @@ const router = createBrowserRouter([
               { path: "/admin/language-analytics", element: <HodLanguageAnalytics /> },
               { path: "/admin/compiler-monitoring", element: <HodCompilerMonitoringPage /> },
               { path: "/admin/lab-records", element: <HodLabRecordsPage /> },
+              { path: "/admin/submissions", element: <FacultySubmissions /> },
               { path: "/admin/questions", element: <HodQuestionBankPage /> },
               { path: "/admin/question-bank", element: <HodQuestionBankPage /> },
               { path: "/admin/contribute-question", element: <ContributeQuestionPage /> },

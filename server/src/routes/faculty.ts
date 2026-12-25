@@ -11,6 +11,12 @@ import {
 import { analyzeSubmissionSimilarity } from "@/services/plagiarism.service";
 import { getFacultyDashboard, getFacultyStudents } from "@/services/portal.service";
 import { invalidateCachePrefix } from "@/lib/cache";
+import {
+  exportSubmissionsBuffer,
+  getSubmissionReviewDetail,
+  listSubmissionsForReview,
+  reviewSubmissionDecision,
+} from "@/services/submissionReview.service";
 
 const router = Router();
 router.use(authenticate, requireAuth, authorize("FACULTY", "ADMIN", "SUPER_ADMIN"));
@@ -148,40 +154,104 @@ router.get("/lab-sessions", async (_req: AuthRequest, res: Response, next: NextF
 // GET /api/faculty/submissions
 router.get("/submissions", async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const scope = await getAssignedStudentScope(req.user!.id, req.user?.role);
-    if (scope.regNumbers !== null && scope.regNumbers.length === 0) {
-      res.json({ success: true, data: [] });
-      return;
-    }
-    const submissions = await prisma.submission.findMany({
-      where:
-        scope.regNumbers !== null
-          ? { user: { registrationNumber: { in: scope.regNumbers } } }
-          : undefined,
-      include: {
-        user: { select: { fullName: true, registrationNumber: true, email: true } },
-        problem: { select: { title: true } },
-      },
-      orderBy: { submittedAt: "desc" },
-      take: 50,
+    const viewRaw = String(req.query.view || "submissions").toLowerCase();
+    const view =
+      viewRaw === "students" || viewRaw === "experiments" ? viewRaw : "submissions";
+    const data = await listSubmissionsForReview({
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+      page: Number(req.query.page || 1),
+      limit: Number(req.query.limit || 25),
+      search: req.query.search ? String(req.query.search) : undefined,
+      academicYear: req.query.academicYear ? String(req.query.academicYear) : undefined,
+      year: req.query.year ? String(req.query.year) : undefined,
+      semester: req.query.semester ? String(req.query.semester) : undefined,
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      experimentId: req.query.experimentId ? String(req.query.experimentId) : undefined,
+      language: req.query.language ? String(req.query.language) : undefined,
+      status: req.query.status ? String(req.query.status) : undefined,
+      facultyReviewStatus: req.query.facultyReviewStatus
+        ? String(req.query.facultyReviewStatus)
+        : undefined,
+      view,
     });
-    res.json({
-      success: true,
-      data: submissions.map((s) => ({
-        id: s.id,
-        studentName: s.user.fullName,
-        registrationNumber: s.user.registrationNumber,
-        problemTitle: s.problem?.title || "Practice Sandbox",
-        language: s.language,
-        status: s.status,
-        executionTimeMs: s.executionTime,
-        createdAt: s.submittedAt,
-      })),
-    });
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }
 });
+
+// GET /api/faculty/submissions/export
+router.get("/submissions/export", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const fmt = String(req.query.format || "xlsx").toLowerCase() === "csv" ? "csv" : "xlsx";
+    const result = await exportSubmissionsBuffer(
+      {
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        search: req.query.search ? String(req.query.search) : undefined,
+        academicYear: req.query.academicYear ? String(req.query.academicYear) : undefined,
+        year: req.query.year ? String(req.query.year) : undefined,
+        semester: req.query.semester ? String(req.query.semester) : undefined,
+        subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+        section: req.query.section ? String(req.query.section) : undefined,
+        group: req.query.group ? String(req.query.group) : undefined,
+        experimentId: req.query.experimentId ? String(req.query.experimentId) : undefined,
+        language: req.query.language ? String(req.query.language) : undefined,
+        status: req.query.status ? String(req.query.status) : undefined,
+        facultyReviewStatus: req.query.facultyReviewStatus
+          ? String(req.query.facultyReviewStatus)
+          : undefined,
+      },
+      fmt
+    );
+    res.setHeader("Content-Type", result.mimeType);
+    res.setHeader("Content-Disposition", `attachment; filename="${result.filename}"`);
+    res.send(result.buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/faculty/submissions/:submissionId
+router.get("/submissions/:submissionId", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const data = await getSubmissionReviewDetail(
+      req.params.submissionId,
+      req.user!.id,
+      req.user!.role
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/faculty/submissions/:submissionId/review
+// Strictly restricted to assigned FACULTY (HOD gets 403).
+router.post(
+  "/submissions/:submissionId/review",
+  authorize("FACULTY"),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const rawAction = String(req.body?.action || "").trim().toUpperCase();
+      if (rawAction !== "APPROVE" && rawAction !== "REJECT") {
+        throw new ApiError("Invalid action. Expected APPROVE or REJECT.", 400);
+      }
+      const data = await reviewSubmissionDecision(
+        req.params.submissionId,
+        req.user!.id,
+        req.user!.role,
+        { action: rawAction, remarks: req.body?.remarks ?? req.body?.reason }
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // GET /api/faculty/attendance
 router.get("/attendance", async (_req: AuthRequest, res: Response, next: NextFunction) => {

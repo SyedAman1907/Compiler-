@@ -599,38 +599,68 @@ model Submission {
   executionTime   Int? // ms
   memoryUsed      Int? // KB
   externalJobId   String? // Judge0 job id
-  submittedAt     DateTime         @default(now())
-  processedAt     DateTime?
+  submittedAt          DateTime         @default(now())
+  processedAt          DateTime?
+  version              Int              @default(1)
+  facultyReviewStatus  String           @default("PENDING_REVIEW") // PENDING_REVIEW | APPROVED | REJECTED
+  facultyReviewedBy    String?          @db.Uuid
+  facultyReviewedAt    DateTime?
+  facultyReviewRemarks String?          @db.Text
+  decisionEditCount    Int              @default(0) // strictly 0 or 1
 
-  user                User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  problem             Problem?               @relation(fields: [problemId], references: [id], onDelete: SetNull)
-  question            Question?              @relation(fields: [questionId], references: [id], onDelete: SetNull)
-  contest             Contest?               @relation(fields: [contestId], references: [id], onDelete: SetNull)
-  labScheduleId       String?                @db.Uuid
-  labSchedule         LabSchedule?           @relation(fields: [labScheduleId], references: [id], onDelete: SetNull)
-  labAllocationId     String?                @db.Uuid // references LabAllocation.id
-  facultyAllocationId String?                @db.Uuid // references FacultyMaster.id
-  academicSemesterId  String?                @db.Uuid // references Semester.id
-  labAllocation       LabAllocation?         @relation(fields: [labAllocationId], references: [id], onDelete: SetNull)
-  facultyAllocation   FacultyMaster?         @relation("SubmissionFacultyAllocation", fields: [facultyAllocationId], references: [id], onDelete: SetNull)
-  academicSemester    Semester?              @relation(fields: [academicSemesterId], references: [id], onDelete: SetNull)
+  user                User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem             Problem?                @relation(fields: [problemId], references: [id], onDelete: SetNull)
+  question            Question?               @relation(fields: [questionId], references: [id], onDelete: SetNull)
+  contest             Contest?                @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  labScheduleId       String?                 @db.Uuid
+  labSchedule         LabSchedule?            @relation(fields: [labScheduleId], references: [id], onDelete: SetNull)
+  labAllocationId     String?                 @db.Uuid // references LabAllocation.id
+  facultyAllocationId String?                 @db.Uuid // references FacultyMaster.id
+  academicSemesterId  String?                 @db.Uuid // references Semester.id
+  labAllocation       LabAllocation?          @relation(fields: [labAllocationId], references: [id], onDelete: SetNull)
+  facultyAllocation   FacultyMaster?          @relation("SubmissionFacultyAllocation", fields: [facultyAllocationId], references: [id], onDelete: SetNull)
+  academicSemester    Semester?               @relation(fields: [academicSemesterId], references: [id], onDelete: SetNull)
   testResults         SubmissionTestResult[]
   rejudgeJobs         RejudgeJob[]
   disputes            ContestDispute[]
   battles             CodingBattle[]
+  reviewAudits        SubmissionReviewAudit[]
 
   @@index([userId])
   @@index([problemId])
+  @@index([questionId])
   @@index([contestId])
   @@index([labScheduleId])
   @@index([labAllocationId])
   @@index([facultyAllocationId])
   @@index([academicSemesterId])
   @@index([status])
+  @@index([facultyReviewStatus])
+  @@index([facultyReviewedBy])
   @@index([submittedAt])
   @@index([contestId, userId])
   @@index([problemId, userId])
+  @@index([questionId, userId])
   @@index([externalJobId])
+}
+
+model SubmissionReviewAudit {
+  id             String   @id @default(uuid()) @db.Uuid
+  submissionId   String   @db.Uuid
+  actorId        String   @db.Uuid
+  actorName      String?
+  actorRole      String?
+  action         String // INITIAL_APPROVE | INITIAL_REJECT | EDIT_APPROVE_TO_REJECT | EDIT_REJECT_TO_APPROVE
+  previousStatus String?
+  newStatus      String
+  reason         String?  @db.Text
+  editNumber     Int      @default(0) // 0 for initial review, 1 for one-time edit
+  createdAt      DateTime @default(now())
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@index([submissionId, createdAt])
+  @@index([actorId])
 }
 
 model SubmissionTestResult {

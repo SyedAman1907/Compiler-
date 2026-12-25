@@ -205,6 +205,7 @@ const ADMIN_NAV: NavGroup[] = [
       { label: "Internal Marks", href: "/admin/internal-marks", icon: ClipboardList },
       { label: "Compiler Engine", href: "/admin/compiler-monitoring", icon: Code2 },
       { label: "Laboratory Records", href: "/admin/lab-records", icon: FileText },
+      { label: "Student Submissions", href: "/admin/submissions", icon: Code2 },
       { label: "Question Bank", href: "/admin/questions", icon: Code2 },
       { label: "Contests", href: "/admin/contests", icon: Trophy },
       { label: "Coding Battles", href: "/admin/battles", icon: Zap },

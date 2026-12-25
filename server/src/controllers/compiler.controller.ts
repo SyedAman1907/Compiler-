@@ -364,6 +364,39 @@ export async function submitCodeHandler(req: Request, res: Response, next: NextF
     }
     recentRuns.set(dupHash, Date.now());
 
+    // Version resubmissions cleanly & link subject-specific LabAllocation for assigned faculty review
+    const [priorCount, questionSubj, studentUser] = await Promise.all([
+      prisma.submission.count({
+        where: {
+          userId,
+          ...(questionId ? { questionId } : problemId ? { problemId } : {}),
+        },
+      }),
+      questionId
+        ? prisma.question.findUnique({
+            where: { id: questionId },
+            select: { subject: { select: { code: true } } },
+          })
+        : Promise.resolve(null),
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { registrationNumber: true },
+      }),
+    ]);
+
+    const subjCode = questionSubj?.subject?.code?.toUpperCase() || null;
+    const matchedAlloc =
+      studentUser?.registrationNumber && subjCode
+        ? await prisma.labAllocation.findFirst({
+            where: {
+              isActive: true,
+              subjectCode: subjCode,
+              student: { registrationNumber: studentUser.registrationNumber },
+            },
+            select: { id: true, facultyId: true },
+          })
+        : null;
+
     const submission = await prisma.submission.create({
       data: {
         userId,
@@ -377,6 +410,11 @@ export async function submitCodeHandler(req: Request, res: Response, next: NextF
         totalTestCases: 0,
         passedTestCases: 0,
         contestId: null,
+        version: priorCount + 1,
+        facultyReviewStatus: "PENDING_REVIEW",
+        decisionEditCount: 0,
+        labAllocationId: matchedAlloc?.id || null,
+        facultyAllocationId: matchedAlloc?.facultyId || null,
       },
     });
 

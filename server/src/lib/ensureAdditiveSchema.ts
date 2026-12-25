@@ -485,6 +485,33 @@ export async function ensureAdditiveSchema(): Promise<void> {
     )`,
     `CREATE INDEX IF NOT EXISTS "InternalMarkAudit_assessmentId_createdAt_idx" ON "InternalMarkAudit"("assessmentId", "createdAt")`,
     `ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mustChangePassword" BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE "Submission" ADD COLUMN IF NOT EXISTS "version" INTEGER NOT NULL DEFAULT 1`,
+    `ALTER TABLE "Submission" ADD COLUMN IF NOT EXISTS "facultyReviewStatus" TEXT NOT NULL DEFAULT 'PENDING_REVIEW'`,
+    `ALTER TABLE "Submission" ADD COLUMN IF NOT EXISTS "facultyReviewedBy" UUID`,
+    `ALTER TABLE "Submission" ADD COLUMN IF NOT EXISTS "facultyReviewedAt" TIMESTAMP(3)`,
+    `ALTER TABLE "Submission" ADD COLUMN IF NOT EXISTS "facultyReviewRemarks" TEXT`,
+    `ALTER TABLE "Submission" ADD COLUMN IF NOT EXISTS "decisionEditCount" INTEGER NOT NULL DEFAULT 0`,
+    `CREATE INDEX IF NOT EXISTS "Submission_questionId_idx" ON "Submission"("questionId")`,
+    `CREATE INDEX IF NOT EXISTS "Submission_facultyReviewStatus_idx" ON "Submission"("facultyReviewStatus")`,
+    `CREATE INDEX IF NOT EXISTS "Submission_facultyReviewedBy_idx" ON "Submission"("facultyReviewedBy")`,
+    `CREATE INDEX IF NOT EXISTS "Submission_questionId_userId_idx" ON "Submission"("questionId", "userId")`,
+    `CREATE TABLE IF NOT EXISTS "SubmissionReviewAudit" (
+      "id" UUID NOT NULL DEFAULT gen_random_uuid(),
+      "submissionId" UUID NOT NULL,
+      "actorId" UUID NOT NULL,
+      "actorName" TEXT,
+      "actorRole" TEXT,
+      "action" TEXT NOT NULL,
+      "previousStatus" TEXT,
+      "newStatus" TEXT NOT NULL,
+      "reason" TEXT,
+      "editNumber" INTEGER NOT NULL DEFAULT 0,
+      "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT "SubmissionReviewAudit_pkey" PRIMARY KEY ("id"),
+      CONSTRAINT "SubmissionReviewAudit_submissionId_fkey" FOREIGN KEY ("submissionId") REFERENCES "Submission"("id") ON DELETE CASCADE ON UPDATE CASCADE
+    )`,
+    `CREATE INDEX IF NOT EXISTS "SubmissionReviewAudit_submissionId_createdAt_idx" ON "SubmissionReviewAudit"("submissionId", "createdAt")`,
+    `CREATE INDEX IF NOT EXISTS "SubmissionReviewAudit_actorId_idx" ON "SubmissionReviewAudit"("actorId")`,
   ];
 
   for (const sql of statements) {
