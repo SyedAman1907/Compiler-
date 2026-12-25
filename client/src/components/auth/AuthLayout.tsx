@@ -8,9 +8,10 @@ interface AuthLayoutProps {
   children: ReactNode;
   title?: string;
   subtitle?: string;
+  onReplayIntro?: () => void;
 }
 
-export function AuthLayout({ children, title, subtitle }: AuthLayoutProps) {
+export function AuthLayout({ children, title, subtitle, onReplayIntro }: AuthLayoutProps) {
   return (
     <div className="min-h-screen flex items-center justify-center bg-[#F3EADB] px-4 py-8">
       <div className="w-full max-w-5xl space-y-5">
@@ -52,6 +53,15 @@ export function AuthLayout({ children, title, subtitle }: AuthLayoutProps) {
           <p className="text-[11px] text-muted-foreground">
             Rajeev Gandhi Memorial College of Engineering &amp; Technology (Autonomous)
           </p>
+          {onReplayIntro && (
+            <button
+              type="button"
+              onClick={onReplayIntro}
+              className="mt-1 inline-block text-[11px] font-semibold text-[#2D493B] underline-offset-4 hover:text-[#FF7F50] hover:underline"
+            >
+              Replay Welcome Animation
+            </button>
+          )}
         </footer>
       </div>
     </div>

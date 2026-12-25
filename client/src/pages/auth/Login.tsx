@@ -1,9 +1,13 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Building2, Loader2, Shield, User } from "lucide-react";
 import { api } from "@/services/api";
 import { useAuthStore } from "@/stores/authStore";
 import { AuthLayout } from "@/components/auth/AuthLayout";
+import {
+  WelcomeIntroOverlay,
+  hasSeenWelcomeIntro,
+} from "@/components/auth/WelcomeIntroOverlay";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -56,6 +60,10 @@ export function Login() {
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [showWelcome, setShowWelcome] = useState(
+    () => !(user && token) && !hasSeenWelcomeIntro()
+  );
+  const handleWelcomeComplete = useCallback(() => setShowWelcome(false), []);
 
   // Redirect already authenticated users
   useEffect(() => {
@@ -172,10 +180,16 @@ export function Login() {
   }
 
   return (
-    <AuthLayout
-      title="Welcome Back"
-      subtitle="Sign in to RGMCSE Compiler • Department of Computer Science and Engineering"
-    >
+    <>
+      <WelcomeIntroOverlay
+        open={showWelcome && !(user && token)}
+        onComplete={handleWelcomeComplete}
+      />
+      <AuthLayout
+        title="Welcome Back"
+        subtitle="Sign in to RGMCSE Compiler • Department of Computer Science and Engineering"
+        onReplayIntro={() => setShowWelcome(true)}
+      >
       <div className="rounded-[24px] border border-border bg-card p-6 sm:p-8 shadow-sm">
         {/* Role tabs */}
         <div className="mb-5">
@@ -319,6 +333,7 @@ export function Login() {
           )}
         </form>
       </div>
-    </AuthLayout>
+      </AuthLayout>
+    </>
   );
 }
