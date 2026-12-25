@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import {
   Activity,
   Download,
+  Eye,
   FileSpreadsheet,
   FlaskConical,
   GraduationCap,
@@ -26,6 +27,7 @@ import {
 import { api } from "@/services/api";
 import { toast } from "@/components/ui/sonner";
 import { HodAcademicIntelligencePanel } from "@/components/academic/AcademicIntelligencePanels";
+import { StudentDetailsDrawer } from "@/components/StudentDetailsDrawer";
 import { HodAllocationsWorkspace } from "./HodAllocationsWorkspace";
 import { DashboardSkeleton, TableSkeleton } from "@/components/skeletons/Skeletons";
 import { EmptyState, ErrorState } from "@/components/feedback/States";
@@ -255,9 +257,14 @@ export function HodStudentsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
+  const [sectionFilter, setSectionFilter] = useState("");
+  const [subjectFilter, setSubjectFilter] = useState("");
+  const [languageFilter, setLanguageFilter] = useState("");
+  const [facultyFilter, setFacultyFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [dobFilter, setDobFilter] = useState("");
   const [page, setPage] = useState(1);
+  const [selectedStudentReg, setSelectedStudentReg] = useState<string | null>(null);
   const [confirmAction, setConfirmAction] = useState<{
     type: "toggle" | "revoke";
     student: any;
@@ -321,13 +328,17 @@ export function HodStudentsPage() {
   });
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: ["hod-students", page, search, group, statusFilter, dobFilter],
+    queryKey: ["hod-students", page, search, group, sectionFilter, subjectFilter, facultyFilter, languageFilter, statusFilter, dobFilter],
     queryFn: async () => {
       const params = new URLSearchParams();
       params.set("page", String(page));
       params.set("limit", "25");
       if (search.trim()) params.set("search", search.trim());
       if (group) params.set("group", group);
+      if (sectionFilter) params.set("section", sectionFilter);
+      if (subjectFilter) params.set("subject", subjectFilter);
+      if (facultyFilter.trim()) params.set("faculty", facultyFilter.trim());
+      if (languageFilter) params.set("language", languageFilter);
       if (statusFilter) params.set("isActive", statusFilter);
       if (dobFilter) params.set("dobConfigured", dobFilter);
       const res = await api.get(`/portal/hod/students?${params.toString()}`);
@@ -368,9 +379,29 @@ export function HodStudentsPage() {
     {
       key: "reg",
       header: "Reg Number",
-      render: (s) => <span className="font-mono text-xs font-semibold">{s.registrationNumber}</span>,
+      render: (s) => (
+        <button
+          type="button"
+          onClick={() => setSelectedStudentReg(s.registrationNumber)}
+          className="font-mono text-xs font-semibold text-[#2D493B] hover:text-[#C2410C] hover:underline"
+        >
+          {s.registrationNumber}
+        </button>
+      ),
     },
-    { key: "name", header: "Student Name", render: (s) => s.fullName },
+    {
+      key: "name",
+      header: "Student Name",
+      render: (s) => (
+        <button
+          type="button"
+          onClick={() => setSelectedStudentReg(s.registrationNumber)}
+          className="text-left font-medium hover:text-[#C2410C] hover:underline"
+        >
+          {s.fullName}
+        </button>
+      ),
+    },
     {
       key: "academic",
       header: "Academic",
@@ -417,6 +448,17 @@ export function HodStudentsPage() {
       className: "text-right",
       render: (s) => (
         <div className="flex justify-end gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs"
+            onClick={() => setSelectedStudentReg(s.registrationNumber)}
+            title="View unified student profile"
+          >
+            <Eye className="h-3 w-3 mr-1" />
+            Profile
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -578,15 +620,69 @@ export function HodStudentsPage() {
         </div>
       )}
 
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-2.5">
         <SearchField
           value={search}
           onChange={(v) => {
             setSearch(v);
             setPage(1);
           }}
-          placeholder="Search reg number, name, or email..."
+          placeholder="Search reg no, name, section, subject, faculty..."
           className="w-full sm:w-72"
+        />
+        <select
+          value={sectionFilter}
+          onChange={(e) => {
+            setSectionFilter(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Filter by section"
+          className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+        >
+          <option value="">All Sections</option>
+          {["A1", "A2", "A3", "A4", "A5", "A6"].map((sec) => (
+            <option key={sec} value={sec}>{sec}</option>
+          ))}
+        </select>
+        <select
+          value={subjectFilter}
+          onChange={(e) => {
+            setSubjectFilter(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Filter by subject"
+          className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+        >
+          <option value="">All Subjects</option>
+          <option value="ML">ML Lab</option>
+          <option value="CNS">CNS Lab</option>
+        </select>
+        <select
+          value={languageFilter}
+          onChange={(e) => {
+            setLanguageFilter(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Filter by programming language"
+          className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+        >
+          <option value="">All Languages</option>
+          <option value="C">C</option>
+          <option value="CPP">C++</option>
+          <option value="JAVA">Java 21</option>
+          <option value="PYTHON">Python 3</option>
+          <option value="PYTHON_ML">Python ML</option>
+          <option value="JAVASCRIPT">JavaScript</option>
+        </select>
+        <Input
+          value={facultyFilter}
+          onChange={(e) => {
+            setFacultyFilter(e.target.value);
+            setPage(1);
+          }}
+          placeholder="Filter faculty..."
+          aria-label="Filter by faculty"
+          className="h-10 w-40 text-sm"
         />
         <select
           value={group}
@@ -638,6 +734,11 @@ export function HodStudentsPage() {
         totalPages={data?.totalPages || 1}
         totalItems={data?.total}
         onPageChange={setPage}
+      />
+
+      <StudentDetailsDrawer
+        identifier={selectedStudentReg}
+        onClose={() => setSelectedStudentReg(null)}
       />
 
       <ConfirmDialog

@@ -721,38 +721,101 @@ export async function getHodStudents(params: {
   search?: string;
   group?: string;
   section?: string;
+  subject?: string;
+  faculty?: string;
+  language?: string;
   dobConfigured?: string;
   profileCompleted?: string;
   isActive?: string;
 }) {
   const where: any = {};
+  const andClauses: any[] = [];
   const q = params.search?.trim();
   let exactRegUpper: string | null = null;
   if (q) {
     exactRegUpper = q.toUpperCase();
     const lcMatches = await prisma.codingProfile.findMany({
       where: { leetcodeUsername: { contains: q, mode: "insensitive" } },
-      select: { student: { select: { registrationNumber: true } } },
+      select: { student: { select: { registrationNumber: true, user: { select: { registrationNumber: true } } } } },
       take: 25,
     });
     const lcRegs = lcMatches
-      .map((m) => m.student?.registrationNumber)
+      .map((m) => m.student?.registrationNumber || m.student?.user?.registrationNumber)
       .filter((r): r is string => Boolean(r));
     const emailPrefix = q.toLowerCase().endsWith("@rgmcet.edu.in") ? q.split("@")[0].toUpperCase() : null;
 
-    where.OR = [
-      { registrationNumber: { contains: q, mode: "insensitive" } },
-      { fullName: { contains: q, mode: "insensitive" } },
-      { email: { contains: q, mode: "insensitive" } },
-      ...(emailPrefix ? [{ registrationNumber: { contains: emailPrefix, mode: "insensitive" } }] : []),
-      ...(lcRegs.length > 0 ? [{ registrationNumber: { in: lcRegs } }] : []),
-    ];
+    andClauses.push({
+      OR: [
+        { registrationNumber: { contains: q, mode: "insensitive" } },
+        { fullName: { contains: q, mode: "insensitive" } },
+        { email: { contains: q, mode: "insensitive" } },
+        { section: { contains: q, mode: "insensitive" } },
+        {
+          allocations: {
+            some: {
+              isActive: true,
+              OR: [
+                { section: { contains: q, mode: "insensitive" } },
+                { subjectCode: { contains: q, mode: "insensitive" } },
+                { faculty: { fullName: { contains: q, mode: "insensitive" } } },
+              ],
+            },
+          },
+        },
+        ...(emailPrefix ? [{ registrationNumber: { contains: emailPrefix, mode: "insensitive" } }] : []),
+        ...(lcRegs.length > 0 ? [{ registrationNumber: { in: lcRegs } }] : []),
+      ],
+    });
   }
   if (params.group && (params.group === "A" || params.group === "B")) {
     where.group = params.group;
   }
-  if (params.section) {
-    where.section = params.section;
+  if (params.section && params.section !== "ALL") {
+    andClauses.push({
+      OR: [
+        { section: { equals: params.section, mode: "insensitive" } },
+        { allocations: { some: { isActive: true, section: { equals: params.section, mode: "insensitive" } } } },
+      ],
+    });
+  }
+  if (params.subject && params.subject !== "ALL") {
+    andClauses.push({
+      allocations: {
+        some: { isActive: true, subjectCode: { equals: params.subject, mode: "insensitive" } },
+      },
+    });
+  }
+  if (params.faculty && params.faculty !== "ALL") {
+    andClauses.push({
+      allocations: {
+        some: {
+          isActive: true,
+          OR: [
+            { facultyId: params.faculty.length === 36 ? params.faculty : undefined },
+            { faculty: { fullName: { contains: params.faculty, mode: "insensitive" } } },
+          ].filter((cond) => Object.values(cond)[0] !== undefined),
+        },
+      },
+    });
+  }
+  if (params.language && params.language !== "ALL") {
+    const langUpper = params.language.toUpperCase();
+    const mappedEnum = langUpper === "PYTHON_ML" ? "PYTHON" : langUpper;
+    if (["C", "CPP", "JAVA", "PYTHON", "JAVASCRIPT"].includes(mappedEnum)) {
+      const subUsers = await prisma.submission.findMany({
+        where: { language: mappedEnum as any },
+        distinct: ["userId"],
+        select: { user: { select: { registrationNumber: true } } },
+        take: 1000,
+      });
+      const langRegs = subUsers
+        .map((r) => r.user?.registrationNumber?.toUpperCase())
+        .filter((r): r is string => Boolean(r));
+      andClauses.push({ registrationNumber: { in: langRegs.length > 0 ? langRegs : ["__NONE__"] } });
+    }
+  }
+  if (andClauses.length > 0) {
+    where.AND = andClauses;
   }
   if (params.dobConfigured === "true" || params.dobConfigured === "false") {
     where.dobConfigured = params.dobConfigured === "true";

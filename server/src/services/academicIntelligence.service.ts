@@ -770,7 +770,8 @@ export async function getStudent360Profile(
   ]);
 
   const userId = user?.id;
-  const [submissions, solvedCount, attendanceRows, labRecords, battleParts, contestRegs, forumTopics] =
+  const studentProfileId = user?.studentProfile?.id;
+  const [submissions, acceptedUniqueSubs, attendanceRows, labRecords, battleParts, contestRegs, forumTopics] =
     await Promise.all([
       userId
         ? prisma.submission.findMany({
@@ -791,12 +792,15 @@ export async function getStudent360Profile(
             },
           })
         : Promise.resolve([]),
-      user?.studentProfile?.id
-        ? prisma.solvedProblem.count({ where: { studentId: user.studentProfile.id } })
-        : Promise.resolve(0),
       userId
+        ? prisma.submission.findMany({
+            where: { userId, status: "ACCEPTED" },
+            select: { questionId: true, problemId: true },
+          })
+        : Promise.resolve([]),
+      studentProfileId
         ? prisma.attendance.findMany({
-            where: { studentId: userId },
+            where: { studentId: studentProfileId },
             select: { status: true, markedAt: true },
             orderBy: { markedAt: "desc" },
           })
@@ -814,6 +818,12 @@ export async function getStudent360Profile(
       userId ? prisma.forumTopic.count({ where: { authorId: userId, isHidden: false } }) : Promise.resolve(0),
     ]);
 
+  const uniqueSolvedSet = new Set<string>();
+  for (const s of acceptedUniqueSubs) {
+    if (s.questionId) uniqueSolvedSet.add(`Q:${s.questionId}`);
+    else if (s.problemId) uniqueSolvedSet.add(`P:${s.problemId}`);
+  }
+  const solvedCount = uniqueSolvedSet.size;
   const cp = user?.studentProfile?.codingProfile;
   const languagesUsed = Array.from(new Set(submissions.map((s) => s.language)));
   const acceptedSubs = submissions.filter((s) => s.status === "ACCEPTED");

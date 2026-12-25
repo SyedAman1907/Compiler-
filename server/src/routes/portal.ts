@@ -391,7 +391,25 @@ router.get(
       const data = await getStudentPublicDetails(
         req.params.identifier,
         req.user?.role || "STUDENT",
-        typeof req.query.battleId === "string" ? req.query.battleId : undefined
+        typeof req.query.battleId === "string" ? req.query.battleId : undefined,
+        req.user?.id
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+router.post(
+  "/students/:identifier/leetcode-refresh",
+  authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"),
+  async (req: any, res, next) => {
+    try {
+      const { refreshStudentLeetCodeDetails } = require("../services/studentDetails.service");
+      const data = await refreshStudentLeetCodeDetails(
+        req.params.identifier,
+        req.user?.role || "STUDENT",
+        req.user!.id
       );
       res.json({ success: true, data });
     } catch (err) {
