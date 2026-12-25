@@ -64,17 +64,34 @@
   * {
     @apply border-border;
   }
+  html,
   body {
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "rlig" 1, "calt" 1;
     font-family: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  }
-  html {
-    font-family: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 15px;
+    line-height: 1.5;
   }
   h1, h2, h3, h4, h5, h6 {
     font-family: "Quicksand", "Nunito", -apple-system, BlinkMacSystemFont, sans-serif;
     font-weight: 700;
+    color: #2D493B;
+  }
+  .dark h1, .dark h2, .dark h3, .dark h4, .dark h5, .dark h6 {
+    color: #F0F3EF;
+  }
+  h1 { font-size: 26px; line-height: 1.25; }
+  h2 { font-size: 20px; line-height: 1.3; }
+  table th,
+  table td {
+    font-family: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 15px;
+  }
+  code, pre, kbd, samp {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+  button, input, select, textarea {
+    font-family: "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   }
 }
 

@@ -10,6 +10,11 @@ import {
 } from "@/services/labProgramLibrary.service";
 import { analyzeSubmissionSimilarity } from "@/services/plagiarism.service";
 import { getFacultyDashboard, getFacultyStudents } from "@/services/portal.service";
+import {
+  exportAttendanceBuffer,
+  listConsolidatedAttendance,
+  markStudentAttendance,
+} from "@/services/attendance.service";
 import { invalidateCachePrefix } from "@/lib/cache";
 import {
   exportSubmissionsBuffer,
@@ -258,31 +263,77 @@ router.post(
 );
 
 // GET /api/faculty/attendance
-router.get("/attendance", async (_req: AuthRequest, res: Response, next: NextFunction) => {
+router.get("/attendance", async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
-    const rows = await prisma.attendance.findMany({
-      include: {
-        student: { include: { user: { select: { fullName: true, registrationNumber: true } } } },
-        labSchedule: { select: { title: true } },
-      },
-      orderBy: { createdAt: "desc" },
-      take: 100,
+    const data = await listConsolidatedAttendance({
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      status: req.query.status ? String(req.query.status) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      page: Number(req.query.page || 1),
+      limit: Number(req.query.limit || 50),
     });
-    res.json({
-      success: true,
-      data: rows.map((r) => ({
-        id: r.id,
-        studentName: r.student?.user?.fullName || "Student",
-        registrationNumber: r.student?.user?.registrationNumber || "-",
-        sessionTitle: r.labSchedule?.title || "Lab Session",
-        status: r.status,
-        markedAt: r.createdAt,
-      })),
-    });
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }
 });
+
+// GET /api/faculty/attendance/export
+router.get("/attendance/export", async (req: AuthRequest, res: Response, next: NextFunction) => {
+  try {
+    const fmt = String(req.query.format || "xlsx").toLowerCase() === "csv" ? "csv" : "xlsx";
+    const result = await exportAttendanceBuffer(
+      {
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+        section: req.query.section ? String(req.query.section) : undefined,
+        group: req.query.group ? String(req.query.group) : undefined,
+        status: req.query.status ? String(req.query.status) : undefined,
+        search: req.query.search ? String(req.query.search) : undefined,
+      },
+      fmt
+    );
+    res.setHeader("Content-Type", result.mimeType);
+    res.setHeader("Content-Disposition", `attachment; filename="${result.filename}"`);
+    res.send(result.buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/faculty/attendance/mark
+router.post(
+  "/attendance/mark",
+  authorize("FACULTY"),
+  async (req: AuthRequest, res: Response, next: NextFunction) => {
+    try {
+      const status = String(req.body?.status || "").toUpperCase();
+      if (!["PRESENT", "ABSENT", "LATE", "EXCUSED"].includes(status)) {
+        throw new ApiError("Invalid attendance status.", 400);
+      }
+      if (!req.body?.labScheduleId || !req.body?.registrationNumber || !req.body?.subjectCode) {
+        throw new ApiError("labScheduleId, registrationNumber, and subjectCode are required.", 400);
+      }
+      const saved = await markStudentAttendance({
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        registrationNumber: String(req.body.registrationNumber),
+        subjectCode: String(req.body.subjectCode),
+        labScheduleId: String(req.body.labScheduleId),
+        status: status as any,
+        reason: req.body?.reason ? String(req.body.reason) : undefined,
+      });
+      res.json({ success: true, data: saved });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // GET /api/faculty/marks
 router.get("/marks", async (req: AuthRequest, res: Response, next: NextFunction) => {

@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "../lib/prisma";
 import { invalidateCachePrefix } from "../lib/cache";
 import { listLabPrograms, updateLabProgram, deleteLabProgram } from "../services/labProgramLibrary.service";
+import { listConsolidatedAttendance } from "../services/attendance.service";
 import { analyzeSubmissionSimilarity } from "../services/plagiarism.service";
 import {
   scanDemoData,
@@ -226,27 +227,20 @@ router.get("/live-labs", async (_req, res, next) => {
   }
 });
 
-router.get("/attendance", async (_req, res, next) => {
+router.get("/attendance", async (req: AuthRequest, res, next) => {
   try {
-    const rows = await prisma.attendance.findMany({
-      include: {
-        student: { include: { user: { select: { fullName: true, registrationNumber: true } } } },
-        labSchedule: { select: { title: true } },
-      },
-      orderBy: { createdAt: "desc" },
-      take: 100,
+    const data = await listConsolidatedAttendance({
+      actorId: req.user!.id,
+      actorRole: req.user!.role,
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      section: req.query.section ? String(req.query.section) : undefined,
+      group: req.query.group ? String(req.query.group) : undefined,
+      status: req.query.status ? String(req.query.status) : undefined,
+      search: req.query.search ? String(req.query.search) : undefined,
+      page: Number(req.query.page || 1),
+      limit: Number(req.query.limit || 50),
     });
-    res.json({
-      success: true,
-      data: rows.map((r) => ({
-        id: r.id,
-        studentName: r.student?.user?.fullName || "Student",
-        registrationNumber: r.student?.user?.registrationNumber || "-",
-        sessionTitle: r.labSchedule?.title || "Lab Session",
-        status: r.status,
-        markedAt: r.createdAt,
-      })),
-    });
+    res.json({ success: true, data });
   } catch (err) {
     next(err);
   }

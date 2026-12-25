@@ -24,6 +24,8 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
+  LabelList,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -570,35 +572,65 @@ export function HodAcademicIntelligencePage() {
             <div className="space-y-4">
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="rounded-xl border border-border bg-card p-4">
-                  <h2 className="text-sm font-bold text-[#2D493B] mb-3">Section-Wise Students &amp; Accepted (A1–A6)</h2>
+                  <h2 className="text-[20px] font-bold font-['Quicksand'] text-[#2D493B] dark:text-[#F0F3EF] mb-3">
+                    Section-wise Problems Solved
+                  </h2>
                   {sectionCharts.length === 0 ? (
-                    <p className="text-xs text-muted-foreground py-10 text-center">No section allocations available.</p>
+                    <p className="text-[15px] text-muted-foreground py-10 text-center">No section allocations available.</p>
                   ) : (
-                    <ResponsiveContainer width="100%" height={240}>
-                      <BarChart data={sectionCharts}>
+                    <ResponsiveContainer width="100%" height={260}>
+                      <BarChart data={sectionCharts} margin={{ top: 24, right: 16, left: 0, bottom: 4 }}>
                         <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-                        <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                        <YAxis tick={{ fontSize: 11 }} />
-                        <Tooltip />
-                        <Bar dataKey="studentCount" fill="#2D493B" radius={[6, 6, 0, 0]} name="Students" />
-                        <Bar dataKey="acceptedExperiments" fill="#FF7F50" radius={[6, 6, 0, 0]} name="Accepted" />
+                        <XAxis dataKey="label" tick={{ fontSize: 14, fill: "#2D493B" }} />
+                        <YAxis allowDecimals={false} domain={[0, (dataMax: number) => Math.max(1, dataMax + 1)]} tick={{ fontSize: 13 }} />
+                        <Tooltip
+                          formatter={(val: any) => [val, "Problems Solved"]}
+                          labelFormatter={(label) => `Subject: ${subjectCode || "All"} • Section ${label}`}
+                        />
+                        <Bar
+                          dataKey="acceptedExperiments"
+                          fill="#2D493B"
+                          activeBar={{ fill: "#FF7F50" }}
+                          radius={[6, 6, 0, 0]}
+                          name="Problems Solved"
+                        >
+                          <LabelList dataKey="acceptedExperiments" position="top" style={{ fontSize: 13, fontWeight: 700, fill: "#2D493B" }} />
+                          {sectionCharts.map((entry: any) => (
+                            <Cell key={`sec-${entry.label}`} fill="#2D493B" />
+                          ))}
+                        </Bar>
                       </BarChart>
                     </ResponsiveContainer>
                   )}
                 </div>
                 <div className="rounded-xl border border-border bg-card p-4">
-                  <h2 className="text-sm font-bold text-[#2D493B] mb-3">Group A vs Group B</h2>
+                  <h2 className="text-[20px] font-bold font-['Quicksand'] text-[#2D493B] dark:text-[#F0F3EF] mb-3">
+                    Group-wise Problems Solved
+                  </h2>
                   {groupCharts.length === 0 ? (
-                    <p className="text-xs text-muted-foreground py-10 text-center">No group allocations available.</p>
+                    <p className="text-[15px] text-muted-foreground py-10 text-center">No group allocations available.</p>
                   ) : (
-                    <ResponsiveContainer width="100%" height={240}>
-                      <BarChart data={groupCharts}>
+                    <ResponsiveContainer width="100%" height={260}>
+                      <BarChart data={groupCharts} margin={{ top: 24, right: 16, left: 0, bottom: 4 }}>
                         <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-                        <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                        <YAxis tick={{ fontSize: 11 }} />
-                        <Tooltip />
-                        <Bar dataKey="studentCount" fill="#2D493B" radius={[6, 6, 0, 0]} name="Students" />
-                        <Bar dataKey="acceptedExperiments" fill="#FF7F50" radius={[6, 6, 0, 0]} name="Accepted" />
+                        <XAxis dataKey="label" tickFormatter={(v) => `Group ${v}`} tick={{ fontSize: 14, fill: "#2D493B" }} />
+                        <YAxis allowDecimals={false} domain={[0, (dataMax: number) => Math.max(1, dataMax + 1)]} tick={{ fontSize: 13 }} />
+                        <Tooltip
+                          formatter={(val: any) => [val, "Problems Solved"]}
+                          labelFormatter={(label) => `Subject: ${subjectCode || "All"} • Group ${label}`}
+                        />
+                        <Bar
+                          dataKey="acceptedExperiments"
+                          fill="#2D493B"
+                          activeBar={{ fill: "#FF7F50" }}
+                          radius={[6, 6, 0, 0]}
+                          name="Problems Solved"
+                        >
+                          <LabelList dataKey="acceptedExperiments" position="top" style={{ fontSize: 13, fontWeight: 700, fill: "#2D493B" }} />
+                          {groupCharts.map((entry: any) => (
+                            <Cell key={`grp-${entry.label}`} fill="#2D493B" />
+                          ))}
+                        </Bar>
                       </BarChart>
                     </ResponsiveContainer>
                   )}

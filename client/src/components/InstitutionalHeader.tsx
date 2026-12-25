@@ -7,72 +7,55 @@ export function InstitutionalHeader({
   compact = false,
   className = "",
 }: InstitutionalHeaderProps) {
-  if (compact) {
-    return (
-      <div className={`hidden lg:flex items-center gap-2.5 min-w-0 ${className}`}>
-        <img
-          src="/assets/branding/rgmcet-logo.jpg"
-          alt="RGMCET College Logo"
-          width={32}
-          height={32}
-          loading="eager"
-          decoding="async"
-          className="h-8 w-8 shrink-0 rounded object-contain bg-white p-0.5 border border-border"
-        />
-        <div className="min-w-0 leading-tight">
-          <p className="text-[11px] font-bold tracking-tight text-[#2D493B] truncate font-['Quicksand']">
-            RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING &amp; TECHNOLOGY
-          </p>
-          <p className="text-[10px] text-muted-foreground truncate">
-            (AUTONOMOUS), NANDYAL – 518501, ANDHRA PRADESH · Department of Computer Science and Engineering · RGMCSE Compiler
-          </p>
-        </div>
-        <img
-          src="/assets/branding/cse-logo.png"
-          alt="CSE Department Logo"
-          width={32}
-          height={32}
-          loading="eager"
-          decoding="async"
-          className="h-8 w-8 shrink-0 rounded object-contain bg-white p-0.5 border border-border"
-        />
-      </div>
-    );
-  }
-
   return (
     <div
-      className={`w-full rounded-xl border border-border bg-card px-4 py-3.5 shadow-sm flex items-center justify-between gap-3 ${className}`}
+      data-testid="institutional-header"
+      className={`w-full flex items-center justify-between gap-3 md:gap-5 px-3 md:px-6 ${
+        compact
+          ? "py-2.5 bg-card border-b border-border"
+          : "py-4 rounded-xl border border-border bg-card shadow-sm"
+      } ${className}`}
     >
       <img
         src="/assets/branding/rgmcet-logo.jpg"
         alt="RGMCET College Logo"
-        width={60}
-        height={60}
+        width={68}
+        height={68}
         loading="eager"
         decoding="async"
-        className="h-14 w-14 shrink-0 rounded-md object-contain bg-white p-0.5 border border-border"
+        className={`shrink-0 rounded-lg object-contain bg-white p-1 border border-border ${
+          compact ? "h-12 w-12 md:h-16 md:w-16" : "h-14 w-14 md:h-18 md:w-18"
+        }`}
       />
-      <div className="text-center min-w-0">
-        <p className="text-xs sm:text-sm font-bold tracking-tight text-[#2D493B] leading-snug font-['Quicksand']">
+
+      <div className="flex-1 min-w-0 text-center space-y-0.5 text-[#2D493B] dark:text-[#F0F3EF]">
+        <p
+          className="font-bold tracking-tight leading-tight font-['Quicksand'] lg:whitespace-nowrap"
+          style={{ fontSize: "clamp(15px, 1.55vw, 26px)" }}
+        >
           RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING &amp; TECHNOLOGY
         </p>
-        <p className="text-[10px] sm:text-[11px] text-muted-foreground">
-          (AUTONOMOUS), NANDYAL – 518501, ANDHRA PRADESH
+        <p className="font-['Nunito'] text-[13px] md:text-[15px] font-medium leading-snug">
+          (AUTONOMOUS) · NANDYAL – 518501
         </p>
-        <p className="text-[11px] sm:text-xs font-semibold text-foreground mt-0.5">
-          Department of Computer Science and Engineering
+        <p className="font-['Quicksand'] text-[16px] md:text-[20px] font-bold leading-snug">
+          Department of Computer Science &amp; Engineering
         </p>
-        <p className="text-xs font-bold text-[#FF7F50] mt-0.5 font-['Quicksand']">RGMCSE Compiler</p>
+        <p className="font-['Nunito'] text-[13px] md:text-[15px] font-semibold leading-snug">
+          RGMCSE Compiler — Academic Coding Platform
+        </p>
       </div>
+
       <img
         src="/assets/branding/cse-logo.png"
         alt="CSE Department Logo"
-        width={60}
-        height={60}
+        width={68}
+        height={68}
         loading="eager"
         decoding="async"
-        className="h-14 w-14 shrink-0 rounded-md object-contain bg-white p-0.5 border border-border"
+        className={`shrink-0 rounded-lg object-contain bg-white p-1 border border-border ${
+          compact ? "h-12 w-12 md:h-16 md:w-16" : "h-14 w-14 md:h-18 md:w-18"
+        }`}
       />
     </div>
   );

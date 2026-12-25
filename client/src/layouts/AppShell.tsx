@@ -604,76 +604,80 @@ export function AppShell() {
 
       {/* Main Content Area */}
       <div className="flex flex-1 flex-col min-w-0 overflow-hidden">
-        <header className="h-13 shrink-0 border-b border-border bg-card px-4 py-2 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="md:hidden h-9 w-9"
-              onClick={() => setMobileOpen(true)}
-              aria-label="Open navigation menu"
-            >
-              <Menu className="h-4 w-4" />
-            </Button>
-            <div className="min-w-0 truncate">
-              <Breadcrumb items={breadcrumbs} />
-            </div>
-          </div>
-
+        <header className="shrink-0">
+          {/* Full-width centered Institutional Header across Student, Faculty, and HOD portals */}
           <InstitutionalHeader compact />
 
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9"
-              onClick={toggleTheme}
-              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </Button>
+          {/* Dedicated Toolbar Row: Mobile Trigger + Breadcrumbs + Controls */}
+          <div className="h-12 border-b border-border bg-card/95 px-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="md:hidden h-9 w-9"
+                onClick={() => setMobileOpen(true)}
+                aria-label="Open navigation menu"
+              >
+                <Menu className="h-4 w-4" />
+              </Button>
+              <div className="min-w-0 truncate">
+                <Breadcrumb items={breadcrumbs} />
+              </div>
+            </div>
 
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="relative h-9 w-9"
-              onClick={() => navigate("/notifications")}
-              aria-label="Notifications"
-            >
-              <Bell className="h-4 w-4" />
-              {(notifData?.unread || 0) > 0 && (
-                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-accent" />
-              )}
-            </Button>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-9 w-9"
+                onClick={toggleTheme}
+                aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+                title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              >
+                {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </Button>
 
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="sm" className="h-9 gap-2 px-2.5">
-                  <User className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline max-w-[140px] truncate text-xs font-medium">
-                    {user?.fullName || "Account"}
-                  </span>
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem onClick={() => navigate(profilePath)}>
-                  <User className="mr-2 h-3.5 w-3.5" />
-                  Profile & Settings
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => handleLogout(false)}
-                  className="text-destructive focus:text-destructive"
-                >
-                  <LogOut className="mr-2 h-3.5 w-3.5" />
-                  Sign Out
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="relative h-9 w-9"
+                onClick={() => navigate("/notifications")}
+                aria-label="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {(notifData?.unread || 0) > 0 && (
+                  <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-accent" />
+                )}
+              </Button>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm" className="h-9 gap-2 px-2.5 text-[15px]">
+                    <User className="h-4 w-4" />
+                    <span className="hidden sm:inline max-w-[160px] truncate font-medium">
+                      {user?.fullName || "Account"}
+                    </span>
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuItem onClick={() => navigate(profilePath)}>
+                    <User className="mr-2 h-3.5 w-3.5" />
+                    Profile & Settings
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    onClick={() => handleLogout(false)}
+                    className="text-destructive focus:text-destructive"
+                  >
+                    <LogOut className="mr-2 h-3.5 w-3.5" />
+                    Sign Out
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
         </header>
 
