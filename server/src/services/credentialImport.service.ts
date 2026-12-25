@@ -174,9 +174,31 @@ export async function previewFile(fileBuffer: Buffer, fileName: string, fileType
   }
 
   if (isExcel) {
+    if (!fileBuffer || fileBuffer.length === 0) {
+      throw new ApiError("Uploaded file is empty", 400);
+    }
+    if (
+      fileBuffer.length >= 4 &&
+      fileBuffer[0] === 0xd0 &&
+      fileBuffer[1] === 0xcf &&
+      fileBuffer[2] === 0x11 &&
+      fileBuffer[3] === 0xe0
+    ) {
+      throw new ApiError(
+        "Legacy .xls binary format is not supported. Please save or export as .xlsx or .csv and upload again.",
+        400
+      );
+    }
     const ExcelJS = loadExcelJS();
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(fileBuffer);
+    try {
+      await workbook.xlsx.load(fileBuffer);
+    } catch {
+      throw new ApiError(
+        "Unable to read Excel workbook. Ensure the file is a valid, unencrypted .xlsx or .csv file.",
+        400
+      );
+    }
     const worksheet = workbook.worksheets[0];
     if (!worksheet) throw new ApiError("No worksheet found in file", 400);
 

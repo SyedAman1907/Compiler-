@@ -34,62 +34,128 @@ export interface AllocationUploadRow {
   existingFacultyName?: string | null;
 }
 
+function extractCellText(val: unknown): string {
+  if (val == null) return "";
+  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+    return String(val).trim();
+  }
+  if (val instanceof Date) {
+    return val.toISOString().slice(0, 10);
+  }
+  if (typeof val === "object") {
+    const obj = val as Record<string, any>;
+    if (Array.isArray(obj.richText)) {
+      return obj.richText.map((r: any) => String(r?.text ?? "")).join("").trim();
+    }
+    if (typeof obj.text === "string") return obj.text.trim();
+    if (obj.result != null) return extractCellText(obj.result);
+    if (obj.hyperlink && obj.text) return String(obj.text).trim();
+  }
+  return String(val).trim();
+}
+
+function isZipBuffer(buffer: Buffer): boolean {
+  return buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b;
+}
+
+function isLegacyXlsBuffer(buffer: Buffer): boolean {
+  return (
+    buffer.length >= 4 &&
+    buffer[0] === 0xd0 &&
+    buffer[1] === 0xcf &&
+    buffer[2] === 0x11 &&
+    buffer[3] === 0xe0
+  );
+}
+
+function extractRowsFromMatrix(rows: string[][]): Array<{ regNo: string; name: string | null }> {
+  if (rows.length === 0) return [];
+  let headerRowIdx = -1;
+  let regIdx = -1;
+  let nameIdx = -1;
+  const maxScan = Math.min(10, rows.length);
+  for (let r = 0; r < maxScan; r++) {
+    const headers = rows[r].map((h) => String(h || "").trim().toLowerCase());
+    const foundReg = headers.findIndex((h) =>
+      /(reg|roll|htno|hall\s*ticket|registration)/.test(h)
+    );
+    if (foundReg >= 0) {
+      headerRowIdx = r;
+      regIdx = foundReg;
+      nameIdx = headers.findIndex((h) => /(name|student)/.test(h));
+      break;
+    }
+  }
+  const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 0;
+  const colReg = regIdx >= 0 ? regIdx : 0;
+  const out: Array<{ regNo: string; name: string | null }> = [];
+  for (let i = startRow; i < rows.length; i++) {
+    const reg = normalizeRegNo(rows[i][colReg]);
+    if (!reg || /^(REG|ROLL|REGISTRATION|HTNO)/i.test(reg)) continue;
+    const nm = nameIdx >= 0 ? String(rows[i][nameIdx] || "").trim() || null : null;
+    out.push({ regNo: reg, name: nm });
+  }
+  return out;
+}
+
 function parseRowsFromBuffer(fileName: string, buffer: Buffer): Array<{ regNo: string; name: string | null }> {
   const lower = fileName.toLowerCase();
-  const out: Array<{ regNo: string; name: string | null }> = [];
-
-  if (lower.endsWith(".csv")) {
+  if (lower.endsWith(".csv") || (!isZipBuffer(buffer) && !isLegacyXlsBuffer(buffer))) {
     const records = parseCsv(buffer.toString("utf8"), {
       skip_empty_lines: true,
       relax_column_count: true,
     }) as string[][];
-    if (records.length === 0) return out;
-    const headers = records[0].map((h) => String(h || "").trim().toLowerCase());
-    const regIdx = headers.findIndex((h) =>
-      /(reg|roll|htno|hall\s*ticket|registration)/.test(h)
-    );
-    const nameIdx = headers.findIndex((h) => /(name|student)/.test(h));
-    const startRow = regIdx >= 0 ? 1 : 0;
-    for (let i = startRow; i < records.length; i++) {
-      const row = records[i];
-      const reg = normalizeRegNo(row[regIdx >= 0 ? regIdx : 0]);
-      if (!reg) continue;
-      const nm = nameIdx >= 0 ? String(row[nameIdx] || "").trim() || null : null;
-      out.push({ regNo: reg, name: nm });
-    }
-    return out;
+    return extractRowsFromMatrix(records.map((r) => r.map((c) => String(c ?? "").trim())));
   }
-
-  return out;
+  return [];
 }
 
 async function parseRowsAsync(fileName: string, buffer: Buffer): Promise<Array<{ regNo: string; name: string | null }>> {
+  if (!buffer || buffer.length === 0) {
+    throw new ApiError("Uploaded file is empty. Please select a valid .xlsx or .csv file.", 400);
+  }
   const lower = fileName.toLowerCase();
   if (lower.endsWith(".csv")) {
     return parseRowsFromBuffer(fileName, buffer);
   }
+  if (isLegacyXlsBuffer(buffer)) {
+    throw new ApiError(
+      "Legacy .xls binary format is not supported. Please save or export your spreadsheet as .xlsx or .csv and upload again.",
+      400
+    );
+  }
+  if (!isZipBuffer(buffer)) {
+    // Some .xls exports are actually HTML/CSV/TSV text; try CSV fallback if plain text
+    const sample = buffer.subarray(0, 256).toString("utf8");
+    if (!sample.includes("\u0000") && !/<html/i.test(sample)) {
+      const csvRows = parseRowsFromBuffer(fileName, buffer);
+      if (csvRows.length > 0) return csvRows;
+    }
+    throw new ApiError(
+      "Invalid spreadsheet file. Please upload a valid .xlsx or .csv file.",
+      400
+    );
+  }
+
   const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(buffer as any);
+  try {
+    await wb.xlsx.load(buffer as any);
+  } catch {
+    throw new ApiError(
+      "Unable to read Excel workbook. Ensure the file is an unencrypted, valid .xlsx or .csv file.",
+      400
+    );
+  }
   const ws = wb.worksheets[0];
-  if (!ws) return [];
+  if (!ws) {
+    throw new ApiError("No worksheet found in the uploaded Excel file.", 400);
+  }
   const rows: string[][] = [];
   ws.eachRow((row) => {
-    const vals = (row.values as any[]).slice(1).map((v) => String(v ?? "").trim());
+    const vals = (row.values as any[]).slice(1).map((v) => extractCellText(v));
     if (vals.some(Boolean)) rows.push(vals);
   });
-  if (rows.length === 0) return [];
-  const headers = rows[0].map((h) => h.toLowerCase());
-  const regIdx = headers.findIndex((h) => /(reg|roll|htno|hall\s*ticket|registration)/.test(h));
-  const nameIdx = headers.findIndex((h) => /(name|student)/.test(h));
-  const startRow = regIdx >= 0 ? 1 : 0;
-  const out: Array<{ regNo: string; name: string | null }> = [];
-  for (let i = startRow; i < rows.length; i++) {
-    const reg = normalizeRegNo(rows[i][regIdx >= 0 ? regIdx : 0]);
-    if (!reg) continue;
-    const nm = nameIdx >= 0 ? rows[i][nameIdx] || null : null;
-    out.push({ regNo: reg, name: nm });
-  }
-  return out;
+  return extractRowsFromMatrix(rows);
 }
 
 function parsePastedText(text: string): Array<{ regNo: string; name: string | null }> {
@@ -145,6 +211,12 @@ export async function previewFacultyAllocationMapping(params: {
   group?: string;
   facultyId?: string;
 }) {
+  if (!Number.isInteger(params.year) || params.year < 1 || params.year > 4) {
+    throw new ApiError("Year must be between 1 and 4.", 400);
+  }
+  if (!Number.isInteger(params.semester) || params.semester < 1 || params.semester > 2) {
+    throw new ApiError("Semester must be 1 or 2.", 400);
+  }
   const faculty = await resolveFacultyActor(params.actorId, params.actorRole, params.facultyId);
   const rawItems = params.file
     ? await parseRowsAsync(params.file.originalname, params.file.buffer)

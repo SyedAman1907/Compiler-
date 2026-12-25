@@ -29,21 +29,30 @@ export function FacultyStudentMappingPage() {
   const isHod = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const [academicYear, setAcademicYear] = useState("2025-26");
+  const [academicYear, setAcademicYear] = useState("2026-2027");
   const [year, setYear] = useState(3);
   const [semester, setSemester] = useState(2);
   const [department, setDepartment] = useState("CSE");
   const [subjectCode, setSubjectCode] = useState("ML");
-  const [section, setSection] = useState("A");
+  const [section, setSection] = useState("A1");
   const [group, setGroup] = useState("A");
   const [facultyId, setFacultyId] = useState("");
   const [pastedText, setPastedText] = useState("");
   const [allowReassign, setAllowReassign] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [preview, setPreview] = useState<any | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [lastFile, setLastFile] = useState<File | null>(null);
+  const [lastMode, setLastMode] = useState<"file" | "paste" | null>(null);
   const [uploading, setUploading] = useState(false);
 
-  const { data: overview, refetch: refetchOverview } = useQuery({
+  const {
+    data: overview,
+    isLoading: overviewLoading,
+    isError: overviewIsError,
+    error: overviewErrorObj,
+    refetch: refetchOverview,
+  } = useQuery({
     queryKey: ["consolidated-mapping-overview"],
     queryFn: async () => {
       const res = await api.get("/portal/allocations/consolidated");
@@ -53,15 +62,29 @@ export function FacultyStudentMappingPage() {
 
   const handleFilePreview = useCallback(
     async (f: File) => {
+      if (uploading) return;
       const ext = f.name.toLowerCase();
       if (!ext.endsWith(".xlsx") && !ext.endsWith(".xls") && !ext.endsWith(".csv")) {
-        toast.error("Only .xlsx, .xls, and .csv files are supported");
+        const msg = "Only .xlsx, .xls, and .csv files are supported";
+        setPreviewError(msg);
+        toast.error(msg);
+        return;
+      }
+      if (f.size === 0) {
+        const msg = "The selected file is empty";
+        setPreviewError(msg);
+        toast.error(msg);
         return;
       }
       if (f.size > 10 * 1024 * 1024) {
-        toast.error("File exceeds 10 MB limit");
+        const msg = "File exceeds 10 MB limit";
+        setPreviewError(msg);
+        toast.error(msg);
         return;
       }
+      setLastFile(f);
+      setLastMode("file");
+      setPreviewError(null);
       setUploading(true);
       try {
         const fd = new FormData();
@@ -79,19 +102,31 @@ export function FacultyStudentMappingPage() {
         });
         setPreview(res.data?.data);
       } catch (err: any) {
-        toast.error(err?.response?.data?.error || "Preview failed");
+        const status = err?.response?.status;
+        const msg =
+          status && status < 500 && err?.response?.data?.error
+            ? err.response.data.error
+            : "Unable to generate preview right now. Please verify your file (.xlsx or .csv) and try again.";
+        setPreview(null);
+        setPreviewError(msg);
+        toast.error(msg);
       } finally {
         setUploading(false);
       }
     },
-    [academicYear, year, semester, department, subjectCode, section, group, facultyId]
+    [uploading, academicYear, year, semester, department, subjectCode, section, group, facultyId]
   );
 
   const handlePastePreview = async () => {
+    if (uploading) return;
     if (!pastedText.trim()) {
-      toast.error("Paste at least one registration number");
+      const msg = "Paste at least one registration number";
+      setPreviewError(msg);
+      toast.error(msg);
       return;
     }
+    setLastMode("paste");
+    setPreviewError(null);
     setUploading(true);
     try {
       const res = await api.post("/portal/allocations/preview", {
@@ -107,9 +142,27 @@ export function FacultyStudentMappingPage() {
       });
       setPreview(res.data?.data);
     } catch (err: any) {
-      toast.error(err?.response?.data?.error || "Preview failed");
+      const status = err?.response?.status;
+      const msg =
+        status && status < 500 && err?.response?.data?.error
+          ? err.response.data.error
+          : "Unable to validate pasted list right now. Please try again.";
+      setPreview(null);
+      setPreviewError(msg);
+      toast.error(msg);
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleRetryPreview = () => {
+    if (lastMode === "file" && lastFile) {
+      void handleFilePreview(lastFile);
+    } else if (lastMode === "paste" && pastedText.trim()) {
+      void handlePastePreview();
+    } else {
+      setPreviewError(null);
+      void refetchOverview();
     }
   };
 
@@ -342,7 +395,30 @@ export function FacultyStudentMappingPage() {
             </Button>
           </CardHeader>
           <CardContent className="space-y-4">
-            {preview ? (
+            {uploading ? (
+              <div className="flex flex-col items-center justify-center py-12 text-xs text-muted-foreground gap-2">
+                <Loader2 className="h-6 w-6 animate-spin text-[#064E3B]" />
+                <span>Validating registration numbers against Student Master DB...</span>
+              </div>
+            ) : previewError ? (
+              <div className="rounded-lg border border-red-200 bg-red-50/70 p-4 space-y-3 text-xs">
+                <div className="flex items-start gap-2 text-red-800">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold">Preview could not be loaded</p>
+                    <p className="text-red-700 mt-0.5">{previewError}</p>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button size="sm" variant="outline" onClick={handleRetryPreview}>
+                    <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Retry
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setPreviewError(null)}>
+                    Dismiss
+                  </Button>
+                </div>
+              </div>
+            ) : preview ? (
               <>
                 <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
                   <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Valid</span><strong>{preview.summary.validCount}</strong></div>
@@ -396,7 +472,10 @@ export function FacultyStudentMappingPage() {
                     <Button
                       size="sm"
                       variant="orange"
-                      disabled={confirmMutation.isPending || preview.summary.validCount === 0}
+                      disabled={
+                        confirmMutation.isPending ||
+                        (preview.summary.validCount === 0 && !(allowReassign && isHod && preview.summary.conflictCount > 0))
+                      }
                       onClick={() => confirmMutation.mutate()}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" /> Confirm Allocation
@@ -404,8 +483,27 @@ export function FacultyStudentMappingPage() {
                   </div>
                 </div>
               </>
+            ) : overviewLoading ? (
+              <div className="flex items-center justify-center py-10 text-xs text-muted-foreground gap-2">
+                <Loader2 className="h-4 w-4 animate-spin" /> Loading mapping overview...
+              </div>
+            ) : overviewIsError ? (
+              <div className="rounded-lg border border-red-200 bg-red-50/70 p-4 space-y-2 text-xs">
+                <p className="font-semibold text-red-800">Failed to load consolidated mapping overview</p>
+                <p className="text-red-700">
+                  {(overviewErrorObj as any)?.response?.data?.error || "Please check your connection and retry."}
+                </p>
+                <Button size="sm" variant="outline" onClick={() => void refetchOverview()}>
+                  <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Retry
+                </Button>
+              </div>
             ) : (
               <div className="space-y-4 text-xs">
+                {(!overview?.bySubject || overview.bySubject.length === 0) && (
+                  <p className="text-muted-foreground py-4 text-center">
+                    No active laboratory allocations found yet. Upload or paste registration numbers to preview.
+                  </p>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {(overview?.bySubject || []).map((s: any) => (
                     <div key={s.subjectCode} className="rounded-lg border p-3 flex items-center justify-between">
