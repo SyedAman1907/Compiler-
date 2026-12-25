@@ -616,7 +616,11 @@ export async function reportAssessmentViolationHandler(req: AuthRequest, res: Re
 
 export async function acquireAssessmentLeaseHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const data = await acquireAssessmentLease(req.user!.id, req.body?.tabId);
+    const data = await acquireAssessmentLease(
+      req.user!.id,
+      req.body?.tabId,
+      Boolean(req.body?.takeover)
+    );
     res.json({ success: true, data });
   } catch (err) {
     next(err);
@@ -654,7 +658,16 @@ export async function suspendAssessmentSessionHandler(req: AuthRequest, res: Res
 
 export async function reviewViolationHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const action = req.body?.action === "DISMISS" ? "DISMISS" : "CONFIRM";
+    const rawAction = String(req.body?.action || "").trim().toUpperCase();
+    const action =
+      rawAction === "DISMISS" || rawAction === "DENY"
+        ? "DISMISS"
+        : rawAction === "CONFIRM" || rawAction === "APPROVE"
+        ? "CONFIRM"
+        : null;
+    if (!action) {
+      throw new ApiError("Invalid review action. Expected CONFIRM/APPROVE or DISMISS/DENY.", 400);
+    }
     const updated = await reviewViolationRecord(req.params.violationId, req.user!.id, {
       action,
       notes: req.body?.notes,

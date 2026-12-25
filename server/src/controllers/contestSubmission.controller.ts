@@ -5,9 +5,12 @@ import { prisma } from "../lib/prisma";
 import { SubmissionStatus, Language } from "@prisma/client";
 import { z } from "zod";
 
+import { normalizedPrismaLanguageSchema } from "@/utils/language";
+import { assertAssessmentNotLocked } from "@/services/assessmentPolicy.service";
+
 const submitContestCodeSchema = z.object({
   problemId: z.string().uuid("Invalid problem ID"),
-  language: z.nativeEnum(Language),
+  language: normalizedPrismaLanguageSchema,
   code: z.string().min(1, "Code is required").max(65536, "Code too large"),
   stdin: z.string().max(65536, "Input too large").optional(),
 });
@@ -78,7 +81,11 @@ export async function submitContestCodeHandler(req: AuthRequest, res: Response, 
       );
     }
 
-    // Anti-cheating: check if user is suspended
+    // Anti-cheating: check if user or contest registration is locked/suspended
+    if (registration.isSuspended) {
+      throw new ApiError("Contest submission locked pending anti-cheating violation review.", 403);
+    }
+    await assertAssessmentNotLocked(userId);
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { isSuspended: true },

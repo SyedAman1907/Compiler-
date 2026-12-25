@@ -48,6 +48,8 @@ const InteractiveTerminal = lazy(() =>
 import { useAssessmentGuard } from "@/hooks/useAssessmentGuard";
 import { FullscreenArtifactModal, type ArtifactItem } from "./compiler/FullscreenArtifactModal";
 import type { ExecutionHistoryEntry } from "./compiler/ExecutionHistoryPanel";
+import { matchBlockedBeforeInputType, matchBlockedClipboardShortcut } from "./compiler/clipboardGuard";
+import { toBackendLanguage, toMonacoLanguage } from "@/lib/compilerLanguages";
 
 const AiAssistantDrawer = lazy(() =>
   import("./compiler/AiAssistantDrawer").then((m) => ({ default: m.AiAssistantDrawer }))
@@ -137,6 +139,7 @@ export function CompilerWorkspacePage() {
   const [pendingNavHref, setPendingNavHref] = useState<string | null>(null);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [isAuthorizedExit, setIsAuthorizedExit] = useState(false);
 
   const initialPrefs = useRef(loadLayoutPrefs()).current;
 
@@ -301,6 +304,8 @@ export function CompilerWorkspacePage() {
     isSuspended,
     violationBanner,
     leaseConflict,
+    reportClipboardViolation,
+    takeOverLease,
   } = useAssessmentGuard({
     policy,
     code,
@@ -308,6 +313,7 @@ export function CompilerWorkspacePage() {
     problemId,
     isExecuting: running || submitting,
     requireFullscreenViolation: Boolean(policy?.antiCheatingEnabled),
+    isCompleted: isAuthorizedExit,
   });
 
   useEffect(() => {
@@ -541,13 +547,14 @@ export function CompilerWorkspacePage() {
     try {
       if (!compilerStatus.interactiveSupported) {
         const runRes = await api.post("/compiler/run", {
-          language: langMeta.apiLang,
+          language: toBackendLanguage(langMeta.apiLang),
           code,
           stdin: typeof overrideStdin === "string" ? overrideStdin : "",
           problemId: problemId || undefined,
         });
         const d = runRes.data?.data;
         if (d?.status === "COMPILATION_ERROR") {
+          runInFlightRef.current = false;
           setExecState("Compilation Error");
           setExecResult({ compileOutput: d.compileOutput });
           setConsoleText(d.compileOutput || "Compilation failed");
@@ -568,12 +575,13 @@ export function CompilerWorkspacePage() {
       }
 
       const startRes = await api.post("/compiler/interactive/start", {
-        language: langMeta.apiLang,
+        language: toBackendLanguage(langMeta.apiLang),
         code,
         stdin: batchStdin,
       });
       const data = startRes.data?.data;
       if (data?.status === "COMPILATION_ERROR") {
+        runInFlightRef.current = false;
         setExecState("Compilation Error");
         setExecResult({ compileOutput: data.compileOutput });
         setConsoleText(data.compileOutput || "Compilation failed");
@@ -596,9 +604,10 @@ export function CompilerWorkspacePage() {
       setExecState("Running");
       const sid = data?.sessionId;
       if (!sid) {
+        runInFlightRef.current = false;
         setRunning(false);
         setExecState("Infrastructure Error");
-        setExecError("Execution session failed to initialize.");
+        setExecError(data?.compileOutput || "Execution session failed to initialize.");
         return;
       }
       interactiveIdRef.current = sid;
@@ -936,6 +945,22 @@ export function CompilerWorkspacePage() {
         </div>
       )}
 
+      {leaseConflict && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs font-medium"
+          style={{ borderColor: palette.accent, color: palette.text, backgroundColor: palette.surface }}
+        >
+          <span>Concurrent coding session detected in another tab or device. Drafts and violations are preserved.</span>
+          <button
+            type="button"
+            onClick={() => void takeOverLease()}
+            className="rounded bg-[#FF6D24] px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90"
+          >
+            Continue Here (Take Over Session)
+          </button>
+        </div>
+      )}
+
       {violationBanner && (
         <div
           className="flex items-center gap-2 border-b px-3 py-1.5 text-xs font-medium"
@@ -1269,14 +1294,15 @@ export function CompilerWorkspacePage() {
                   <Suspense fallback={editorFallback}>
                     <CodeEditorPane
                       modelPath={`file:///rgmcse/${studentKey}/${workspaceScope}/${problemScope}/${language}.${(LANGUAGES.find((l) => l.id === language) || LANGUAGES[0]).ext}`}
-                      language={language}
+                      language={toMonacoLanguage(language)}
                       value={code}
                       onChange={handleCodeChange}
                       themeMode={themeMode}
                       fontSize={fontSize}
                       wordWrap={wordWrap}
                       readOnly={isSuspended}
-                      allowClipboard={policy?.allowClipboard !== false}
+                      allowClipboard={false}
+                      onClipboardViolation={reportClipboardViolation}
                       onRunShortcut={() => void handleRun()}
                       onSaveShortcut={handleManualSave}
                     />
@@ -1463,6 +1489,38 @@ export function CompilerWorkspacePage() {
                           autoFocus
                           value={terminalInput}
                           onChange={(e) => setTerminalInput(e.target.value)}
+                          onPaste={(e) => {
+                            e.preventDefault();
+                            reportClipboardViolation("PASTE_ATTEMPT", "Blocked paste into interactive console input");
+                          }}
+                          onCopy={(e) => {
+                            e.preventDefault();
+                            reportClipboardViolation("COPY_ATTEMPT", "Blocked copy from interactive console input");
+                          }}
+                          onCut={(e) => {
+                            e.preventDefault();
+                            reportClipboardViolation("CUT_ATTEMPT", "Blocked cut from interactive console input");
+                          }}
+                          onDrop={(e) => {
+                            e.preventDefault();
+                            reportClipboardViolation("DRAG_DROP_ATTEMPT", "Blocked drop into interactive console input");
+                          }}
+                          onBeforeInput={(e: any) => {
+                            const match = matchBlockedBeforeInputType(String(e?.nativeEvent?.inputType || ""));
+                            if (match) {
+                              e.preventDefault();
+                              reportClipboardViolation(match.type, match.description);
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            const match = matchBlockedClipboardShortcut(e);
+                            if (match) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              reportClipboardViolation(match.type, match.description);
+                            }
+                          }}
+                          onContextMenu={(e) => e.preventDefault()}
                           placeholder="Enter runtime input and press Enter..."
                           className="flex-1 rounded border bg-transparent px-2 py-1 font-mono text-xs outline-none focus:border-[#FF6D24]"
                           style={{ borderColor: palette.border }}
@@ -1737,6 +1795,7 @@ export function CompilerWorkspacePage() {
                 type="button"
                 onClick={() => {
                   const dest = pendingNavHref;
+                  setIsAuthorizedExit(true);
                   setPendingNavHref(null);
                   exitFullscreen();
                   navigate(dest);
@@ -1775,6 +1834,7 @@ export function CompilerWorkspacePage() {
                 disabled={loggingOut}
                 onClick={async () => {
                   setLoggingOut(true);
+                  setIsAuthorizedExit(true);
                   try {
                     localStorage.setItem(getStorageKey(language), code);
                     await api.post("/auth/logout", { emergency: false }).catch(() => {});

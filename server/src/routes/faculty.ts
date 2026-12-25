@@ -379,11 +379,14 @@ router.patch("/marks/:id", async (req: AuthRequest, res: Response, next: NextFun
 router.get("/violations", async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
     const scope = await getAssignedStudentScope(req.user!.id, req.user?.role);
+    if (!scope.isAdmin && (!scope.regNumbers || scope.regNumbers.length === 0)) {
+      res.json({ success: true, data: [] });
+      return;
+    }
     const rows = await prisma.violation.findMany({
-      where:
-        scope.isAdmin || !scope.regNumbers || scope.regNumbers.length === 0
-          ? {}
-          : { student: { registrationNumber: { in: scope.regNumbers } } },
+      where: scope.isAdmin
+        ? {}
+        : { student: { registrationNumber: { in: scope.regNumbers! } } },
       include: {
         student: {
           include: {
@@ -395,28 +398,60 @@ router.get("/violations", async (req: AuthRequest, res: Response, next: NextFunc
       orderBy: { createdAt: "desc" },
       take: 150,
     });
+    const regNos = Array.from(
+      new Set(rows.map((v) => v.student?.user?.registrationNumber).filter((x): x is string => Boolean(x)))
+    );
+    const allocs = regNos.length
+      ? await prisma.labAllocation.findMany({
+          where: { isActive: true, student: { registrationNumber: { in: regNos } } },
+          select: {
+            subjectCode: true,
+            section: true,
+            group: true,
+            student: { select: { registrationNumber: true } },
+          },
+        })
+      : [];
+    const allocByKey = new Map<string, { section: string | null; group: string | null }>();
+    const hasAllocReg = new Set<string>();
+    for (const a of allocs) {
+      const r = a.student?.registrationNumber;
+      if (!r) continue;
+      hasAllocReg.add(r);
+      allocByKey.set(`${r}:${(a.subjectCode || "").toUpperCase()}`, {
+        section: a.section || null,
+        group: a.group || null,
+      });
+    }
+
     res.json({
       success: true,
-      data: rows.map((v) => ({
-        id: v.id,
-        attemptId: v.attemptId,
-        studentName: v.student?.user?.fullName || "Student",
-        registrationNumber: v.student?.user?.registrationNumber || "-",
-        year: v.student?.user?.year ?? null,
-        semester: v.student?.user?.semester ?? null,
-        section: v.student?.user?.section ?? null,
-        group: v.student?.batch ?? null,
-        subjectCode: v.labSchedule?.subject?.code || (v.contestId ? "CONTEST" : "PRACTICE"),
-        sessionTitle: v.labSchedule?.title || (v.contestId ? "Coding Contest" : "Assessment"),
-        type: v.type,
-        severity: v.severity,
-        reviewStatus: v.reviewStatus,
-        reviewNotes: v.reviewNotes,
-        actionTaken: v.actionTaken,
-        description: v.description,
-        timestamp: v.timestamp,
-        createdAt: v.createdAt,
-      })),
+      data: rows.map((v) => {
+        const regNo = v.student?.user?.registrationNumber || "";
+        const subj = (v.labSchedule?.subject?.code || "").toUpperCase();
+        const subjAlloc = regNo && subj ? allocByKey.get(`${regNo}:${subj}`) : undefined;
+        return {
+          id: v.id,
+          attemptId: v.attemptId,
+          studentName: v.student?.user?.fullName || "Student",
+          registrationNumber: regNo || "-",
+          year: v.student?.user?.year ?? null,
+          semester: v.student?.user?.semester ?? null,
+          section: subjAlloc?.section || v.student?.user?.section || null,
+          group: subjAlloc?.group || v.student?.batch || null,
+          subjectCode: v.labSchedule?.subject?.code || (v.contestId ? "CONTEST" : "PRACTICE"),
+          sessionTitle: v.labSchedule?.title || (v.contestId ? "Coding Contest" : "Assessment"),
+          requiresFacultyAssignment: regNo ? !hasAllocReg.has(regNo) : true,
+          type: v.type,
+          severity: v.severity,
+          reviewStatus: v.reviewStatus,
+          reviewNotes: v.reviewNotes,
+          actionTaken: v.actionTaken,
+          description: v.description,
+          timestamp: v.timestamp,
+          createdAt: v.createdAt,
+        };
+      }),
     });
   } catch (err) {
     next(err);

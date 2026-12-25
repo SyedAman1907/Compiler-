@@ -1,7 +1,14 @@
-import React, { Component, useEffect, useRef, useState } from "react";
+import React, { Component, useCallback, useEffect, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { ensureMonacoConfigured } from "./monacoSetup";
 import { toast } from "@/components/ui/sonner";
+import { toMonacoLanguage } from "@/lib/compilerLanguages";
+import {
+  createClipboardDeduper,
+  matchBlockedBeforeInputType,
+  matchBlockedClipboardShortcut,
+  type ClipboardViolationType,
+} from "./clipboardGuard";
 
 ensureMonacoConfigured();
 
@@ -33,18 +40,10 @@ export interface CodeEditorPaneProps {
   wordWrap: boolean;
   readOnly?: boolean;
   allowClipboard?: boolean;
+  onClipboardViolation?: (type: ClipboardViolationType, description: string) => void;
   onRunShortcut: () => void;
   onSaveShortcut: () => void;
 }
-
-const MONACO_LANG_MAP: Record<string, string> = {
-  PYTHON: "python",
-  PYTHON_ML: "python",
-  CPP: "cpp",
-  C: "c",
-  JAVA: "java",
-  JAVASCRIPT: "javascript",
-};
 
 export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
   modelPath,
@@ -55,7 +54,8 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
   fontSize,
   wordWrap,
   readOnly = false,
-  allowClipboard = true,
+  allowClipboard = false,
+  onClipboardViolation,
   onRunShortcut,
   onSaveShortcut,
 }) => {
@@ -66,9 +66,28 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
   const runRef = useRef(onRunShortcut);
   const saveRef = useRef(onSaveShortcut);
   const allowClipboardRef = useRef(allowClipboard);
+  const onViolationRef = useRef(onClipboardViolation);
+  const shouldEmitRef = useRef(createClipboardDeduper(600));
+  const revertingPasteRef = useRef(false);
+
   runRef.current = onRunShortcut;
   saveRef.current = onSaveShortcut;
   allowClipboardRef.current = allowClipboard;
+  onViolationRef.current = onClipboardViolation;
+
+  const reportBlocked = useCallback((type: ClipboardViolationType, description: string) => {
+    if (!shouldEmitRef.current(type)) return;
+    const label =
+      type === "COPY_ATTEMPT"
+        ? "Copy is blocked in the protected editor."
+        : type === "CUT_ATTEMPT"
+        ? "Cut is blocked in the protected editor."
+        : type === "DRAG_DROP_ATTEMPT"
+        ? "Drag-and-drop is blocked in the protected editor."
+        : "Paste is blocked in the protected editor.";
+    toast.warning(label);
+    onViolationRef.current?.(type, description);
+  }, []);
 
   useEffect(() => {
     if (monacoMounted || useFallback) return;
@@ -88,44 +107,216 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
     return () => ro.disconnect();
   }, [monacoMounted]);
 
+  // Capture-phase DOM protection on the editor container intercepts browser
+  // clipboard events, shortcuts, beforeinput, drag/drop, middle-click paste,
+  // and context menu BEFORE Monaco or textarea handlers can mutate content.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (allowClipboardRef.current) return;
+      const match = matchBlockedClipboardShortcut(e);
+      if (!match) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      reportBlocked(match.type, match.description);
+    };
+
+    const onPasteCapture = (e: ClipboardEvent) => {
+      if (allowClipboardRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      reportBlocked("PASTE_ATTEMPT", "Blocked clipboard paste event");
+    };
+
+    const onCopyCapture = (e: ClipboardEvent) => {
+      if (allowClipboardRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      reportBlocked("COPY_ATTEMPT", "Blocked clipboard copy event");
+    };
+
+    const onCutCapture = (e: ClipboardEvent) => {
+      if (allowClipboardRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      reportBlocked("CUT_ATTEMPT", "Blocked clipboard cut event");
+    };
+
+    const onBeforeInputCapture = (e: Event) => {
+      if (allowClipboardRef.current) return;
+      const inputType = String((e as InputEvent).inputType || "");
+      const match = matchBlockedBeforeInputType(inputType);
+      if (!match) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      reportBlocked(match.type, match.description);
+    };
+
+    const onDragOverCapture = (e: DragEvent) => {
+      if (allowClipboardRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+    };
+
+    const onDropCapture = (e: DragEvent) => {
+      if (allowClipboardRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      const hasFiles = Boolean(e.dataTransfer?.files && e.dataTransfer.files.length > 0);
+      reportBlocked(
+        "DRAG_DROP_ATTEMPT",
+        hasFiles ? "Blocked file drag-and-drop into editor" : "Blocked text drag-and-drop into editor"
+      );
+    };
+
+    const onDragStartCapture = (e: DragEvent) => {
+      if (allowClipboardRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const onAuxClickCapture = (e: MouseEvent) => {
+      if (allowClipboardRef.current || e.button !== 1) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      reportBlocked("PASTE_ATTEMPT", "Blocked middle-click paste attempt");
+    };
+
+    const onContextMenuCapture = (e: MouseEvent) => {
+      if (allowClipboardRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    el.addEventListener("keydown", onKeyDownCapture, true);
+    el.addEventListener("paste", onPasteCapture, true);
+    el.addEventListener("copy", onCopyCapture, true);
+    el.addEventListener("cut", onCutCapture, true);
+    el.addEventListener("beforeinput", onBeforeInputCapture, true);
+    el.addEventListener("dragstart", onDragStartCapture, true);
+    el.addEventListener("dragover", onDragOverCapture, true);
+    el.addEventListener("drop", onDropCapture, true);
+    el.addEventListener("auxclick", onAuxClickCapture, true);
+    el.addEventListener("mousedown", onAuxClickCapture, true);
+    el.addEventListener("contextmenu", onContextMenuCapture, true);
+
+    return () => {
+      el.removeEventListener("keydown", onKeyDownCapture, true);
+      el.removeEventListener("paste", onPasteCapture, true);
+      el.removeEventListener("copy", onCopyCapture, true);
+      el.removeEventListener("cut", onCutCapture, true);
+      el.removeEventListener("beforeinput", onBeforeInputCapture, true);
+      el.removeEventListener("dragstart", onDragStartCapture, true);
+      el.removeEventListener("dragover", onDragOverCapture, true);
+      el.removeEventListener("drop", onDropCapture, true);
+      el.removeEventListener("auxclick", onAuxClickCapture, true);
+      el.removeEventListener("mousedown", onAuxClickCapture, true);
+      el.removeEventListener("contextmenu", onContextMenuCapture, true);
+    };
+  }, [monacoMounted, useFallback, reportBlocked]);
+
   const handleMount: OnMount = (editor, monacoInstance) => {
     editorRef.current = editor;
     setMonacoMounted(true);
     setUseFallback(false);
+
+    // Run & Save shortcuts always work
     editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.Enter, () => {
       runRef.current();
     });
     editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyS, () => {
       saveRef.current();
     });
-    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyV, () => {
+
+    // Block all Monaco keyboard clipboard commands
+    const blockPaste = () => {
       if (!allowClipboardRef.current) {
-        toast.warning("External paste is restricted in this assessment.");
+        reportBlocked("PASTE_ATTEMPT", "Blocked Monaco paste command");
       } else {
         editor.trigger("keyboard", "editor.action.clipboardPasteAction", null);
       }
-    });
+    };
+    const blockCopy = () => {
+      if (!allowClipboardRef.current) {
+        reportBlocked("COPY_ATTEMPT", "Blocked Monaco copy command");
+      } else {
+        editor.trigger("keyboard", "editor.action.clipboardCopyAction", null);
+      }
+    };
+    const blockCut = () => {
+      if (!allowClipboardRef.current) {
+        reportBlocked("CUT_ATTEMPT", "Blocked Monaco cut command");
+      } else {
+        editor.trigger("keyboard", "editor.action.clipboardCutAction", null);
+      }
+    };
+
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyV, blockPaste);
     editor.addCommand(
       monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.KeyV,
-      () => {
-        if (!allowClipboardRef.current) {
-          toast.warning("External paste is restricted in this assessment.");
-        } else {
-          editor.trigger("keyboard", "editor.action.clipboardPasteAction", null);
+      blockPaste
+    );
+    editor.addCommand(monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.Insert, blockPaste);
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyC, blockCopy);
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.Insert, blockCopy);
+    editor.addCommand(monacoInstance.KeyMod.CtrlCmd | monacoInstance.KeyCode.KeyX, blockCut);
+    editor.addCommand(monacoInstance.KeyMod.Shift | monacoInstance.KeyCode.Delete, blockCut);
+
+    // Override built-in Monaco clipboard actions directly so command palette /
+    // programmatic triggers cannot bypass keybinding interception.
+    const originalTrigger = editor.trigger.bind(editor);
+    editor.trigger = (source: any, handlerId: string, payload: any) => {
+      if (!allowClipboardRef.current && source !== "clipboard-guard") {
+        if (handlerId === "editor.action.clipboardPasteAction") {
+          reportBlocked("PASTE_ATTEMPT", "Blocked Monaco clipboard paste action");
+          return;
+        }
+        if (
+          handlerId === "editor.action.clipboardCopyAction" ||
+          handlerId === "editor.action.clipboardCopyWithSyntaxHighlightingAction"
+        ) {
+          reportBlocked("COPY_ATTEMPT", "Blocked Monaco clipboard copy action");
+          return;
+        }
+        if (handlerId === "editor.action.clipboardCutAction") {
+          reportBlocked("CUT_ATTEMPT", "Blocked Monaco clipboard cut action");
+          return;
         }
       }
-    );
-    editor.onDidPaste(() => {
-      if (!allowClipboardRef.current) {
-        editor.trigger("guard", "undo", null);
-        toast.warning("External paste is restricted in this assessment.");
+      return originalTrigger(source, handlerId, payload);
+    };
+
+    // Safely revert ONLY the unauthorized pasted range if any paste bypasses
+    // pre-mutation guards — preserves all legitimate student code.
+    editor.onDidPaste((ev: any) => {
+      if (allowClipboardRef.current || revertingPasteRef.current) return;
+      const model = editor.getModel();
+      if (model && ev?.range) {
+        revertingPasteRef.current = true;
+        try {
+          editor.executeEdits("clipboard-guard", [{ range: ev.range, text: "" }]);
+        } finally {
+          revertingPasteRef.current = false;
+        }
       }
+      reportBlocked("PASTE_ATTEMPT", "Blocked unauthorized paste into editor");
     });
   };
 
+  const monacoLang = toMonacoLanguage(language);
   const lines = value.split("\n");
   const fallbackEditor = (
-    <div className="flex h-full w-full overflow-hidden font-mono text-sm">
+    <div ref={containerRef} className="flex h-full w-full overflow-hidden font-mono text-sm">
       <div
         aria-hidden="true"
         className="select-none border-r px-3 py-3 text-right leading-6 opacity-60"
@@ -145,16 +336,16 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
         value={value}
         readOnly={readOnly}
         onChange={(e) => onChange(e.target.value)}
-        onCopy={(e) => {
-          if (!allowClipboard) e.preventDefault();
-        }}
-        onPaste={(e) => {
-          if (!allowClipboard) e.preventDefault();
-        }}
-        onCut={(e) => {
-          if (!allowClipboard) e.preventDefault();
-        }}
         onKeyDown={(e) => {
+          if (!allowClipboard) {
+            const match = matchBlockedClipboardShortcut(e);
+            if (match) {
+              e.preventDefault();
+              e.stopPropagation();
+              reportBlocked(match.type, match.description);
+              return;
+            }
+          }
           if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
             e.preventDefault();
             runRef.current();
@@ -197,24 +388,12 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
 
   return (
     <EditorErrorBoundary fallback={fallbackEditor}>
-      <div
-        ref={containerRef}
-        className="relative h-full w-full"
-        onDrop={(e) => {
-          if (!allowClipboard) {
-            e.preventDefault();
-            toast.warning("Drag-and-drop is restricted in this assessment.");
-          }
-        }}
-        onContextMenu={(e) => {
-          if (!allowClipboard) e.preventDefault();
-        }}
-      >
+      <div ref={containerRef} className="relative h-full w-full">
         <Editor
           height="100%"
           path={modelPath}
           saveViewState={false}
-          language={MONACO_LANG_MAP[language] || "python"}
+          language={monacoLang}
           value={value}
           onChange={(v) => onChange(v ?? "")}
           onMount={handleMount}
@@ -232,6 +411,8 @@ export const CodeEditorPane: React.FC<CodeEditorPaneProps> = ({
             matchBrackets: "always",
             autoIndent: "full",
             readOnly,
+            contextmenu: allowClipboard,
+            dragAndDrop: allowClipboard,
             padding: { top: 10, bottom: 10 },
             stickyScroll: { enabled: false },
             glyphMargin: false,

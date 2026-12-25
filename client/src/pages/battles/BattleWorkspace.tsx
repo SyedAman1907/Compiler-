@@ -35,7 +35,8 @@ import { StudentDetailsDrawer } from "@/components/StudentDetailsDrawer";
 import { CodeEditorPane } from "@/features/student/compiler/CodeEditorPane";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { useAssessmentGuard, type AssessmentPolicyData } from "@/hooks/useAssessmentGuard";
-import { toBackendLanguage } from "@/lib/compilerLanguages";
+import { toBackendLanguage, toMonacoLanguage } from "@/lib/compilerLanguages";
+import { matchBlockedBeforeInputType, matchBlockedClipboardShortcut } from "@/features/student/compiler/clipboardGuard";
 
 const InteractiveTerminal = lazy(() =>
   import("@/features/student/compiler/InteractiveTerminal").then((m) => ({
@@ -102,6 +103,9 @@ export function BattleWorkspace() {
   const editorResetKey = useRef(0);
   const interactiveIdRef = useRef<string | null>(null);
   const socketCleanupRef = useRef<(() => void) | null>(null);
+  const renderedSeqRef = useRef<number>(-1);
+  const xtermLineBufferRef = useRef<string>("");
+  const pollTimerRef = useRef<number | null>(null);
 
   // Track fullscreen state continuously
   useEffect(() => {
@@ -240,7 +244,13 @@ export function BattleWorkspace() {
     refetchInterval: isLive ? 10000 : false,
   });
 
-  const { violationCount, maxViolations, isSuspended, violationBanner } = useAssessmentGuard({
+  const {
+    violationCount,
+    maxViolations,
+    isSuspended,
+    violationBanner,
+    reportClipboardViolation,
+  } = useAssessmentGuard({
     policy: isLive ? policyQuery.data || null : null,
     code,
     language,
@@ -287,8 +297,29 @@ export function BattleWorkspace() {
 
     setRunning(true);
     setOutput("");
+    renderedSeqRef.current = -1;
+    xtermLineBufferRef.current = "";
+    if (pollTimerRef.current) {
+      window.clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
     const langSpec = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
     const sampleStdin = currentQuestion?.examples?.[0]?.input || "";
+
+    const appendChunks = (chunks: any[]) => {
+      let added = "";
+      for (const c of chunks) {
+        if (typeof c === "string") {
+          added += c;
+        } else if (c && typeof c === "object") {
+          const seq = typeof c.seq === "number" ? c.seq : renderedSeqRef.current + 1;
+          if (seq <= renderedSeqRef.current) continue;
+          renderedSeqRef.current = seq;
+          added += String(c.text || "");
+        }
+      }
+      if (added) setOutput((prev) => prev + added);
+    };
 
     try {
       const startRes = await api.post("/compiler/interactive/start", {
@@ -296,41 +327,84 @@ export function BattleWorkspace() {
         code,
         stdin: sampleStdin,
       });
-      const sid = startRes.data?.data?.sessionId;
-      if (!sid) throw new Error("Failed to start interactive compiler session");
+      const startData = startRes.data?.data;
+      if (startData?.status === "COMPILATION_ERROR") {
+        setOutput(startData.compileOutput || "Compilation failed.\n");
+        setRunning(false);
+        return;
+      }
+      const sid = startData?.sessionId;
+      if (!sid) {
+        throw new Error(startData?.compileOutput || "Failed to start interactive compiler session");
+      }
       interactiveIdRef.current = sid;
+      let cursor = Number(startData?.nextCursor ?? 0);
 
       const sock = accessToken ? getSocket(accessToken) : null;
+      const onOut = (ev: any) => {
+        if (ev?.sessionId !== sid || !ev.chunk) return;
+        const seq = typeof ev.chunk === "object" ? ev.chunk.seq : undefined;
+        if (typeof seq === "number") cursor = Math.max(cursor, seq + 1);
+        appendChunks([ev.chunk]);
+      };
+      const onExit = (ev: any) => {
+        if (ev?.sessionId !== sid) return;
+        if (pollTimerRef.current) {
+          window.clearTimeout(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
+        const codeStr = ev?.exitCode ?? 0;
+        setOutput((prev) => prev + `\n[Process finished with exit code ${codeStr}]\n`);
+        setRunning(false);
+        if (interactiveIdRef.current === sid) interactiveIdRef.current = null;
+        sock?.off("compiler:output", onOut);
+        sock?.off("compiler:exit", onExit);
+        sock?.off("compiler:error", onErr);
+      };
+      const onErr = (ev: any) => {
+        if (ev?.sessionId !== sid) return;
+        if (ev.message) setOutput((prev) => prev + `\n[Error: ${ev.message}]\n`);
+        setRunning(false);
+      };
       if (sock) {
-        const onOut = (ev: any) => {
-          if (ev?.sessionId !== sid) return;
-          if (ev.chunk) setOutput((prev) => prev + String(ev.chunk));
-        };
-        const onExit = (ev: any) => {
-          if (ev?.sessionId !== sid) return;
-          const codeStr = ev?.exitCode ?? 0;
-          setOutput((prev) => prev + `\n[Process finished with exit code ${codeStr}]\n`);
-          setRunning(false);
-          if (interactiveIdRef.current === sid) interactiveIdRef.current = null;
-          sock.off("compiler:output", onOut);
-          sock.off("compiler:exit", onExit);
-          sock.off("compiler:error", onErr);
-        };
-        const onErr = (ev: any) => {
-          if (ev?.sessionId !== sid) return;
-          if (ev.message) setOutput((prev) => prev + `\n[Error: ${ev.message}]\n`);
-          setRunning(false);
-        };
-        sock.emit("compiler:join", { sessionId: sid, cursor: 0 });
+        sock.emit("compiler:join", { sessionId: sid, cursor });
         sock.on("compiler:output", onOut);
         sock.on("compiler:exit", onExit);
         sock.on("compiler:error", onErr);
         socketCleanupRef.current = () => {
+          if (pollTimerRef.current) {
+            window.clearTimeout(pollTimerRef.current);
+            pollTimerRef.current = null;
+          }
           sock.off("compiler:output", onOut);
           sock.off("compiler:exit", onExit);
           sock.off("compiler:error", onErr);
           sock.emit("compiler:leave", sid);
         };
+      }
+      if (!sock?.connected) {
+        const poll = async () => {
+          if (interactiveIdRef.current !== sid) return;
+          try {
+            const outRes = await api.get(`/compiler/interactive/${sid}/output?cursor=${cursor}`);
+            const d = outRes.data?.data;
+            if (Array.isArray(d?.chunks) && d.chunks.length > 0) {
+              appendChunks(d.chunks);
+              cursor = Number(d.nextCursor ?? cursor);
+            }
+            if (d?.status && d.status !== "RUNNING" && d.status !== "COMPILING") {
+              setOutput((prev) => prev + `\n[Process finished with exit code ${d.exitCode ?? 0}]\n`);
+              setRunning(false);
+              interactiveIdRef.current = null;
+              return;
+            }
+            pollTimerRef.current = window.setTimeout(() => void poll(), 500);
+          } catch {
+            setRunning(false);
+            interactiveIdRef.current = null;
+          }
+        };
+        pollTimerRef.current = window.setTimeout(() => void poll(), 500);
       }
     } catch (err: any) {
       setRunning(false);
@@ -1050,13 +1124,15 @@ export function BattleWorkspace() {
               modelPath={`file:///battle/${battleId}/${user.id}/${language}.${
                 LANGUAGES.find((l) => l.id === language)?.ext || "py"
               }`}
-              language={language}
+              language={toMonacoLanguage(language)}
               value={code}
               onChange={handleCodeChange}
               themeMode="dark"
               fontSize={14}
               wordWrap={true}
               readOnly={isSuspended}
+              allowClipboard={false}
+              onClipboardViolation={reportClipboardViolation}
               onRunShortcut={() => void handleRunInteractive()}
               onSaveShortcut={() => {}}
             />
@@ -1075,7 +1151,22 @@ export function BattleWorkspace() {
                     outputText={output}
                     interactiveActive={running}
                     themeMode="dark"
-                    onSendData={(d) => void sendStdinToSession(d)}
+                    onSendData={(chunk) => {
+                      if (!running) return;
+                      const data = String(chunk);
+                      if (data === "\x04") {
+                        xtermLineBufferRef.current = "";
+                        void sendStdinToSession("");
+                        return;
+                      }
+                      setOutput((prev) => prev + data);
+                      xtermLineBufferRef.current += data;
+                      if (data.includes("\n") || data.includes("\r")) {
+                        const line = xtermLineBufferRef.current.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+                        xtermLineBufferRef.current = "";
+                        void sendStdinToSession(line);
+                      }
+                    }}
                   />
                 </Suspense>
               </div>
@@ -1092,6 +1183,38 @@ export function BattleWorkspace() {
                   <input
                     value={stdinLine}
                     onChange={(e) => setStdinLine(e.target.value)}
+                    onPaste={(e) => {
+                      e.preventDefault();
+                      reportClipboardViolation("PASTE_ATTEMPT", "Blocked paste into battle console input");
+                    }}
+                    onCopy={(e) => {
+                      e.preventDefault();
+                      reportClipboardViolation("COPY_ATTEMPT", "Blocked copy from battle console input");
+                    }}
+                    onCut={(e) => {
+                      e.preventDefault();
+                      reportClipboardViolation("CUT_ATTEMPT", "Blocked cut from battle console input");
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      reportClipboardViolation("DRAG_DROP_ATTEMPT", "Blocked drop into battle console input");
+                    }}
+                    onBeforeInput={(e: any) => {
+                      const match = matchBlockedBeforeInputType(String(e?.nativeEvent?.inputType || ""));
+                      if (match) {
+                        e.preventDefault();
+                        reportClipboardViolation(match.type, match.description);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      const match = matchBlockedClipboardShortcut(e);
+                      if (match) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        reportClipboardViolation(match.type, match.description);
+                      }
+                    }}
+                    onContextMenu={(e) => e.preventDefault()}
                     placeholder="Type runtime input and press Enter..."
                     className="flex-1 bg-transparent text-xs text-zinc-100 outline-none font-mono"
                   />

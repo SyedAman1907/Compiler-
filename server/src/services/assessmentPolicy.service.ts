@@ -44,6 +44,52 @@ const seenViolationEventIds = new Map<string, number>();
 
 const SUSPENSION_DURATION_HOURS = 24;
 
+type DbViolationType =
+  | "TAB_SWITCH"
+  | "COPY_PASTE"
+  | "CONTEXT_MENU"
+  | "FULLSCREEN_EXIT"
+  | "UNAUTHORIZED_NAVIGATION"
+  | "MULTIPLE_SESSIONS"
+  | "NETWORK_INTERRUPTION"
+  | "OTHER";
+
+/**
+ * Normalize client violation event names into valid Prisma `ViolationType` enum
+ * values while keeping the exact incident label in description so Prisma never
+ * crashes with an invalid enum value on clipboard/focus/session events.
+ */
+function normalizeViolationType(raw?: string): { dbType: DbViolationType; label: string } {
+  const upper = String(raw || "TAB_SWITCH").trim().toUpperCase();
+  switch (upper) {
+    case "COPY_ATTEMPT":
+    case "PASTE_ATTEMPT":
+    case "CUT_ATTEMPT":
+    case "DRAG_DROP_ATTEMPT":
+    case "COPY_PASTE":
+      return { dbType: "COPY_PASTE", label: upper };
+    case "CONTEXT_MENU":
+      return { dbType: "CONTEXT_MENU", label: upper };
+    case "FULLSCREEN_EXIT":
+      return { dbType: "FULLSCREEN_EXIT", label: upper };
+    case "TAB_SWITCH":
+    case "WINDOW_BLUR":
+    case "WINDOW_FOCUS_LOST":
+      return { dbType: "TAB_SWITCH", label: upper };
+    case "PAGE_EXIT":
+    case "UNAUTHORIZED_NAVIGATION":
+      return { dbType: "UNAUTHORIZED_NAVIGATION", label: upper };
+    case "MULTIPLE_TABS":
+    case "MULTIPLE_SESSIONS":
+    case "CONCURRENT_SESSION":
+      return { dbType: "MULTIPLE_SESSIONS", label: upper };
+    case "NETWORK_INTERRUPTION":
+      return { dbType: "NETWORK_INTERRUPTION", label: upper };
+    default:
+      return { dbType: "OTHER", label: upper || "OTHER" };
+  }
+}
+
 function getDefaultMaxViolations(): number {
   const v = Number(env.MAX_ASSESSMENT_VIOLATIONS);
   return Number.isFinite(v) && v >= 1 && v <= 5 ? v : 3;
@@ -94,7 +140,7 @@ export async function ensureDefaultInstitutionalPolicy(): Promise<void> {
           enabled: true,
           maxViolations: defaultMax,
           requireFullscreen: false,
-          allowClipboard: true,
+          allowClipboard: false,
           showWatermark: true,
         },
       },
@@ -659,7 +705,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       antiCheatingEnabled: true,
       maxViolations: maxV,
       requireFullscreen: false,
-      allowClipboard: pVal.allowClipboard !== false,
+      allowClipboard: false,
       showWatermark: Boolean(pVal.showWatermark),
       allowAi: false,
       violationCount: vCount,
@@ -703,7 +749,7 @@ export async function assertAssessmentNotLocked(userId: string): Promise<void> {
   }
 }
 
-export async function acquireAssessmentLease(userId: string, tabId?: string) {
+export async function acquireAssessmentLease(userId: string, tabId?: string, takeover = false) {
   const policy = await getActiveAssessmentPolicy(userId);
   const token = `${tabId || "tab"}-${crypto.randomUUID().slice(0, 8)}`;
   if (!policy.sessionId || policy.mode === "PRACTICE") {
@@ -720,6 +766,7 @@ export async function acquireAssessmentLease(userId: string, tabId?: string) {
       select: { activeAttemptToken: true, lastHeartbeatAt: true },
     });
     if (
+      !takeover &&
       existing?.activeAttemptToken &&
       existing.lastHeartbeatAt &&
       existing.lastHeartbeatAt > staleCutoff &&
@@ -744,6 +791,7 @@ export async function acquireAssessmentLease(userId: string, tabId?: string) {
     });
     if (existingReg) {
       if (
+        !takeover &&
         existingReg.activeAttemptToken &&
         existingReg.lastHeartbeatAt &&
         existingReg.lastHeartbeatAt > staleCutoff &&
@@ -763,6 +811,7 @@ export async function acquireAssessmentLease(userId: string, tabId?: string) {
       });
       if (existingBattle) {
         if (
+          !takeover &&
           existingBattle.activeAttemptToken &&
           existingBattle.lastHeartbeatAt &&
           existingBattle.lastHeartbeatAt > staleCutoff &&
@@ -913,8 +962,12 @@ export async function recordAssessmentViolation(
     };
   }
 
-  // Idempotency by unique client incident eventId + 400ms simultaneous browser event burst guard
-  const dedupeKey = `${userId}:${policy.sessionId}`;
+  // Idempotency by unique client incident eventId + 400ms same-type burst guard
+  const normalized = normalizeViolationType(input.type);
+  const fullDescription = input.description
+    ? `[${normalized.label}] ${input.description}`
+    : `[${normalized.label}] Policy violation detected`;
+  const dedupeKey = `${userId}:${policy.sessionId}:${normalized.label}`;
   if (input.eventId && seenViolationEventIds.has(input.eventId)) {
     return {
       deduplicated: true,
@@ -951,8 +1004,10 @@ export async function recordAssessmentViolation(
 
     let ensuredStudentProfileId = userRow?.studentProfile?.id;
     if (!ensuredStudentProfileId && isFinalViolation) {
-      const createdSp = await prisma.studentProfile.create({
-        data: {
+      const createdSp = await prisma.studentProfile.upsert({
+        where: { userId },
+        update: {},
+        create: {
           userId,
           registrationNumber: userRow?.registrationNumber || userId.slice(0, 12).toUpperCase(),
         },
@@ -961,36 +1016,54 @@ export async function recordAssessmentViolation(
       ensuredStudentProfileId = createdSp.id;
     }
 
-    await prisma.$transaction([
-      prisma.auditLog.create({
-        data: {
-          actorId: userId,
-          action: "PRACTICE_VIOLATION",
-          resource: "PracticeSession",
-          resourceId: policy.sessionId,
-          details: { type: input.type || "TAB_SWITCH", description: input.description || "Strict practice violation", violationNumber: nextCount },
-        },
-      }),
-      ...(ensuredStudentProfileId && isFinalViolation
-        ? [
-            prisma.violation.create({
-              data: {
-                studentId: ensuredStudentProfileId,
-                attemptId: policy.sessionId,
-                eventId,
-                type: (input.type || "TAB_SWITCH") as any,
-                severity: "HIGH",
-                reviewStatus: "PENDING",
-                actionTaken: "SESSION_LOCKED",
-                description: input.description || "Final practice violation — formal review",
-              },
-            }),
-          ]
-        : []),
-    ]);
+    try {
+      await prisma.$transaction([
+        prisma.auditLog.create({
+          data: {
+            actorId: userId,
+            action: "PRACTICE_VIOLATION",
+            resource: "PracticeSession",
+            resourceId: policy.sessionId,
+            details: {
+              type: normalized.label,
+              dbType: normalized.dbType,
+              description: fullDescription,
+              violationNumber: nextCount,
+            },
+          },
+        }),
+        ...(ensuredStudentProfileId && isFinalViolation
+          ? [
+              prisma.violation.create({
+                data: {
+                  studentId: ensuredStudentProfileId,
+                  attemptId: policy.sessionId,
+                  eventId,
+                  type: normalized.dbType,
+                  severity: "HIGH",
+                  reviewStatus: "PENDING",
+                  actionTaken: "SESSION_LOCKED",
+                  description: fullDescription,
+                },
+              }),
+            ]
+          : []),
+      ]);
+    } catch (err: any) {
+      if (err?.code === "P2002") {
+        return {
+          deduplicated: true,
+          violationCount: policy.violationCount,
+          maxViolations: policy.maxViolations,
+          isSuspended: policy.isSuspended,
+          action: "IGNORED_DUPLICATE",
+        };
+      }
+      throw err;
+    }
 
     if (ensuredStudentProfileId && isFinalViolation) {
-      void broadcastNewViolation(userId, ensuredStudentProfileId, policy, input.type, input.description);
+      void broadcastNewViolation(userId, ensuredStudentProfileId, policy, normalized.label, fullDescription);
     }
 
     return {
@@ -1035,8 +1108,8 @@ export async function recordAssessmentViolation(
   // First and second violations are warnings only — update counter but no formal review entry.
   const formalReviewData = isFinalViolation
     ? {
-        type: (input.type || "TAB_SWITCH") as any,
-        description: input.description || "Final violation — formal review",
+        type: normalized.dbType,
+        description: fullDescription,
         severity: "HIGH",
         reviewStatus: "PENDING" as any,
         actionTaken,

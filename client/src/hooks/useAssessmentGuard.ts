@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/services/api";
-import { toast } from "@/components/ui/sonner";
 import { useAuthStore } from "@/stores/authStore";
 import { getSocket } from "@/services/socket";
+import { createClipboardDeduper, type ClipboardViolationType } from "@/features/student/compiler/clipboardGuard";
 
 export interface AssessmentPolicyData {
   mode: "PRACTICE" | "LAB" | "CONTEST";
@@ -67,9 +67,29 @@ function queuePendingViolation(payload: any) {
   try {
     const raw = localStorage.getItem(PENDING_VIOLATIONS_KEY);
     const list = raw ? JSON.parse(raw) : [];
-    const next = Array.isArray(list) ? [...list.slice(-9), payload] : [payload];
+    const next = Array.isArray(list) ? [...list.slice(-19), payload] : [payload];
     localStorage.setItem(PENDING_VIOLATIONS_KEY, JSON.stringify(next));
   } catch {}
+}
+
+function buildBanner(
+  vc: number,
+  maxV: number,
+  isSuspended: boolean,
+  compilerAccessStatus?: string
+): string | null {
+  if (compilerAccessStatus === "SUSPENDED") {
+    return "COMPILER ACCESS SUSPENDED — Your violation has been approved (24h).";
+  }
+  if (isSuspended || vc >= maxV) {
+    return `ANTI-CHEATING VIOLATION DETECTED (${vc}/${maxV}) — Temporarily locked pending assigned faculty review.`;
+  }
+  if (vc > 0 && vc < maxV) {
+    return vc === maxV - 1
+      ? `FINAL WARNING (${vc}/${maxV}) — Next violation will temporarily lock execution.`
+      : `WARNING (${vc}/${maxV}) — Follow integrity rules and stay in fullscreen.`;
+  }
+  return null;
 }
 
 export function useAssessmentGuard({
@@ -88,14 +108,18 @@ export function useAssessmentGuard({
   const [leaseConflict, setLeaseConflict] = useState(false);
 
   const leaseTokenRef = useRef<string | null>(null);
-  const incidentActiveRef = useRef<boolean>(false);
+  const focusIncidentActiveRef = useRef<boolean>(false);
   const wasFullscreenRef = useRef<boolean>(false);
+  const clipboardDeduperRef = useRef(createClipboardDeduper(600));
   const codeRef = useRef(code);
   const langRef = useRef(language);
   const probRef = useRef(problemId);
   const execRef = useRef(isExecuting);
   const completedRef = useRef(isCompleted);
   const tokenRef = useRef(token);
+  const policyRef = useRef(policy);
+  const isSuspendedRef = useRef(isSuspended);
+  const violationCountRef = useRef(violationCount);
 
   codeRef.current = code;
   langRef.current = language;
@@ -103,25 +127,19 @@ export function useAssessmentGuard({
   execRef.current = isExecuting;
   completedRef.current = isCompleted;
   tokenRef.current = token;
+  policyRef.current = policy;
+  isSuspendedRef.current = isSuspended;
+  violationCountRef.current = violationCount;
 
   const applyPolicyState = useCallback((p: AssessmentPolicyData) => {
-    const vc = p.violationCount || 0;
-    const maxV = p.maxViolations || 3;
+    const vc = Number(p.violationCount || 0);
+    const maxV = Number(p.maxViolations || 3);
+    const locked = Boolean(p.isSuspended) || vc >= maxV;
     setViolationCount(vc);
-    setIsSuspended(Boolean(p.isSuspended));
-    if (p.compilerAccessStatus === "SUSPENDED") {
-      setViolationBanner("COMPILER ACCESS SUSPENDED — Your violation has been approved (24h).");
-    } else if (p.isSuspended) {
-      setViolationBanner(`ANTI-CHEATING VIOLATION DETECTED (${vc}/${maxV}) — Temporarily locked pending assigned faculty review.`);
-    } else if (vc > 0 && vc < maxV) {
-      setViolationBanner(
-        vc === maxV - 1
-          ? `FINAL WARNING (${vc}/${maxV}) — Next violation will temporarily lock execution.`
-          : `WARNING (${vc}/${maxV}) — Stay in fullscreen and do not switch tabs.`
-      );
-    } else {
-      setViolationBanner(null);
-    }
+    setIsSuspended(locked);
+    violationCountRef.current = vc;
+    isSuspendedRef.current = locked;
+    setViolationBanner(buildBanner(vc, maxV, locked, p.compilerAccessStatus));
   }, []);
 
   useEffect(() => {
@@ -129,31 +147,27 @@ export function useAssessmentGuard({
   }, [policy, applyPolicyState]);
 
   const syncPolicyFromServer = useCallback(async () => {
-    if (!policy?.antiCheatingEnabled) return;
     try {
       const res = await api.get("/portal/assessment/policy");
       if (res.data?.data) applyPolicyState(res.data.data);
     } catch {}
-  }, [policy?.antiCheatingEnabled, applyPolicyState]);
+  }, [applyPolicyState]);
 
-  const sendViolationPayload = useCallback(
-    async (payload: any) => {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (tokenRef.current) headers.Authorization = `Bearer ${tokenRef.current}`;
+  const sendViolationPayload = useCallback(async (payload: any) => {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (tokenRef.current) headers.Authorization = `Bearer ${tokenRef.current}`;
 
-      const res = await fetch(resolveViolationUrl(), {
-        method: "POST",
-        headers,
-        body: JSON.stringify(payload),
-        credentials: "include",
-        keepalive: true,
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      return json?.data;
-    },
-    []
-  );
+    const res = await fetch(resolveViolationUrl(), {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      credentials: "include",
+      keepalive: true,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const json = await res.json();
+    return json?.data;
+  }, []);
 
   const flushPendingViolations = useCallback(async () => {
     if (!navigator.onLine) return;
@@ -167,8 +181,13 @@ export function useAssessmentGuard({
         try {
           const d = await sendViolationPayload(item);
           if (d && typeof d.violationCount === "number") {
+            const maxV = Number(d.maxViolations || policyRef.current?.maxViolations || 3);
+            const locked = Boolean(d.isSuspended) || d.violationCount >= maxV;
             setViolationCount(d.violationCount);
-            if (d.isSuspended) setIsSuspended(true);
+            violationCountRef.current = d.violationCount;
+            setIsSuspended(locked);
+            isSuspendedRef.current = locked;
+            setViolationBanner(buildBanner(d.violationCount, maxV, locked));
           }
         } catch {
           queuePendingViolation(item);
@@ -179,16 +198,36 @@ export function useAssessmentGuard({
 
   const reportViolation = useCallback(
     async (type: string, description: string) => {
-      if (!policy?.antiCheatingEnabled || isSuspended) return;
+      const p = policyRef.current;
+      if (!p?.antiCheatingEnabled || isSuspendedRef.current || completedRef.current) return;
+      const maxV = Number(p.maxViolations || 3);
+      if (violationCountRef.current >= maxV) {
+        setIsSuspended(true);
+        isSuspendedRef.current = true;
+        return;
+      }
+
       const now = Date.now();
+      const eventId = `${p.sessionId || "session"}-${type}-${now}-${Math.random().toString(36).slice(2, 8)}`;
       const payload = {
-        eventId: `${policy.sessionId || "session"}-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        eventId,
         type,
         description,
         code: codeRef.current,
         language: langRef.current,
         problemId: probRef.current || undefined,
       };
+
+      // Optimistic immediate UI counter update (reconciled immediately by server)
+      const optimisticCount = Math.min(maxV, violationCountRef.current + 1);
+      const optimisticLock = optimisticCount >= maxV;
+      setViolationCount(optimisticCount);
+      violationCountRef.current = optimisticCount;
+      if (optimisticLock) {
+        setIsSuspended(true);
+        isSuspendedRef.current = true;
+      }
+      setViolationBanner(buildBanner(optimisticCount, maxV, optimisticLock));
 
       if (!navigator.onLine) {
         queuePendingViolation(payload);
@@ -198,26 +237,31 @@ export function useAssessmentGuard({
       try {
         const d = await sendViolationPayload(payload);
         if (d) {
-          setViolationCount(d.violationCount);
-          const maxV = d.maxViolations || policy.maxViolations || 3;
-          if (d.isSuspended) {
-            setIsSuspended(true);
-            setViolationBanner(
-              `ANTI-CHEATING VIOLATION DETECTED (${d.violationCount}/${maxV}) — Temporarily locked pending assigned faculty review.`
-            );
-          } else {
-            setViolationBanner(
-              d.violationCount >= maxV - 1
-                ? `FINAL WARNING (${d.violationCount}/${maxV}) — Next violation will temporarily lock execution.`
-                : `Warning ${d.violationCount}/${maxV} — Stay in fullscreen and do not switch tabs.`
-            );
-          }
+          const serverVc = Number(d.violationCount ?? optimisticCount);
+          const serverMax = Number(d.maxViolations || maxV);
+          const serverLocked = Boolean(d.isSuspended) || serverVc >= serverMax;
+          setViolationCount(serverVc);
+          violationCountRef.current = serverVc;
+          setIsSuspended(serverLocked);
+          isSuspendedRef.current = serverLocked;
+          setViolationBanner(buildBanner(serverVc, serverMax, serverLocked));
         }
       } catch {
         queuePendingViolation(payload);
+        void syncPolicyFromServer();
       }
     },
-    [policy, isSuspended, sendViolationPayload]
+    [sendViolationPayload, syncPolicyFromServer]
+  );
+
+  // Deduplicated clipboard violation entry point shared by Monaco, fallback
+  // textarea, and interactive console runtime input.
+  const reportClipboardViolation = useCallback(
+    (type: ClipboardViolationType, description: string) => {
+      if (!clipboardDeduperRef.current(type)) return;
+      void reportViolation(type, description);
+    },
+    [reportViolation]
   );
 
   // Socket.IO real-time synchronization for violation decisions & updates
@@ -240,24 +284,39 @@ export function useAssessmentGuard({
     };
   }, [token, user?.id, syncPolicyFromServer]);
 
+  const acquireLease = useCallback(
+    async (forceTakeover = false) => {
+      const p = policyRef.current;
+      if (!p?.antiCheatingEnabled || !p.sessionId || p.mode === "PRACTICE") return;
+      try {
+        const res = await api.post("/portal/assessment/lease", {
+          tabId: getTabId(),
+          takeover: forceTakeover,
+        });
+        const d = res.data?.data;
+        leaseTokenRef.current = d?.leaseToken || null;
+        if (forceTakeover) {
+          setLeaseConflict(false);
+        } else if (d?.conflictDetected) {
+          setLeaseConflict(true);
+          void reportViolation(
+            "CONCURRENT_SESSION",
+            "Simultaneous authenticated coding session detected"
+          );
+        }
+      } catch {}
+    },
+    [reportViolation]
+  );
+
+  const takeOverLease = useCallback(async () => {
+    await acquireLease(true);
+  }, [acquireLease]);
+
   // Lease acquisition + heartbeat for multi-tab / multi-device protection
   useEffect(() => {
     if (!policy?.antiCheatingEnabled || !policy.sessionId || policy.mode === "PRACTICE") return;
-    let cancelled = false;
-    const tabId = getTabId();
-
-    api
-      .post("/portal/assessment/lease", { tabId })
-      .then((res) => {
-        if (cancelled) return;
-        const d = res.data?.data;
-        leaseTokenRef.current = d?.leaseToken || null;
-        if (d?.conflictDetected) {
-          setLeaseConflict(true);
-          void reportViolation("MULTIPLE_TABS", "Simultaneous assessment tab or device detected");
-        }
-      })
-      .catch(() => {});
+    void acquireLease(false);
 
     const hb = window.setInterval(() => {
       if (!leaseTokenRef.current || !navigator.onLine) return;
@@ -276,10 +335,9 @@ export function useAssessmentGuard({
     }, 15_000);
 
     return () => {
-      cancelled = true;
       window.clearInterval(hb);
     };
-  }, [policy?.antiCheatingEnabled, policy?.sessionId, policy?.mode, reportViolation]);
+  }, [policy?.antiCheatingEnabled, policy?.sessionId, policy?.mode, acquireLease]);
 
   // Immediate incident-based tab switch, fullscreen exit, window blur, and retry listeners
   useEffect(() => {
@@ -287,15 +345,15 @@ export function useAssessmentGuard({
       return;
     }
 
-    const triggerIncident = (type: string, description: string) => {
-      if (completedRef.current || incidentActiveRef.current) return;
-      incidentActiveRef.current = true;
+    const triggerFocusIncident = (type: string, description: string) => {
+      if (completedRef.current || focusIncidentActiveRef.current) return;
+      focusIncidentActiveRef.current = true;
       void reportViolation(type, description);
     };
 
-    const resetIncidentOnReturn = () => {
+    const resetFocusIncidentOnReturn = () => {
       if (document.visibilityState === "visible" && document.hasFocus()) {
-        incidentActiveRef.current = false;
+        focusIncidentActiveRef.current = false;
         void flushPendingViolations();
         void syncPolicyFromServer();
       }
@@ -304,28 +362,23 @@ export function useAssessmentGuard({
     const onVisibility = () => {
       if (completedRef.current) return;
       if (document.visibilityState === "hidden") {
-        triggerIncident("TAB_SWITCH", "External tab switching detected");
+        triggerFocusIncident("TAB_SWITCH", "External tab switching detected");
       } else {
-        resetIncidentOnReturn();
+        resetFocusIncidentOnReturn();
       }
     };
 
     const onWindowFocus = () => {
-      resetIncidentOnReturn();
+      resetFocusIncidentOnReturn();
     };
 
     const onWindowBlur = () => {
       if (completedRef.current) return;
       window.setTimeout(() => {
         if (!document.hasFocus() && !completedRef.current) {
-          triggerIncident("WINDOW_BLUR", "External window focus loss detected");
+          triggerFocusIncident("WINDOW_FOCUS_LOST", "External window focus loss detected");
         }
-      }, 120);
-    };
-
-    const onPageHide = () => {
-      if (completedRef.current) return;
-      triggerIncident("PAGE_EXIT", "Navigated away from monitored browser page");
+      }, 150);
     };
 
     const onFullscreenChange = () => {
@@ -333,10 +386,10 @@ export function useAssessmentGuard({
       const inFs = Boolean(document.fullscreenElement);
       if (inFs) {
         wasFullscreenRef.current = true;
-        resetIncidentOnReturn();
+        resetFocusIncidentOnReturn();
       } else if (wasFullscreenRef.current) {
         wasFullscreenRef.current = false;
-        triggerIncident("FULLSCREEN_EXIT", "Exited mandatory fullscreen");
+        triggerFocusIncident("FULLSCREEN_EXIT", "Exited mandatory fullscreen");
       }
     };
 
@@ -349,37 +402,20 @@ export function useAssessmentGuard({
       void syncPolicyFromServer();
     };
 
-    const onClipboard = (e: ClipboardEvent) => {
-      if (policy.allowClipboard === false) {
-        const target = e.target as HTMLElement | null;
-        if (target && target.tagName === "INPUT") return;
-        e.preventDefault();
-        toast.warning("External copy/paste is restricted in this session.");
-      }
-    };
-
     document.addEventListener("visibilitychange", onVisibility);
     document.addEventListener("fullscreenchange", onFullscreenChange);
     window.addEventListener("focus", onWindowFocus);
     window.addEventListener("blur", onWindowBlur);
-    window.addEventListener("pagehide", onPageHide);
     window.addEventListener("online", onOnline);
-    document.addEventListener("copy", onClipboard);
-    document.addEventListener("paste", onClipboard);
-    document.addEventListener("cut", onClipboard);
 
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       document.removeEventListener("fullscreenchange", onFullscreenChange);
       window.removeEventListener("focus", onWindowFocus);
       window.removeEventListener("blur", onWindowBlur);
-      window.removeEventListener("pagehide", onPageHide);
       window.removeEventListener("online", onOnline);
-      document.removeEventListener("copy", onClipboard);
-      document.removeEventListener("paste", onClipboard);
-      document.removeEventListener("cut", onClipboard);
     };
-  }, [policy, isSuspended, reportViolation, requireFullscreenViolation, flushPendingViolations, syncPolicyFromServer]);
+  }, [policy?.antiCheatingEnabled, isSuspended, reportViolation, requireFullscreenViolation, flushPendingViolations, syncPolicyFromServer]);
 
   return {
     violationCount,
@@ -388,5 +424,7 @@ export function useAssessmentGuard({
     violationBanner,
     leaseConflict,
     reportViolation,
+    reportClipboardViolation,
+    takeOverLease,
   };
 }

@@ -124,6 +124,57 @@ async function loadE2bSandboxClass(): Promise<any> {
   return mod.Sandbox || mod.default?.Sandbox || mod.default;
 }
 
+function resolveE2bTemplate(language: Language, isMlHint = false): string {
+  const base = (process.env.E2B_TEMPLATE || "base").trim();
+  if (language === Language.JAVA && process.env.E2B_JAVA_TEMPLATE?.trim()) {
+    return process.env.E2B_JAVA_TEMPLATE.trim();
+  }
+  if (isMlHint && process.env.E2B_ML_TEMPLATE?.trim()) {
+    return process.env.E2B_ML_TEMPLATE.trim();
+  }
+  return base;
+}
+
+function detectPythonMlImport(language: Language, code: string): boolean {
+  if (language !== Language.PYTHON) return false;
+  return /\b(?:import|from)\s+(?:numpy|pandas|sklearn|matplotlib|seaborn|scipy|joblib|openpyxl)\b/.test(code);
+}
+
+/**
+ * E2B v2 throws `CommandExitError` whenever a command exits with non-zero
+ * status. Catch it so compilation errors and runtime exits are returned cleanly
+ * instead of bubbling up as HTTP 500 Internal Server Error.
+ */
+async function runCommandSafe(
+  sandbox: any,
+  cmd: string,
+  opts: { cwd?: string; timeoutMs?: number }
+): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> {
+  try {
+    const res = await sandbox.commands.run(cmd, opts);
+    return {
+      exitCode: typeof res?.exitCode === "number" ? res.exitCode : 0,
+      stdout: String(res?.stdout || ""),
+      stderr: String(res?.stderr || ""),
+      timedOut: false,
+    };
+  } catch (err: any) {
+    if (err && (typeof err.exitCode === "number" || err.name === "CommandExitError")) {
+      return {
+        exitCode: typeof err.exitCode === "number" ? err.exitCode : 1,
+        stdout: String(err.stdout || ""),
+        stderr: String(err.stderr || err.message || ""),
+        timedOut: false,
+      };
+    }
+    const msg = String(err?.message || "");
+    if (/timeout/i.test(msg)) {
+      return { exitCode: 124, stdout: "", stderr: "Command timed out", timedOut: true };
+    }
+    throw err;
+  }
+}
+
 export class E2bCompilerProvider implements CodeExecutionProvider {
   readonly name = "e2b" as const;
 
@@ -169,22 +220,58 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
       throw new ApiError("E2B sandbox is not configured.", 503);
     }
     const Sandbox = await loadE2bSandboxClass();
-    const template = (process.env.E2B_TEMPLATE || "base").trim();
+    const template = resolveE2bTemplate(req.language, detectPythonMlImport(req.language, req.code));
     const timeoutMs = Math.min(req.timeoutMs || 15_000, getSessionTimeoutMs());
     const started = Date.now();
-    const sandbox = await Sandbox.create(template, {
-      apiKey: getE2bApiKey(),
-      timeoutMs: timeoutMs + 10_000,
-    });
+    let sandbox: any;
+    try {
+      sandbox = await Sandbox.create(template, {
+        apiKey: getE2bApiKey(),
+        timeoutMs: timeoutMs + 10_000,
+      });
+    } catch (err: any) {
+      throw new ApiError(
+        `Compiler sandbox failed to initialize: ${err?.message || "E2B unavailable"}`,
+        503
+      );
+    }
     try {
       const { filename, compileCmd, runCmd } = buildSourceAndCommand(req.language, req.code);
       await sandbox.files.write(`/home/user/${filename}`, req.code);
 
       if (compileCmd) {
-        const comp = await sandbox.commands.run(compileCmd, {
+        const comp = await runCommandSafe(sandbox, compileCmd, {
           cwd: "/home/user",
           timeoutMs: 15_000,
         });
+        if (comp.exitCode === 127) {
+          return {
+            provider: "e2b",
+            image: `e2b:${template}`,
+            status: SubmissionStatus.SYSTEM_ERROR,
+            stdout: "",
+            stderr: "",
+            compileOutput: `${req.language} compiler is not installed in E2B template "${template}". Configure E2B_${req.language}_TEMPLATE or E2B_TEMPLATE with the required toolchain.`,
+            exitCode: 127,
+            timedOut: false,
+            executionTimeMs: Date.now() - started,
+            memoryUsedKb: 0,
+          };
+        }
+        if (comp.timedOut) {
+          return {
+            provider: "e2b",
+            image: `e2b:${template}`,
+            status: SubmissionStatus.TIME_LIMIT_EXCEEDED,
+            stdout: "",
+            stderr: "",
+            compileOutput: "Compilation timed out.",
+            exitCode: 124,
+            timedOut: true,
+            executionTimeMs: Date.now() - started,
+            memoryUsedKb: 0,
+          };
+        }
         if (comp.exitCode !== 0) {
           return {
             provider: "e2b",
@@ -206,7 +293,7 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
         await sandbox.files.write("/home/user/__stdin.txt", req.stdin);
         cmd = `${runCmd} < /home/user/__stdin.txt`;
       }
-      const runRes = await sandbox.commands.run(cmd, {
+      const runRes = await runCommandSafe(sandbox, cmd, {
         cwd: "/home/user",
         timeoutMs,
       });
@@ -214,15 +301,16 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
       return {
         provider: "e2b",
         image: `e2b:${template}`,
-        status:
-          runRes.exitCode === 0
-            ? SubmissionStatus.ACCEPTED
-            : SubmissionStatus.RUNTIME_ERROR,
+        status: runRes.timedOut
+          ? SubmissionStatus.TIME_LIMIT_EXCEEDED
+          : runRes.exitCode === 0
+          ? SubmissionStatus.ACCEPTED
+          : SubmissionStatus.RUNTIME_ERROR,
         stdout: (runRes.stdout || "").slice(0, getMaxOutputBytes()),
         stderr: (runRes.stderr || "").slice(0, getMaxOutputBytes()),
         compileOutput: null,
-        exitCode: runRes.exitCode ?? 0,
-        timedOut: false,
+        exitCode: runRes.exitCode,
+        timedOut: runRes.timedOut,
         executionTimeMs: Date.now() - started,
         memoryUsedKb: 0,
       };
@@ -263,13 +351,21 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
     }
 
     const Sandbox = await loadE2bSandboxClass();
-    const template = (process.env.E2B_TEMPLATE || "base").trim();
+    const template = resolveE2bTemplate(params.language, detectPythonMlImport(params.language, params.code));
     const timeoutMs = getSessionTimeoutMs();
     const createStart = Date.now();
-    const sandbox = await Sandbox.create(template, {
-      apiKey: getE2bApiKey(),
-      timeoutMs: timeoutMs + 15_000,
-    });
+    let sandbox: any;
+    try {
+      sandbox = await Sandbox.create(template, {
+        apiKey: getE2bApiKey(),
+        timeoutMs: timeoutMs + 15_000,
+      });
+    } catch (err: any) {
+      throw new ApiError(
+        `Compiler sandbox failed to initialize: ${err?.message || "E2B unavailable"}`,
+        503
+      );
+    }
     totalStartedSessions += 1;
     totalStartupMs += Date.now() - createStart;
 
@@ -277,10 +373,32 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
     try {
       await sandbox.files.write(`/home/user/${filename}`, params.code);
       if (compileCmd) {
-        const comp = await sandbox.commands.run(compileCmd, {
+        const comp = await runCommandSafe(sandbox, compileCmd, {
           cwd: "/home/user",
           timeoutMs: 15_000,
         });
+        if (comp.exitCode === 127) {
+          await sandbox.kill().catch(() => undefined);
+          return {
+            sessionId: null,
+            status: "INFRASTRUCTURE_ERROR",
+            compileOutput: `${params.language} compiler is not installed in E2B template "${template}". Configure E2B_${params.language}_TEMPLATE or E2B_TEMPLATE with the required toolchain.`,
+            chunks: [],
+            nextCursor: 0,
+            exitCode: 127,
+          };
+        }
+        if (comp.timedOut) {
+          await sandbox.kill().catch(() => undefined);
+          return {
+            sessionId: null,
+            status: "TIMED_OUT",
+            compileOutput: "Compilation timed out.",
+            chunks: [],
+            nextCursor: 0,
+            exitCode: 124,
+          };
+        }
         if (comp.exitCode !== 0) {
           await sandbox.kill().catch(() => undefined);
           return {
@@ -320,11 +438,12 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
       const pushChunk = (stream: "stdout" | "stderr", rawText: string) => {
         if (!rawText) return;
         const exitMatch = rawText.match(/__RGMCSE_EXIT__:(-?\d+)/);
-        // Strip E2B shell banner, prompt, internal cd/run command echo, exit marker, and logout noise
+        // Strip E2B shell banner, prompt, internal cd/run command echo, exit marker, ANSI cursor control noise, and logout noise
         let text = rawText
           .replace(/__RGMCSE_EXIT__:-?\d+\r?\n?/g, "")
           .replace(/\x1b\]0;[^\x07]*\x07/g, "")
           .replace(/\x1b\[\?2004[hl]/g, "")
+          .replace(/\x1b\[\d*[GJ]/g, "")
           .replace(/[^\r\n]*user@e2b[^\r\n]*\$\s*/g, "")
           .replace(/stty -echo[^\r\n]*\r?\n?/g, "")
           .replace(/cd \/home\/user && [^\r\n]*\r?\n?/g, "")
@@ -396,9 +515,13 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
         nextCursor: 0,
         exitCode: null,
       };
-    } catch (err) {
+    } catch (err: any) {
       await sandbox.kill().catch(() => undefined);
-      throw err;
+      if (err instanceof ApiError) throw err;
+      throw new ApiError(
+        `Interactive sandbox error: ${err?.message || "Failed to start execution"}`,
+        503
+      );
     }
   }
 

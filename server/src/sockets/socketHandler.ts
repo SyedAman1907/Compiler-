@@ -3,6 +3,7 @@ import jwt from "jsonwebtoken";
 import { env } from "../config/env";
 import { logger } from "../lib/logger";
 import { e2bCompiler, setE2bCompilerIo } from "../services/compiler/e2b.provider";
+import { assertAssessmentNotLocked } from "../services/assessmentPolicy.service";
 
 export interface AuthenticatedSocket extends Socket {
   user?: {
@@ -187,6 +188,17 @@ export function socketHandler(io: IOServer): void {
     socket.on("compiler:stdin", async (payload: { sessionId: string; input: string; eof?: boolean }) => {
       if (!payload?.sessionId || !user?.id) return;
       if (!e2bCompiler.verifySessionOwner(payload.sessionId, user.id)) return;
+      if (user.role === "STUDENT") {
+        try {
+          await assertAssessmentNotLocked(user.id);
+        } catch (err) {
+          socket.emit("compiler:error", {
+            sessionId: payload.sessionId,
+            message: err instanceof Error ? err.message : "Execution locked pending violation review",
+          });
+          return;
+        }
+      }
       try {
         await e2bCompiler.sendSessionStdin(
           payload.sessionId,

@@ -835,6 +835,9 @@ export async function interactiveStdinHandler(req: Request, res: Response, next:
     const authReq = req as AuthRequest;
     const userId = authReq.user?.id;
     if (!userId) throw new ApiError("Authentication required", 401);
+    if (authReq.user?.role === "STUDENT") {
+      await assertAssessmentNotLocked(userId);
+    }
     const { sessionId } = req.params;
     const knownOwner = interactiveOwners.get(sessionId);
     if (knownOwner && knownOwner !== userId) {

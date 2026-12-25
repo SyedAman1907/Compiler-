@@ -16,6 +16,7 @@ import { addBattleJob } from "@/queues/connection";
 import { logger } from "@/lib/logger";
 import { selectQuestionsForCompetition } from "@/services/communityQuestion.service";
 import { invalidateCachePrefix } from "@/lib/cache";
+import { assertAssessmentNotLocked } from "@/services/assessmentPolicy.service";
 
 function generateSharedInvitationCode(prefix = "BTL"): string {
   const cleanPrefix = prefix.replace(/[^A-Z0-9]/gi, "").slice(0, 3).toUpperCase() || "BTL";
@@ -582,6 +583,10 @@ export async function submitBattleSolution(
     where: { battleId_userId: { battleId, userId } },
   });
   if (!participant) throw new ApiError("Not a participant in this battle", 403);
+  if (participant.isSuspended) {
+    throw new ApiError("Execution is locked pending anti-cheating violation review.", 403);
+  }
+  await assertAssessmentNotLocked(userId);
 
   const submission = await prisma.submission.create({
     data: {
