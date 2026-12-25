@@ -930,6 +930,7 @@ async function _getHodFacultyAllocationsSummary(params: {
         facultyId: true,
         subjectCode: true,
         subjectName: true,
+        section: true,
         group: true,
         student: { select: { section: true, year: true, semester: true } },
         faculty: { select: { id: true, employeeId: true, title: true, fullName: true, email: true } },
@@ -984,7 +985,7 @@ async function _getHodFacultyAllocationsSummary(params: {
   for (const a of activeAllocs) {
     if (params.subjectCode && a.subjectCode !== params.subjectCode) continue;
     if (params.group && (params.group === "A" || params.group === "B") && a.group !== params.group) continue;
-    if (params.section && (a.student?.section || "").toUpperCase() !== params.section.toUpperCase()) continue;
+    if (params.section && (a.section || a.student?.section || "").toUpperCase() !== params.section.toUpperCase()) continue;
 
     const facName = formatFacultyName(a.faculty?.title, a.faculty?.fullName);
     if (
@@ -1013,7 +1014,8 @@ async function _getHodFacultyAllocationsSummary(params: {
       };
       buckets.set(key, b);
     }
-    if (a.student?.section) b.sections.add(a.student.section);
+    const allocSec = a.section || a.student?.section;
+    if (allocSec) b.sections.add(allocSec);
     b.studentIds.add(a.studentId);
   }
 
@@ -1151,7 +1153,7 @@ export async function getHodFacultyGroupStudents(params: {
       fullName: r.student.fullName,
       year: r.student.year,
       semester: r.student.semester,
-      section: r.student.section,
+      section: r.section || r.student.section,
       group: r.group,
       subjectCode: r.subjectCode,
       subjectName: r.subjectName,

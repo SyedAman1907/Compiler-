@@ -424,7 +424,12 @@ export async function previewFacultyAllocationMapping(params: {
 
     const existing = allocByReg.get(reg);
     if (existing) {
-      if (existing.facultyId === faculty.id) {
+      const reqSec = params.section ? params.section.trim().toUpperCase() : "";
+      const reqGrp = params.group ? params.group.trim().toUpperCase() : "";
+      const diffSecGrp =
+        (reqSec && String(existing.section || "").toUpperCase() !== reqSec) ||
+        (reqGrp && String(existing.group || "").toUpperCase() !== reqGrp);
+      if (existing.facultyId === faculty.id && !diffSecGrp) {
         rows.push({
           rowNumber: idx + 1,
           registrationNumber: reg,
@@ -433,10 +438,10 @@ export async function previewFacultyAllocationMapping(params: {
           officialDepartment: official.department,
           officialYear: official.year,
           officialSemester: official.semester,
-          officialSection: official.section,
-          officialGroup: official.group,
+          officialSection: existing.section || official.section,
+          officialGroup: existing.group || official.group,
           status: "already_allocated",
-          reason: `Already allocated to ${existing.faculty.fullName} for ${subjectCode}`,
+          reason: `Already allocated to ${existing.faculty.fullName} for ${subjectCode} (Sec ${existing.section || "-"} / Grp ${existing.group})`,
           existingFacultyName: existing.faculty.fullName,
         });
       } else {
@@ -448,10 +453,12 @@ export async function previewFacultyAllocationMapping(params: {
           officialDepartment: official.department,
           officialYear: official.year,
           officialSemester: official.semester,
-          officialSection: official.section,
-          officialGroup: official.group,
+          officialSection: existing.section || official.section,
+          officialGroup: existing.group || official.group,
           status: "faculty_conflict",
-          reason: `Conflict: currently assigned to ${existing.faculty.fullName} (requires HOD reassignment)`,
+          reason: existing.facultyId === faculty.id
+            ? `Same-subject section/group change: currently Sec ${existing.section || "-"} Grp ${existing.group}, selected Sec ${reqSec || "-"} Grp ${reqGrp || "-"}`
+            : `Conflict: currently assigned to ${existing.faculty.fullName} (Sec ${existing.section || "-"} Grp ${existing.group}) — requires HOD reassignment`,
           existingFacultyName: existing.faculty.fullName,
         });
       }
@@ -686,23 +693,34 @@ export async function confirmFacultyAllocationMapping(params: {
         isActive: boolean;
       }> = [];
 
+      const reqSecUpper = params.section ? params.section.trim().toUpperCase() : "";
+      const reqGrpVal: AllocationGroup =
+        String(params.group || "A").toUpperCase() === "B" ? "B" : "A";
+
       for (const stu of targetStudents) {
         const existing = existingByStudentId.get(stu.id);
         if (existing) {
-          if (existing.facultyId !== faculty.id && params.allowReassign && isHod) {
+          const diffAlloc =
+            existing.facultyId !== faculty.id ||
+            (reqSecUpper && String(existing.section || "").toUpperCase() !== reqSecUpper) ||
+            (params.group && String(existing.group || "").toUpperCase() !== reqGrpVal);
+          if (diffAlloc && params.allowReassign && isHod) {
             reassignIds.push(existing.id);
           }
           continue;
         }
-        const grp: AllocationGroup =
-          String(params.group || stu.group || "A").toUpperCase() === "B" ? "B" : "A";
+        const grp: AllocationGroup = params.group
+          ? reqGrpVal
+          : String(stu.group || "A").toUpperCase() === "B"
+          ? "B"
+          : "A";
         allocsToCreate.push({
           studentId: stu.id,
           facultyId: faculty.id,
           subjectCode,
           subjectName,
           group: grp,
-          section: params.section || stu.section || "A1",
+          section: reqSecUpper || stu.section || "A1",
           academicYear: acadYear,
           batch: stu.batch || acadYear,
           year: yr,
@@ -714,7 +732,11 @@ export async function confirmFacultyAllocationMapping(params: {
       if (reassignIds.length > 0) {
         const r = await tx.labAllocation.updateMany({
           where: { id: { in: reassignIds } },
-          data: { facultyId: faculty.id },
+          data: {
+            facultyId: faculty.id,
+            ...(reqSecUpper ? { section: reqSecUpper } : {}),
+            ...(params.group ? { group: reqGrpVal } : {}),
+          },
         });
         reassigned = r.count;
       }

@@ -291,7 +291,7 @@ export function StudentLabsPage() {
                       </span>
                       <span className="text-xs text-muted-foreground">
                         Year {student.year || 3} Sem {student.semester || 2} • Sec{" "}
-                        {student.section || "-"} • Group {lab.group}
+                        {lab.section || student.section || "-"} • Group {lab.group}
                       </span>
                     </div>
                     <h2 className="text-base font-bold text-foreground mt-1.5">
