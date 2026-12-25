@@ -9,6 +9,7 @@ import {
   Bookmark,
   BookOpen,
   CalendarCheck,
+  ChevronDown,
   ClipboardList,
   Code2,
   FileSpreadsheet,
@@ -163,32 +164,13 @@ const FACULTY_NAV: NavGroup[] = [
 
 const ADMIN_NAV: NavGroup[] = [
   {
-    title: "Overview",
+    title: "Dashboard",
     items: [
       { label: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
-      { label: "System Settings", href: "/admin/settings", icon: Settings },
-      { label: "Audit Logs", href: "/admin/audit-logs", icon: ShieldCheck },
     ],
   },
   {
-    title: "Academic Intelligence",
-    items: [
-      { label: "Department Overview", href: "/admin/academic-intelligence/overview", icon: BarChart3 },
-      { label: "Faculty Analytics", href: "/admin/academic-intelligence/faculty", icon: GraduationCap },
-      { label: "Subject Analytics", href: "/admin/academic-intelligence/subjects", icon: FlaskConical },
-      { label: "Student Analytics", href: "/admin/academic-intelligence/students", icon: Users },
-      { label: "Language Analytics", href: "/admin/language-analytics", icon: Code2 },
-      { label: "Section Comparison", href: "/admin/academic-intelligence/sections", icon: GitBranch },
-      { label: "Laboratory Analytics", href: "/admin/academic-intelligence/laboratories", icon: Activity },
-      { label: "Internal Assessment", href: "/admin/internal-marks", icon: ClipboardList },
-      { label: "Competitive Analytics", href: "/admin/leaderboard", icon: Trophy },
-      { label: "Feedback Analytics", href: "/admin/feedback", icon: FileText },
-      { label: "Academic Support Alerts", href: "/admin/academic-intelligence/alerts", icon: ShieldAlert },
-      { label: "Reports", href: "/admin/reports", icon: FileSpreadsheet },
-    ],
-  },
-  {
-    title: "People & Academics",
+    title: "Academic Management",
     items: [
       { label: "Search Student", href: "/admin/students", icon: Users },
       { label: "Credential Import", href: "/admin/credential-import", icon: Upload },
@@ -199,30 +181,60 @@ const ADMIN_NAV: NavGroup[] = [
     ],
   },
   {
-    title: "Assessments",
+    title: "Laboratory Management",
     items: [
       { label: "Live Labs", href: "/admin/live-labs", icon: Activity },
-      { label: "Internal Marks", href: "/admin/internal-marks", icon: ClipboardList },
-      { label: "Compiler Engine", href: "/admin/compiler-monitoring", icon: Code2 },
+      { label: "Attendance", href: "/admin/attendance", icon: CalendarCheck },
       { label: "Laboratory Records", href: "/admin/lab-records", icon: FileText },
       { label: "Student Submissions", href: "/admin/submissions", icon: Code2 },
-      { label: "Question Bank", href: "/admin/questions", icon: Code2 },
-      { label: "Contests", href: "/admin/contests", icon: Trophy },
-      { label: "Coding Battles", href: "/admin/battles", icon: Zap },
-      { label: "Attendance", href: "/admin/attendance", icon: CalendarCheck },
-      { label: "Violations", href: "/admin/violations", icon: ShieldAlert },
-      { label: "Feedback", href: "/admin/feedback", icon: FileText },
+      { label: "Question Bank", href: "/admin/questions", icon: BookOpen },
+      { label: "Feedback", href: "/admin/feedback", icon: MessageSquare },
     ],
   },
   {
-    title: "Community & Reports",
+    title: "Marks Management",
     items: [
-      { label: "Discussions", href: "/discussions", icon: MessageSquare },
-      { label: "Leaderboard", href: "/admin/leaderboard", icon: BarChart3 },
+      { label: "Marks Hub", href: "/admin/marks", icon: ClipboardList },
+      { label: "Internal Assessment", href: "/admin/internal-marks", icon: Award },
+    ],
+  },
+  {
+    title: "Academic Intelligence",
+    items: [
+      { label: "Department Overview", href: "/admin/academic-intelligence/overview", icon: BarChart3 },
+      { label: "Faculty Analytics", href: "/admin/academic-intelligence/faculty", icon: GraduationCap },
+      { label: "Subject Analytics", href: "/admin/academic-intelligence/subjects", icon: FlaskConical },
+      { label: "Student Analytics", href: "/admin/academic-intelligence/students", icon: Users },
+      { label: "Section Comparison", href: "/admin/academic-intelligence/sections", icon: GitBranch },
+      { label: "Laboratory Analytics", href: "/admin/academic-intelligence/laboratories", icon: Activity },
       { label: "Language Analytics", href: "/admin/language-analytics", icon: Code2 },
-      { label: "Moderation", href: "/admin/moderation", icon: ShieldCheck },
+      { label: "Support Alerts", href: "/admin/academic-intelligence/alerts", icon: ShieldAlert },
+    ],
+  },
+  {
+    title: "Coding & Competitions",
+    items: [
+      { label: "Contests", href: "/admin/contests", icon: Trophy },
+      { label: "Coding Battles", href: "/admin/battles", icon: Zap },
+      { label: "Leaderboard", href: "/admin/leaderboard", icon: BarChart3 },
+      { label: "Discussions", href: "/discussions", icon: MessageSquare },
+      { label: "Compiler Engine", href: "/admin/compiler-monitoring", icon: Code2 },
+    ],
+  },
+  {
+    title: "Reports & Security",
+    items: [
       { label: "Reports", href: "/admin/reports", icon: FileSpreadsheet },
+      { label: "Violations", href: "/admin/violations", icon: ShieldAlert },
+      { label: "Moderation", href: "/admin/moderation", icon: ShieldCheck },
+      { label: "Audit Logs", href: "/admin/audit-logs", icon: FileText },
       { label: "Notifications", href: "/notifications", icon: Bell },
+    ],
+  },
+  {
+    title: "Settings",
+    items: [
+      { label: "System Settings", href: "/admin/settings", icon: Settings },
     ],
   },
 ];
@@ -261,6 +273,14 @@ function buildBreadcrumbs(pathname: string, role?: string): BreadcrumbItem[] {
 export function AppShell() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = localStorage.getItem("rgmcse_nav_accordion_v1");
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -269,6 +289,30 @@ export function AppShell() {
   const isProtectedBattleActive = useBattleUiStore((s) => s.isProtectedBattleActive);
 
   const navGroups = useMemo(() => getNavForRole(user?.role), [user?.role]);
+  const isAdminRole = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
+
+  // Auto-expand active route's accordion group
+  useEffect(() => {
+    const activeGroup = navGroups.find((g) =>
+      g.items.some((i) => location.pathname === i.href || location.pathname.startsWith(`${i.href}/`))
+    );
+    if (activeGroup) {
+      setOpenGroups((prev) => {
+        if (prev[activeGroup.title]) return prev;
+        const next = { ...prev, [activeGroup.title]: true };
+        try { localStorage.setItem("rgmcse_nav_accordion_v1", JSON.stringify(next)); } catch {}
+        return next;
+      });
+    }
+  }, [location.pathname, navGroups]);
+
+  const toggleGroup = (title: string) => {
+    setOpenGroups((prev) => {
+      const next = { ...prev, [title]: !prev[title] };
+      try { localStorage.setItem("rgmcse_nav_accordion_v1", JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
   const breadcrumbs = useMemo(
     () => buildBreadcrumbs(location.pathname, user?.role),
     [location.pathname, user?.role]
@@ -356,64 +400,115 @@ export function AppShell() {
           )}
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-5" aria-label="Primary Navigation">
-          {navGroups.map((group) => (
-            <div key={group.title} className="space-y-1">
-              {showLabels && (
-                <p className="px-2.5 text-[11px] font-semibold uppercase tracking-wider text-white/55">
-                  {group.title}
-                </p>
-              )}
-              <div className="space-y-0.5">
-                {group.items.map((item) => (
-                  <div key={item.href}>
-                    <NavLink
-                      to={item.href}
-                      end={item.href === "/discussions"}
-                      title={!showLabels ? item.label : undefined}
-                      className={({ isActive }) =>
-                        cn(
-                          "flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm font-medium transition-all duration-150",
-                          isActive
-                            ? "bg-[#FF7F50] text-white font-semibold shadow-sm"
-                            : "text-white/85 hover:bg-white/10 hover:text-white",
-                          !showLabels && "justify-center px-2"
-                        )
-                      }
+        <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-1.5" aria-label="Primary Navigation">
+          {navGroups.map((group) => {
+            const isSingleDirect = isAdminRole && group.items.length === 1;
+            const isExpanded = !isAdminRole || !showLabels || Boolean(openGroups[group.title]);
+            return (
+              <div key={group.title} className="space-y-0.5">
+                {isSingleDirect ? (
+                  <NavLink
+                    to={group.items[0].href}
+                    title={!showLabels ? group.items[0].label : undefined}
+                    className={({ isActive }) =>
+                      cn(
+                        "flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm font-semibold transition-all duration-150",
+                        isActive
+                          ? "bg-[#FF7F50] text-white shadow-sm"
+                          : "text-white/90 hover:bg-white/10 hover:text-white",
+                        !showLabels && "justify-center px-2"
+                      )
+                    }
+                  >
+                    {(() => {
+                      const Icon = group.items[0].icon;
+                      return <Icon className="h-4 w-4 shrink-0" />;
+                    })()}
+                    {showLabels && <span className="truncate">{group.title}</span>}
+                  </NavLink>
+                ) : (
+                  <>
+                    {showLabels && (
+                      isAdminRole ? (
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup(group.title)}
+                          className="flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-xs font-bold uppercase tracking-wider text-white/80 hover:bg-white/10 hover:text-white transition-colors"
+                          aria-expanded={isExpanded}
+                        >
+                          <span className="truncate">{group.title}</span>
+                          <ChevronDown
+                            className={cn(
+                              "h-3.5 w-3.5 shrink-0 transition-transform duration-200",
+                              isExpanded ? "rotate-180" : "rotate-0"
+                            )}
+                          />
+                        </button>
+                      ) : (
+                        <p className="px-2.5 pt-2 text-[11px] font-semibold uppercase tracking-wider text-white/55">
+                          {group.title}
+                        </p>
+                      )
+                    )}
+                    <div
+                      className={cn(
+                        "space-y-0.5 overflow-hidden transition-all duration-200",
+                        isExpanded ? "max-h-[600px] opacity-100" : "max-h-0 opacity-0",
+                        isAdminRole && showLabels && "ml-2 border-l border-white/15 pl-1.5"
+                      )}
                     >
-                      <item.icon className="h-4 w-4 shrink-0" />
-                      {showLabels && <span className="truncate">{item.label}</span>}
-                    </NavLink>
-
-                    {showLabels && item.children && item.children.length > 0 && (
-                      <div className="ml-4 mt-0.5 space-y-0.5 border-l border-white/15 pl-2">
-                        {item.children.map((child) => (
+                      {group.items.map((item) => (
+                        <div key={item.href}>
                           <NavLink
-                            key={child.href}
-                            to={child.href}
+                            to={item.href}
+                            end={item.href === "/discussions"}
+                            title={!showLabels ? item.label : undefined}
                             className={({ isActive }) =>
                               cn(
-                                "flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors",
+                                "flex items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-sm font-medium transition-all duration-150",
                                 isActive
-                                  ? "bg-[#F58220] text-white font-semibold"
-                                  : "text-white/75 hover:bg-[#064E3B] hover:text-white"
+                                  ? "bg-[#FF7F50] text-white font-semibold shadow-sm"
+                                  : "text-white/85 hover:bg-white/10 hover:text-white",
+                                !showLabels && "justify-center px-2"
                               )
                             }
                           >
-                            <child.icon className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">{child.label}</span>
+                            <item.icon className="h-4 w-4 shrink-0" />
+                            {showLabels && <span className="truncate">{item.label}</span>}
                           </NavLink>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))}
+
+                          {showLabels && item.children && item.children.length > 0 && (
+                            <div className="ml-4 mt-0.5 space-y-0.5 border-l border-white/15 pl-2">
+                              {item.children.map((child) => (
+                                <NavLink
+                                  key={child.href}
+                                  to={child.href}
+                                  className={({ isActive }) =>
+                                    cn(
+                                      "flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors",
+                                      isActive
+                                        ? "bg-[#F58220] text-white font-semibold"
+                                        : "text-white/75 hover:bg-[#064E3B] hover:text-white"
+                                    )
+                                  }
+                                >
+                                  <child.icon className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="truncate">{child.label}</span>
+                                </NavLink>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </nav>
 
-        <div className="border-t border-white/10 p-3">
+        <div className="border-t border-white/10 p-3 space-y-2">
           {showLabels ? (
             <div className="space-y-0.5">
               <p className="text-xs font-semibold truncate text-white">{user?.fullName || "User"}</p>
@@ -430,6 +525,18 @@ export function AppShell() {
               <User className="h-4 w-4 text-white/70" />
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => void handleLogout(false)}
+            className={cn(
+              "flex w-full items-center gap-2 rounded-[10px] px-2.5 py-2 text-xs font-semibold text-white/90 hover:bg-[#FF7F50] hover:text-white transition-colors",
+              !showLabels && "justify-center px-2"
+            )}
+            title="Logout"
+          >
+            <LogOut className="h-4 w-4 shrink-0" />
+            {showLabels && <span>Logout</span>}
+          </button>
         </div>
       </div>
     );

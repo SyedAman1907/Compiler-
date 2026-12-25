@@ -1059,7 +1059,8 @@ async function _getHodAcademicIntelligence(filters: HodAcademicIntelligenceFilte
 
   const [
     totalUniqueStudents,
-    totalFaculty,
+    activeFacultyCount,
+    registeredFacultyCount,
     totalAllocations,
     allocs,
     subjects,
@@ -1067,15 +1068,17 @@ async function _getHodAcademicIntelligence(filters: HodAcademicIntelligenceFilte
     pendingViolationReviews,
     attendanceCounts,
     feedbackCount,
-    solvedCount,
     contestRegCount,
     battlePartCount,
     internalEntries,
     yearSemGroups,
     activeFacultyOptions,
+    allSubmissions,
+    userAttendanceRows,
   ] = await Promise.all([
     prisma.studentMaster.count({ where: { isActive: true } }),
     prisma.facultyMaster.count({ where: { isActive: true } }),
+    prisma.user.count({ where: { role: "FACULTY", deletedAt: null } }),
     prisma.labAllocation.count({ where: { isActive: true } }),
     prisma.labAllocation.findMany({
       where: allocWhere,
@@ -1100,11 +1103,10 @@ async function _getHodAcademicIntelligence(filters: HodAcademicIntelligenceFilte
     prisma.violation.count({ where: { reviewStatus: "PENDING" } }),
     prisma.attendance.groupBy({ by: ["status"], _count: { _all: true } }),
     prisma.feedbackResponse.count(),
-    prisma.solvedProblem.count(),
     prisma.contestRegistration.count(),
     prisma.battleParticipant.count(),
     prisma.internalMarkEntry.findMany({
-      select: { criteria1: true, criteria2: true, criteria3: true, subjectCode: true },
+      select: { registrationNumber: true, criteria1: true, criteria2: true, criteria3: true, subjectCode: true },
     }),
     prisma.studentMaster.groupBy({
       by: ["year", "semester"],
@@ -1117,7 +1119,82 @@ async function _getHodAcademicIntelligence(filters: HodAcademicIntelligenceFilte
       select: { id: true, employeeId: true, title: true, fullName: true, email: true },
       orderBy: { employeeId: "asc" },
     }),
+    prisma.submission.findMany({
+      select: {
+        id: true,
+        userId: true,
+        questionId: true,
+        problemId: true,
+        status: true,
+        obtainedMarks: true,
+        facultyAwardedMarks: true,
+        facultyReviewStatus: true,
+        submittedAt: true,
+        user: { select: { registrationNumber: true } },
+        question: { select: { subject: { select: { code: true } } } },
+        labSchedule: { select: { subject: { select: { code: true } } } },
+        labAllocation: { select: { subjectCode: true } },
+      },
+    }),
+    prisma.attendance.findMany({
+      select: { studentId: true, status: true },
+    }),
   ]);
+
+  // Canonical unique solved problems across BOTH Question (ML/CNS labs) and Problem (practice)
+  const uniqueAcceptedPairs = new Set<string>();
+  const uniqueAttemptedPairs = new Set<string>();
+  const pendingSubmissionReviews = allSubmissions.filter(
+    (s) => (s.facultyReviewStatus || "PENDING_REVIEW") === "PENDING_REVIEW"
+  ).length;
+  const approvedSubmissionCount = allSubmissions.filter(
+    (s) => s.facultyReviewStatus === "APPROVED"
+  ).length;
+  const rejectedSubmissionCount = allSubmissions.filter(
+    (s) => s.facultyReviewStatus === "REJECTED"
+  ).length;
+
+  // Map submissions by `${regNo}:${subjectCode}` for exact subject/section/group rollups
+  const subsByRegSubj = new Map<string, typeof allSubmissions>();
+  for (const s of allSubmissions) {
+    const targetId = s.questionId || s.problemId || s.id;
+    uniqueAttemptedPairs.add(`${s.userId}:${targetId}`);
+    if (s.status === "ACCEPTED") {
+      uniqueAcceptedPairs.add(`${s.userId}:${targetId}`);
+    }
+    const reg = (s.user?.registrationNumber || "").toUpperCase();
+    const sc = (
+      s.labAllocation?.subjectCode ||
+      s.labSchedule?.subject?.code ||
+      s.question?.subject?.code ||
+      ""
+    ).toUpperCase();
+    if (reg && sc) {
+      const k = `${reg}:${sc}`;
+      const list = subsByRegSubj.get(k) || [];
+      list.push(s);
+      subsByRegSubj.set(k, list);
+    }
+  }
+  const solvedCount = uniqueAcceptedPairs.size;
+  const assignedFacultyCount = new Set(allocs.map((a) => a.facultyId)).size;
+  const totalFaculty = assignedFacultyCount || activeFacultyCount;
+
+  // Attendance per userId
+  const attByUser = new Map<string, { present: number; total: number }>();
+  for (const a of userAttendanceRows) {
+    const cur = attByUser.get(a.studentId) || { present: 0, total: 0 };
+    cur.total += 1;
+    if (a.status === "PRESENT" || a.status === "LATE" || a.status === "EXCUSED") cur.present += 1;
+    attByUser.set(a.studentId, cur);
+  }
+  // Internal marks per `${regNo}:${subjectCode}`
+  const internalByRegSubj = new Map<string, number>();
+  for (const im of internalEntries) {
+    if (im.criteria1 == null && im.criteria2 == null && im.criteria3 == null) continue;
+    const total = Number(im.criteria1 ?? 0) + Number(im.criteria2 ?? 0) + Number(im.criteria3 ?? 0);
+    internalByRegSubj.set(`${(im.registrationNumber || "").toUpperCase()}:${(im.subjectCode || "").toUpperCase()}`, total);
+  }
 
   const subjectByCode = new Map(subjects.map((s) => [s.code.toUpperCase(), s]));
   const rawQuestions = await prisma.question.findMany({
@@ -1155,9 +1232,9 @@ async function _getHodAcademicIntelligence(filters: HodAcademicIntelligenceFilte
   // Group by Faculty + Subject + Section + Group (detailed) AND deduplicated by Faculty ID
   const facultyRowsMap = new Map<string, any>();
   const facultyUniqueMap = new Map<string, any>();
-  const subjectAgg = new Map<string, { subjectCode: string; subjectName: string; allocations: number; completedPctSum: number; eligible: number; approved: number; totalExperiments: number; completedExperiments: number; facultyNames: Set<string>; sections: Set<string> }>();
-  const sectionAgg = new Map<string, { section: string; allocations: number; completedPctSum: number }>();
-  const groupAgg = new Map<string, { group: string; allocations: number; completedPctSum: number }>();
+  const subjectAgg = new Map<string, { subjectCode: string; subjectName: string; studentIds: Set<string>; allocations: number; completedPctSum: number; eligible: number; approved: number; totalExperiments: number; attemptedExps: number; acceptedExps: number; pendingReviews: number; approvedExps: number; rejectedExps: number; marksSum: number; marksCount: number; attPresent: number; attTotal: number; facultyNames: Set<string>; sections: Set<string>; groups: Set<string> }>();
+  const sectionAgg = new Map<string, { section: string; studentIds: Set<string>; allocations: number; assignedExps: number; attemptedExps: number; acceptedExps: number; approvedExps: number; pendingReviews: number; marksSum: number; marksCount: number; attPresent: number; attTotal: number; internalSum: number; internalCount: number; completedPctSum: number }>();
+  const groupAgg = new Map<string, { group: string; studentIds: Set<string>; allocations: number; assignedExps: number; attemptedExps: number; acceptedExps: number; approvedExps: number; pendingReviews: number; marksSum: number; marksCount: number; attPresent: number; attTotal: number; internalSum: number; internalCount: number; completedPctSum: number }>();
 
   let totalAssignedExp = 0;
   let totalCompletedExp = 0;
@@ -1242,35 +1319,117 @@ async function _getHodAcademicIntelligence(filters: HodAcademicIntelligenceFilte
     fu.rowCount += 1;
     facultyUniqueMap.set(a.facultyId, fu);
 
+    const regUpper = (a.student.registrationNumber || "").toUpperCase();
+    const scUpper = a.subjectCode.toUpperCase();
+    const allocSubs = subsByRegSubj.get(`${regUpper}:${scUpper}`) || [];
+    const allocAttemptedSet = new Set(allocSubs.map((s) => s.questionId || s.problemId || s.id));
+    const allocAcceptedSet = new Set(allocSubs.filter((s) => s.status === "ACCEPTED").map((s) => s.questionId || s.problemId || s.id));
+    const allocApprovedSet = new Set(allocSubs.filter((s) => s.facultyReviewStatus === "APPROVED").map((s) => s.questionId || s.problemId || s.id));
+    const allocRejectedSet = new Set(allocSubs.filter((s) => s.facultyReviewStatus === "REJECTED").map((s) => s.questionId || s.problemId || s.id));
+    const allocPendingRev = allocSubs.filter((s) => (s.facultyReviewStatus || "PENDING_REVIEW") === "PENDING_REVIEW").length;
+    const allocMarksVals = allocSubs
+      .filter((s) => s.facultyAwardedMarks != null || s.status === "ACCEPTED")
+      .map((s) => Number(s.facultyAwardedMarks ?? s.obtainedMarks ?? 0));
+    const uAtt = u ? attByUser.get(u.id) : undefined;
+    const uInt = internalByRegSubj.get(`${regUpper}:${scUpper}`);
+
     const sEntry = subjectAgg.get(a.subjectCode) || {
       subjectCode: a.subjectCode,
-      subjectName: a.subjectName || subjectByCode.get(a.subjectCode.toUpperCase())?.name || a.subjectCode,
+      subjectName: a.subjectName || subjectByCode.get(scUpper)?.name || a.subjectCode,
+      studentIds: new Set<string>(),
       allocations: 0,
       completedPctSum: 0,
       eligible: 0,
       approved: 0,
       totalExperiments: published,
-      completedExperiments: 0,
+      attemptedExps: 0,
+      acceptedExps: 0,
+      pendingReviews: 0,
+      approvedExps: 0,
+      rejectedExps: 0,
+      marksSum: 0,
+      marksCount: 0,
+      attPresent: 0,
+      attTotal: 0,
       facultyNames: new Set<string>(),
       sections: new Set<string>(),
+      groups: new Set<string>(),
     };
+    sEntry.studentIds.add(a.studentId);
     sEntry.allocations += 1;
     sEntry.completedPctSum += pct;
-    sEntry.completedExperiments += comp;
+    sEntry.attemptedExps += allocAttemptedSet.size;
+    sEntry.acceptedExps += allocAcceptedSet.size;
+    sEntry.pendingReviews += allocPendingRev;
+    sEntry.approvedExps += allocApprovedSet.size;
+    sEntry.rejectedExps += allocRejectedSet.size;
+    for (const mv of allocMarksVals) { sEntry.marksSum += mv; sEntry.marksCount += 1; }
+    if (uAtt) { sEntry.attPresent += uAtt.present; sEntry.attTotal += uAtt.total; }
     if (elig) sEntry.eligible += 1;
     if (isApproved) sEntry.approved += 1;
     sEntry.facultyNames.add(fName);
     if (a.section) sEntry.sections.add(a.section);
+    if (a.group) sEntry.groups.add(a.group);
     subjectAgg.set(a.subjectCode, sEntry);
 
     const secKey = a.section || "-";
-    const secEntry = sectionAgg.get(secKey) || { section: secKey, allocations: 0, completedPctSum: 0 };
+    const secEntry = sectionAgg.get(secKey) || {
+      section: secKey,
+      studentIds: new Set<string>(),
+      allocations: 0,
+      assignedExps: 0,
+      attemptedExps: 0,
+      acceptedExps: 0,
+      approvedExps: 0,
+      pendingReviews: 0,
+      marksSum: 0,
+      marksCount: 0,
+      attPresent: 0,
+      attTotal: 0,
+      internalSum: 0,
+      internalCount: 0,
+      completedPctSum: 0,
+    };
+    secEntry.studentIds.add(a.studentId);
     secEntry.allocations += 1;
+    secEntry.assignedExps += tot;
+    secEntry.attemptedExps += allocAttemptedSet.size;
+    secEntry.acceptedExps += allocAcceptedSet.size;
+    secEntry.approvedExps += allocApprovedSet.size;
+    secEntry.pendingReviews += allocPendingRev;
+    for (const mv of allocMarksVals) { secEntry.marksSum += mv; secEntry.marksCount += 1; }
+    if (uAtt) { secEntry.attPresent += uAtt.present; secEntry.attTotal += uAtt.total; }
+    if (uInt !== undefined) { secEntry.internalSum += uInt; secEntry.internalCount += 1; }
     secEntry.completedPctSum += pct;
     sectionAgg.set(secKey, secEntry);
 
-    const gEntry = groupAgg.get(a.group) || { group: a.group, allocations: 0, completedPctSum: 0 };
+    const gEntry = groupAgg.get(a.group) || {
+      group: a.group,
+      studentIds: new Set<string>(),
+      allocations: 0,
+      assignedExps: 0,
+      attemptedExps: 0,
+      acceptedExps: 0,
+      approvedExps: 0,
+      pendingReviews: 0,
+      marksSum: 0,
+      marksCount: 0,
+      attPresent: 0,
+      attTotal: 0,
+      internalSum: 0,
+      internalCount: 0,
+      completedPctSum: 0,
+    };
+    gEntry.studentIds.add(a.studentId);
     gEntry.allocations += 1;
+    gEntry.assignedExps += tot;
+    gEntry.attemptedExps += allocAttemptedSet.size;
+    gEntry.acceptedExps += allocAcceptedSet.size;
+    gEntry.approvedExps += allocApprovedSet.size;
+    gEntry.pendingReviews += allocPendingRev;
+    for (const mv of allocMarksVals) { gEntry.marksSum += mv; gEntry.marksCount += 1; }
+    if (uAtt) { gEntry.attPresent += uAtt.present; gEntry.attTotal += uAtt.total; }
+    if (uInt !== undefined) { gEntry.internalSum += uInt; gEntry.internalCount += 1; }
     gEntry.completedPctSum += pct;
     groupAgg.set(a.group, gEntry);
   }
@@ -1373,11 +1532,20 @@ async function _getHodAcademicIntelligence(filters: HodAcademicIntelligenceFilte
       totalStudents: totalUniqueStudents,
       activeStudents: totalUniqueStudents,
       totalFaculty,
+      assignedFacultyCount,
+      activeFacultyCount,
+      registeredFacultyCount,
+      totalAllocations,
       activeLaboratories: subjects.length,
       assignedExperiments: totalAssignedExp,
       completedExperiments: totalCompletedExp,
       approvedRecords: totalApprovedRecords,
-      pendingApprovals: totalPendingApprovals,
+      pendingApprovals: pendingSubmissionReviews,
+      pendingRecordApprovals: totalPendingApprovals,
+      approvedSubmissions: approvedSubmissionCount,
+      rejectedSubmissions: rejectedSubmissionCount,
+      totalSubmissionAttempts: allSubmissions.length,
+      uniqueAttemptedProblems: uniqueAttemptedPairs.size,
       pendingViolationReviews,
       attendancePct,
       feedbackCount,
@@ -1419,27 +1587,56 @@ async function _getHodAcademicIntelligence(filters: HodAcademicIntelligenceFilte
       subjectCompletion: Array.from(subjectAgg.values()).map((s) => ({
         label: s.subjectCode,
         subjectName: s.subjectName,
-        avgCompletionPct: s.allocations > 0 ? Math.round(s.completedPctSum / s.allocations) : 0,
+        uniqueStudents: s.studentIds.size,
         allocations: s.allocations,
+        avgCompletionPct: s.totalExperiments > 0 && s.allocations > 0 ? Math.round(s.completedPctSum / s.allocations) : null,
         eligibleCount: s.eligible,
         approvedCount: s.approved,
         totalExperiments: s.totalExperiments,
-        completedExperiments: s.completedExperiments,
-        facultyNames: Array.from(s.facultyNames),
+        attemptedExperiments: s.attemptedExps,
+        acceptedExperiments: s.acceptedExps,
+        pendingReviews: s.pendingReviews,
+        approvedExperiments: s.approvedExps,
+        rejectedExperiments: s.rejectedExps,
+        completedExperiments: s.acceptedExps,
+        averageMarks: s.marksCount > 0 ? Number((s.marksSum / s.marksCount).toFixed(1)) : null,
+        attendancePct: s.attTotal > 0 ? Math.round((s.attPresent / s.attTotal) * 100) : null,
+        facultyNames: Array.from(s.facultyNames).sort(),
         sections: Array.from(s.sections).sort(),
+        groups: Array.from(s.groups).sort(),
       })),
       sectionPerformance: Array.from(sectionAgg.values())
         .map((s) => ({
           label: s.section,
-          avgCompletionPct: s.allocations > 0 ? Math.round(s.completedPctSum / s.allocations) : 0,
+          studentCount: s.studentIds.size,
           allocations: s.allocations,
+          assignedExperiments: s.assignedExps,
+          attemptedExperiments: s.attemptedExps,
+          acceptedExperiments: s.acceptedExps,
+          approvedExperiments: s.approvedExps,
+          pendingApprovals: s.pendingReviews,
+          averageMarks: s.marksCount > 0 ? Number((s.marksSum / s.marksCount).toFixed(1)) : null,
+          avgCompletionPct: s.assignedExps > 0 ? Math.round((s.acceptedExps / s.assignedExps) * 100) : null,
+          attendancePct: s.attTotal > 0 ? Math.round((s.attPresent / s.attTotal) * 100) : null,
+          avgInternalMarks: s.internalCount > 0 ? Number((s.internalSum / s.internalCount).toFixed(1)) : null,
         }))
         .sort((a, b) => a.label.localeCompare(b.label)),
-      groupPerformance: Array.from(groupAgg.values()).map((g) => ({
-        label: g.group,
-        avgCompletionPct: g.allocations > 0 ? Math.round(g.completedPctSum / g.allocations) : 0,
-        allocations: g.allocations,
-      })),
+      groupPerformance: Array.from(groupAgg.values())
+        .map((g) => ({
+          label: g.group,
+          studentCount: g.studentIds.size,
+          allocations: g.allocations,
+          assignedExperiments: g.assignedExps,
+          attemptedExperiments: g.attemptedExps,
+          acceptedExperiments: g.acceptedExps,
+          approvedExperiments: g.approvedExps,
+          pendingApprovals: g.pendingReviews,
+          averageMarks: g.marksCount > 0 ? Number((g.marksSum / g.marksCount).toFixed(1)) : null,
+          avgCompletionPct: g.assignedExps > 0 ? Math.round((g.acceptedExps / g.assignedExps) * 100) : null,
+          attendancePct: g.attTotal > 0 ? Math.round((g.attPresent / g.attTotal) * 100) : null,
+          avgInternalMarks: g.internalCount > 0 ? Number((g.internalSum / g.internalCount).toFixed(1)) : null,
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
       weeklySubmissions: Array.from(weekMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
     },
   };

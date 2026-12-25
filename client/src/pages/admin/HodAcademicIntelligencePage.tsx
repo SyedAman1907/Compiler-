@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { getSocket } from "@/services/socket";
+import { useAuthStore } from "@/stores/authStore";
 import {
   Activity,
   AlertTriangle,
@@ -52,7 +54,28 @@ export function HodAcademicIntelligencePage() {
   const { tab } = useParams<{ tab?: string }>();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { token } = useAuthStore();
   const activeTab: TabKey = TABS.some((t) => t.key === tab) ? (tab as TabKey) : "overview";
+  const [expandedSubjects, setExpandedSubjects] = useState<Record<string, boolean>>({});
+
+  // Real-time Socket.IO cache invalidation for live HOD analytics
+  useEffect(() => {
+    if (!token) return;
+    const sock = getSocket(token);
+    const invalidateAll = () => {
+      void queryClient.invalidateQueries({ queryKey: ["hod-academic-intelligence-v2"] });
+      void queryClient.invalidateQueries({ queryKey: ["hod-ai-matrix"] });
+      void queryClient.invalidateQueries({ queryKey: ["hod-ai-alerts"] });
+    };
+    sock.on("submission:reviewed", invalidateAll);
+    sock.on("submission:accepted", invalidateAll);
+    sock.on("lab-record:updated", invalidateAll);
+    return () => {
+      sock.off("submission:reviewed", invalidateAll);
+      sock.off("submission:accepted", invalidateAll);
+      sock.off("lab-record:updated", invalidateAll);
+    };
+  }, [token, queryClient]);
 
   const [academicYear, setAcademicYear] = useState("");
   const [yearSem, setYearSem] = useState("");
@@ -211,27 +234,16 @@ export function HodAcademicIntelligencePage() {
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-1.5 border-b border-border pb-2">
-        {TABS.map((t) => {
-          const Icon = t.icon;
-          const active = activeTab === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => navigate(`/admin/academic-intelligence/${t.key}`)}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
-                active
-                  ? "bg-[#2D493B] text-[#F3EADB]"
-                  : "bg-card text-foreground border border-border hover:bg-[#F3EADB]/50"
-              }`}
-            >
-              <Icon className="h-3.5 w-3.5" />
-              {t.label}
-            </button>
-          );
-        })}
+      {/* Section subtitle (navigation lives in the 8-group accordion sidebar) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground border-b border-border pb-2">
+        <span className="font-semibold text-[#2D493B] uppercase tracking-wider">
+          {TABS.find((t) => t.key === activeTab)?.label || "Department Overview"}
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {TABS.filter((t) => t.key === activeTab).map((t) => (
+            <Badge key={t.key} variant="outline" className="text-[10px]">Live Database View</Badge>
+          ))}
+        </div>
       </div>
 
       {/* Global Filters */}
@@ -299,23 +311,30 @@ export function HodAcademicIntelligencePage() {
             <div className="space-y-5">
               <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
                 {[
-                  { label: "Total Students", value: overview.totalStudents },
-                  { label: "Active Faculty", value: overview.totalFaculty },
-                  { label: "Active Labs", value: overview.activeLaboratories },
-                  { label: "Approved Records", value: overview.approvedRecords },
-                  { label: "Pending Approvals", value: overview.pendingApprovals },
-                  { label: "Pending Violations", value: overview.pendingViolationReviews },
-                  { label: "Assigned Exp.", value: overview.assignedExperiments },
-                  { label: "Completed Exp.", value: overview.completedExperiments },
-                  { label: "Attendance %", value: `${overview.attendancePct}%` },
-                  { label: "Avg Internal Marks", value: overview.avgInternalMarks ?? "Not Entered" },
-                  { label: "Problems Solved", value: overview.uniqueProblemsSolved },
-                  { label: "Feedback Count", value: overview.feedbackCount },
+                  { label: "Unique Students", value: overview.totalStudents, href: "/admin/academic-intelligence/students", hint: `${data?.totals?.totalAllocations ?? 0} total subject allocations` },
+                  { label: "Assigned Faculty", value: overview.assignedFacultyCount ?? overview.totalFaculty, href: "/admin/academic-intelligence/faculty", hint: `Active: ${overview.activeFacultyCount ?? overview.totalFaculty} • Registered: ${overview.registeredFacultyCount ?? overview.totalFaculty}` },
+                  { label: "Active Labs", value: overview.activeLaboratories, href: "/admin/academic-intelligence/subjects", hint: `${data?.totals?.totalAllocations ?? 0} allocations` },
+                  { label: "Problems Solved", value: overview.uniqueProblemsSolved, href: "/admin/submissions", hint: `${overview.totalSubmissionAttempts ?? 0} total attempts` },
+                  { label: "Pending Approvals", value: overview.pendingApprovals, href: "/admin/submissions", hint: `Record approvals: ${overview.pendingRecordApprovals ?? 0}` },
+                  { label: "Approved Records", value: overview.approvedRecords, href: "/admin/lab-records" },
+                  { label: "Pending Violations", value: overview.pendingViolationReviews, href: "/admin/violations" },
+                  { label: "Assigned Exp.", value: overview.assignedExperiments, href: "/admin/academic-intelligence/laboratories" },
+                  { label: "Completed Exp.", value: overview.completedExperiments, href: "/admin/academic-intelligence/laboratories" },
+                  { label: "Attendance %", value: `${overview.attendancePct}%`, href: "/admin/attendance" },
+                  { label: "Avg Internal Marks", value: overview.avgInternalMarks ?? "Not Entered", href: "/admin/marks" },
+                  { label: "Feedback Count", value: overview.feedbackCount, href: "/admin/feedback" },
                 ].map((k) => (
-                  <div key={k.label} className="rounded-xl border border-border bg-card p-3.5">
+                  <button
+                    key={k.label}
+                    type="button"
+                    onClick={() => navigate(k.href)}
+                    title={k.hint || k.label}
+                    className="text-left rounded-xl border border-border bg-card p-3.5 hover:border-[#FF7F50] hover:shadow-sm transition-all"
+                  >
                     <p className="text-[11px] text-muted-foreground">{k.label}</p>
                     <p className="text-lg font-bold text-[#2D493B] mt-1">{k.value}</p>
-                  </div>
+                    {k.hint && <p className="text-[10px] text-muted-foreground mt-0.5 truncate">{k.hint}</p>}
+                  </button>
                 ))}
               </div>
 
@@ -426,7 +445,7 @@ export function HodAcademicIntelligencePage() {
             </div>
           )}
 
-          {/* SUBJECT ANALYTICS */}
+          {/* SUBJECT ANALYTICS (Expandable ML & CNS cards) */}
           {activeTab === "subjects" && (
             <div className="space-y-4">
               {subjectCharts.length === 0 ? (
@@ -435,21 +454,60 @@ export function HodAcademicIntelligencePage() {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {subjectCharts.map((s: any) => (
-                    <div key={s.label} className="rounded-xl border border-border bg-card p-4 space-y-2 text-xs">
-                      <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-bold text-[#2D493B]">{s.label} — {s.subjectName}</h3>
-                        <Badge variant="secondary">{s.allocations} students</Badge>
+                  {subjectCharts.map((s: any) => {
+                    const isOpen = expandedSubjects[s.label] !== false;
+                    return (
+                      <div key={s.label} className="rounded-xl border border-border bg-card p-4 space-y-3 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedSubjects((prev) => ({ ...prev, [s.label]: !isOpen }))}
+                          className="flex w-full items-center justify-between text-left"
+                        >
+                          <div className="flex items-center gap-2">
+                            {isOpen ? <ChevronDown className="h-4 w-4 text-[#2D493B]" /> : <ChevronRight className="h-4 w-4 text-[#2D493B]" />}
+                            <div>
+                              <h3 className="text-sm font-bold text-[#2D493B]">{s.label} — {s.subjectName}</h3>
+                              <p className="text-[11px] text-muted-foreground">
+                                {s.uniqueStudents ?? s.allocations} unique students • {s.allocations} allocations
+                              </p>
+                            </div>
+                          </div>
+                          <Badge variant="secondary">
+                            {s.avgCompletionPct === null || s.avgCompletionPct === undefined
+                              ? "Not Available"
+                              : `${s.avgCompletionPct}%`}
+                          </Badge>
+                        </button>
+                        {isOpen && (
+                          <div className="space-y-2.5 pt-2 border-t border-border">
+                            <p className="text-muted-foreground"><strong>Faculty:</strong> {s.facultyNames?.join(", ") || "—"}</p>
+                            <p className="text-muted-foreground"><strong>Sections:</strong> {s.sections?.join(", ") || "—"} • <strong>Groups:</strong> {s.groups?.join(", ") || "—"}</p>
+                            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 text-center">
+                              <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Assigned Exp</span><strong>{s.totalExperiments}</strong></div>
+                              <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Attempted</span><strong>{s.attemptedExperiments ?? 0}</strong></div>
+                              <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Accepted</span><strong>{s.acceptedExperiments ?? 0}</strong></div>
+                              <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Pending Rev</span><strong className="text-[#FF7F50]">{s.pendingReviews ?? 0}</strong></div>
+                              <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Approved</span><strong className="text-emerald-700">{s.approvedExperiments ?? 0}</strong></div>
+                              <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Rejected</span><strong className="text-destructive">{s.rejectedExperiments ?? 0}</strong></div>
+                              <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Avg Marks</span><strong>{s.averageMarks ?? "N/A"}</strong></div>
+                              <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Attendance</span><strong>{s.attendancePct != null ? `${s.attendancePct}%` : "N/A"}</strong></div>
+                            </div>
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <Button size="sm" variant="outline" onClick={() => { setSubjectCode(s.label); navigate("/admin/academic-intelligence/faculty"); }}>
+                                Faculty Report
+                              </Button>
+                              <Button size="sm" variant="outline" onClick={() => { setSubjectCode(s.label); navigate("/admin/academic-intelligence/sections"); }}>
+                                Section Report
+                              </Button>
+                              <Button size="sm" variant="outline" onClick={() => navigate("/admin/submissions")}>
+                                Submissions
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <p className="text-muted-foreground">Faculty: {s.facultyNames?.join(", ") || "—"}</p>
-                      <p className="text-muted-foreground">Sections: {s.sections?.join(", ") || "—"}</p>
-                      <div className="grid grid-cols-3 gap-2 pt-1 text-center">
-                        <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Experiments</span><strong>{s.totalExperiments}</strong></div>
-                        <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Approved</span><strong>{s.approvedCount}</strong></div>
-                        <div className="rounded border p-2"><span className="block text-[10px] text-muted-foreground">Avg %</span><strong>{s.avgCompletionPct}%</strong></div>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -509,38 +567,81 @@ export function HodAcademicIntelligencePage() {
 
           {/* SECTION COMPARISON */}
           {activeTab === "sections" && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="rounded-xl border border-border bg-card p-4">
-                <h2 className="text-sm font-bold text-[#2D493B] mb-3">Section-Wise Comparison (A1–A6)</h2>
-                {sectionCharts.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-10 text-center">No section allocations available.</p>
-                ) : (
-                  <ResponsiveContainer width="100%" height={240}>
-                    <BarChart data={sectionCharts}>
-                      <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="avgCompletionPct" fill="#2D493B" radius={[6, 6, 0, 0]} name="Completion %" />
-                    </BarChart>
-                  </ResponsiveContainer>
-                )}
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-border bg-card p-4">
+                  <h2 className="text-sm font-bold text-[#2D493B] mb-3">Section-Wise Students &amp; Accepted (A1–A6)</h2>
+                  {sectionCharts.length === 0 ? (
+                    <p className="text-xs text-muted-foreground py-10 text-center">No section allocations available.</p>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={240}>
+                      <BarChart data={sectionCharts}>
+                        <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+                        <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                        <YAxis tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Bar dataKey="studentCount" fill="#2D493B" radius={[6, 6, 0, 0]} name="Students" />
+                        <Bar dataKey="acceptedExperiments" fill="#FF7F50" radius={[6, 6, 0, 0]} name="Accepted" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
+                <div className="rounded-xl border border-border bg-card p-4">
+                  <h2 className="text-sm font-bold text-[#2D493B] mb-3">Group A vs Group B</h2>
+                  {groupCharts.length === 0 ? (
+                    <p className="text-xs text-muted-foreground py-10 text-center">No group allocations available.</p>
+                  ) : (
+                    <ResponsiveContainer width="100%" height={240}>
+                      <BarChart data={groupCharts}>
+                        <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+                        <XAxis dataKey="label" tick={{ fontSize: 11 }} />
+                        <YAxis tick={{ fontSize: 11 }} />
+                        <Tooltip />
+                        <Bar dataKey="studentCount" fill="#2D493B" radius={[6, 6, 0, 0]} name="Students" />
+                        <Bar dataKey="acceptedExperiments" fill="#FF7F50" radius={[6, 6, 0, 0]} name="Accepted" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  )}
+                </div>
               </div>
-              <div className="rounded-xl border border-border bg-card p-4">
-                <h2 className="text-sm font-bold text-[#2D493B] mb-3">Group A vs Group B</h2>
-                {groupCharts.length === 0 ? (
-                  <p className="text-xs text-muted-foreground py-10 text-center">No group allocations available.</p>
-                ) : (
-                  <ResponsiveContainer width="100%" height={240}>
-                    <BarChart data={groupCharts}>
-                      <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                      <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
-                      <Tooltip />
-                      <Bar dataKey="avgCompletionPct" fill="#FF7F50" radius={[6, 6, 0, 0]} name="Completion %" />
-                    </BarChart>
-                  </ResponsiveContainer>
-                )}
+
+              <div className="overflow-x-auto rounded-xl border border-border bg-card">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Section</TableHead>
+                      <TableHead className="text-right">Students</TableHead>
+                      <TableHead className="text-right">Assigned Exp</TableHead>
+                      <TableHead className="text-right">Attempted</TableHead>
+                      <TableHead className="text-right">Accepted</TableHead>
+                      <TableHead className="text-right">Approved</TableHead>
+                      <TableHead className="text-right">Pending Rev</TableHead>
+                      <TableHead className="text-right">Avg Marks</TableHead>
+                      <TableHead className="text-right">Completion</TableHead>
+                      <TableHead className="text-right">Attendance</TableHead>
+                      <TableHead className="text-right">Internal</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {sectionCharts.map((s: any) => (
+                      <TableRow key={s.label}>
+                        <TableCell className="font-semibold text-xs">Section {s.label}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{s.studentCount ?? s.allocations}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{s.assignedExperiments ?? 0}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{s.attemptedExperiments ?? 0}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{s.acceptedExperiments ?? 0}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{s.approvedExperiments ?? 0}</TableCell>
+                        <TableCell className="text-right font-mono text-xs text-[#FF7F50]">{s.pendingApprovals ?? 0}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{s.averageMarks ?? "N/A"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">
+                          {s.avgCompletionPct === null || s.avgCompletionPct === undefined ? "Not Available" : `${s.avgCompletionPct}%`}
+                        </TableCell>
+                        <TableCell className="text-right font-mono text-xs">{s.attendancePct != null ? `${s.attendancePct}%` : "N/A"}</TableCell>
+                        <TableCell className="text-right font-mono text-xs">{s.avgInternalMarks ?? "N/A"}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
               </div>
             </div>
           )}

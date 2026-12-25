@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Editor from "@monaco-editor/react";
+import { ensureMonacoConfigured } from "@/features/student/compiler/monacoSetup";
+
+ensureMonacoConfigured();
 import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -118,12 +121,21 @@ export function FacultySubmissions() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detail, setDetail] = useState<any | null>(null);
+  const [codeUseFallback, setCodeUseFallback] = useState(false);
+  const [codeMounted, setCodeMounted] = useState(false);
 
   // Review Decision Modal
   const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
   const [remarks, setRemarks] = useState("");
+  const [facultyMarksInput, setFacultyMarksInput] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [exporting, setExporting] = useState<"csv" | "xlsx" | null>(null);
+
+  useEffect(() => {
+    if (!detailOpen || !detail || codeMounted || codeUseFallback) return;
+    const t = window.setTimeout(() => setCodeUseFallback(true), 2500);
+    return () => window.clearTimeout(t);
+  }, [detailOpen, detail, codeMounted, codeUseFallback]);
 
   const buildParams = useCallback(() => {
     const params: Record<string, any> = { page, limit: 25, view };
@@ -184,6 +196,8 @@ export function FacultySubmissions() {
     setDetailOpen(true);
     setDetailLoading(true);
     setDetail(null);
+    setCodeMounted(false);
+    setCodeUseFallback(false);
     try {
       const res = await api.get(`/faculty/submissions/${id}`);
       setDetail(res.data?.data || null);
@@ -197,6 +211,15 @@ export function FacultySubmissions() {
 
   function startReview(sub: any, action: "APPROVE" | "REJECT", isEdit: boolean) {
     setRemarks("");
+    const autoMarks = sub.obtainedMarks ?? sub.marksObtained ?? 0;
+    const currentFacMarks = sub.facultyAwardedMarks;
+    setFacultyMarksInput(
+      action === "APPROVE"
+        ? String(currentFacMarks != null ? currentFacMarks : autoMarks)
+        : currentFacMarks != null
+        ? String(currentFacMarks)
+        : ""
+    );
     setReviewTarget({ submission: sub, action, isEdit });
   }
 
@@ -211,21 +234,35 @@ export function FacultySubmissions() {
       );
       return;
     }
+    const maxM = Number(submission.maxMarks ?? 0);
+    let parsedMarks: number | undefined;
+    if (action === "APPROVE" || facultyMarksInput.trim() !== "") {
+      if (facultyMarksInput.trim() !== "") {
+        const n = Number(facultyMarksInput);
+        if (!Number.isFinite(n) || n < 0 || (maxM > 0 && n > maxM)) {
+          toast.error(maxM > 0 ? `Enter marks between 0 and ${maxM}.` : "Marks must be a non-negative number.");
+          return;
+        }
+        parsedMarks = n;
+      }
+    }
     setSubmitting(true);
     try {
       await api.post(`/faculty/submissions/${submission.id}/review`, {
         action,
         remarks: remarks.trim() || undefined,
+        facultyMarks: parsedMarks,
       });
       toast.success(
         isEdit
-          ? `Decision changed to ${action === "APPROVE" ? "APPROVED" : "REJECTED"} (0/1 edits remaining — Final Decision Locked)`
+          ? `Decision & marks updated (0/1 edits remaining — Final Decision Locked)`
           : action === "APPROVE"
-          ? "Submission approved and laboratory record updated."
+          ? "Approved & faculty marks saved to laboratory record."
           : "Submission rejected. Student notified to resubmit."
       );
       setReviewTarget(null);
       setRemarks("");
+      setFacultyMarksInput("");
       await loadList();
       if (detailOpen && detail?.id === submission.id) {
         await openDetail(submission.id);
@@ -612,7 +649,12 @@ export function FacultySubmissions() {
                   </TableCell>
                   <TableCell className="text-right font-mono text-xs whitespace-nowrap">
                     <div>{s.passedTestCases}/{s.totalTestCases} TC</div>
-                    <div className="font-semibold">{s.obtainedMarks}/{s.maxMarks}</div>
+                    <div className="font-semibold">Auto: {s.obtainedMarks}/{s.maxMarks}</div>
+                    {s.facultyAwardedMarks != null && (
+                      <div className="text-[10px] text-[#087F5B] font-semibold">
+                        Fac: {s.facultyAwardedMarks}/{s.maxMarks}
+                      </div>
+                    )}
                   </TableCell>
                   <TableCell>
                     <div className="space-y-1">
@@ -647,7 +689,7 @@ export function FacultySubmissions() {
                             className="h-7 px-2 text-xs bg-[#087F5B] hover:bg-[#06684A] text-white"
                             onClick={() => startReview(s, "APPROVE", false)}
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve
+                            <CheckCircle2 className="h-3.5 w-3.5 mr-1" /> Approve &amp; Save Marks
                           </Button>
                           <Button
                             size="sm"
@@ -672,7 +714,7 @@ export function FacultySubmissions() {
                             )
                           }
                         >
-                          <Edit3 className="h-3.5 w-3.5 mr-1" /> Edit Decision
+                          <Edit3 className="h-3.5 w-3.5 mr-1" /> Edit Decision &amp; Marks
                         </Button>
                       )}
                       {!isHod && s.isFinalLocked && (
@@ -817,29 +859,41 @@ export function FacultySubmissions() {
                   </div>
                 </div>
 
-                {/* Read-only Monaco Code Viewer */}
+                {/* Read-only Monaco Code Viewer with instant fallback */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs font-semibold">
-                    <span>Submitted Source Code ({detail.language})</span>
+                    <span>Submitted Source Code ({detail.language}) • Version v{detail.version}</span>
                     {detail.executionTimeMs != null && (
                       <span className="font-mono text-muted-foreground">{detail.executionTimeMs} ms</span>
                     )}
                   </div>
-                  <div className="h-80 rounded-lg border border-border overflow-hidden">
-                    <Editor
-                      height="100%"
-                      language={toMonacoLanguage(detail.language)}
-                      value={detail.code || ""}
-                      theme={theme === "dark" ? "vs-dark" : "light"}
-                      options={{
-                        readOnly: true,
-                        domReadOnly: true,
-                        minimap: { enabled: false },
-                        scrollBeyondLastLine: false,
-                        fontSize: 13,
-                        automaticLayout: true,
-                      }}
-                    />
+                  <div className="h-80 rounded-lg border border-border overflow-auto bg-[#0F172A] text-slate-100">
+                    {codeUseFallback ? (
+                      <pre className="p-4 font-mono text-xs leading-6 whitespace-pre overflow-x-auto">
+                        <code>{detail.code || "// No source code recorded for this submission."}</code>
+                      </pre>
+                    ) : (
+                      <Editor
+                        height="100%"
+                        language={toMonacoLanguage(detail.language)}
+                        value={detail.code || ""}
+                        theme={theme === "dark" ? "cynex-dark" : "cynex-light"}
+                        onMount={() => setCodeMounted(true)}
+                        loading={
+                          <pre className="p-4 font-mono text-xs leading-6 whitespace-pre overflow-x-auto">
+                            <code>{detail.code || "// Loading source code..."}</code>
+                          </pre>
+                        }
+                        options={{
+                          readOnly: true,
+                          domReadOnly: true,
+                          minimap: { enabled: false },
+                          scrollBeyondLastLine: false,
+                          fontSize: 13,
+                          automaticLayout: true,
+                        }}
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -974,20 +1028,42 @@ export function FacultySubmissions() {
           </DialogHeader>
           {reviewTarget && (
             <div className="space-y-3 text-xs">
-              <div className="rounded-lg border border-border bg-muted/40 p-2.5">
-                <strong>{reviewTarget.submission.studentName || reviewTarget.submission.student?.fullName}</strong>{" "}
-                ({reviewTarget.submission.registrationNumber || reviewTarget.submission.student?.registrationNumber}) •{" "}
-                Current: <strong>{reviewTarget.submission.facultyReviewStatus}</strong>
+              <div className="rounded-lg border border-border bg-muted/40 p-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong>{reviewTarget.submission.studentName || reviewTarget.submission.student?.fullName}</strong>{" "}
+                  ({reviewTarget.submission.registrationNumber || reviewTarget.submission.student?.registrationNumber}) •{" "}
+                  Current: <strong>{reviewTarget.submission.facultyReviewStatus}</strong>
+                </div>
+                <span className="font-mono text-[11px] font-semibold">
+                  Automated: {reviewTarget.submission.obtainedMarks ?? 0}/{reviewTarget.submission.maxMarks ?? 0}
+                </span>
               </div>
               {reviewTarget.isEdit && (
                 <div className="rounded-lg border border-[#FF7F50]/50 bg-[#FF7F50]/10 p-2.5 text-[#9A3412] dark:text-[#FDBA74] font-medium">
-                  One-time decision edit (1/1 remaining). After saving, this submission will be permanently locked (0/1 edits remaining). Even HOD cannot reset this limit.
+                  One-time decision &amp; marks edit (1/1 remaining). After saving, this submission will be permanently locked (0/1). Even HOD cannot reset this limit.
+                </div>
+              )}
+              {reviewTarget.action === "APPROVE" && (
+                <div className="space-y-1.5">
+                  <Label htmlFor="faculty-marks-input">
+                    Faculty Marks (0 – {reviewTarget.submission.maxMarks || "max"})
+                  </Label>
+                  <Input
+                    id="faculty-marks-input"
+                    type="number"
+                    min={0}
+                    max={reviewTarget.submission.maxMarks > 0 ? reviewTarget.submission.maxMarks : undefined}
+                    step="0.5"
+                    value={facultyMarksInput}
+                    onChange={(e) => setFacultyMarksInput(e.target.value)}
+                    placeholder={`Prepopulated with automated marks (${reviewTarget.submission.obtainedMarks ?? 0})`}
+                  />
                 </div>
               )}
               <div className="space-y-1.5">
                 <Label>
                   {reviewTarget.action === "APPROVE" && !reviewTarget.isEdit
-                    ? "Faculty Remarks (Optional)"
+                    ? "Remarks (Optional)"
                     : "Mandatory Reason"}
                 </Label>
                 <Textarea

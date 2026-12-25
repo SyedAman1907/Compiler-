@@ -254,6 +254,9 @@ const HodLanguageAnalytics = lazyWithRetry(() =>
 const HodAcademicIntelligencePage = lazyWithRetry(() =>
   import("@/pages/admin/HodAcademicIntelligencePage").then((m) => ({ default: m.HodAcademicIntelligencePage }))
 );
+const MarksManagementPage = lazyWithRetry(() =>
+  import("@/pages/admin/MarksManagementPage").then((m) => ({ default: m.MarksManagementPage }))
+);
 const InternalMarksPage = lazyWithRetry(() =>
   import("@/pages/faculty/InternalMarksPage").then((m) => ({ default: m.InternalMarksPage }))
 );
@@ -389,6 +392,7 @@ const router = createBrowserRouter([
               { path: "/admin/compiler-monitoring", element: <HodCompilerMonitoringPage /> },
               { path: "/admin/lab-records", element: <HodLabRecordsPage /> },
               { path: "/admin/submissions", element: <FacultySubmissions /> },
+              { path: "/admin/marks", element: <MarksManagementPage /> },
               { path: "/admin/questions", element: <HodQuestionBankPage /> },
               { path: "/admin/question-bank", element: <HodQuestionBankPage /> },
               { path: "/admin/contribute-question", element: <ContributeQuestionPage /> },

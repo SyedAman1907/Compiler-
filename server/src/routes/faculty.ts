@@ -244,7 +244,11 @@ router.post(
         req.params.submissionId,
         req.user!.id,
         req.user!.role,
-        { action: rawAction, remarks: req.body?.remarks ?? req.body?.reason }
+        {
+          action: rawAction,
+          remarks: req.body?.remarks ?? req.body?.reason,
+          facultyMarks: req.body?.facultyMarks ?? req.body?.facultyAwardedMarks,
+        }
       );
       res.json({ success: true, data });
     } catch (err) {

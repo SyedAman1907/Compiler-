@@ -358,9 +358,9 @@ export async function processSubmissionAsync(
       },
     });
 
-    // Centralized post-processing for ACCEPTED submissions
+    // Centralized post-processing for ACCEPTED submissions (awaited so counts & caches are live immediately)
     if (finalStatus === SubmissionStatus.ACCEPTED) {
-      void processAcceptedSubmission({
+      await processAcceptedSubmission({
         submissionId,
         userId,
         problemId,
@@ -938,6 +938,8 @@ export async function processAcceptedSubmission(params: {
     invalidateCachePrefix("lab-records:"),
     invalidateCachePrefix("leaderboard:"),
     invalidateCachePrefix("portal:"),
+    invalidateCachePrefix("hod:"),
+    invalidateCachePrefix("faculty:"),
   ]).catch(() => {});
 
   // 10. Broadcast via Socket.IO

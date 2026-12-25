@@ -349,6 +349,7 @@ export async function listSubmissionsForReview(params: SubmissionReviewListParam
       totalTestCases: Number(s.totalTestCases ?? 0),
       obtainedMarks,
       marksObtained: obtainedMarks,
+      facultyAwardedMarks: s.facultyAwardedMarks != null ? Number(s.facultyAwardedMarks) : null,
       maxMarks,
       assignedFacultyName: subjAlloc?.faculty?.fullName || null,
       facultyReviewStatus: reviewStatus,
@@ -677,6 +678,7 @@ export async function getSubmissionReviewDetail(submissionId: string, actorId: s
     version: Number(sub.version ?? 1),
     status: sub.status,
     obtainedMarks: Number(sub.obtainedMarks ?? sub.score ?? 0),
+    facultyAwardedMarks: sub.facultyAwardedMarks != null ? Number(sub.facultyAwardedMarks) : null,
     maxMarks,
     passedTestCases: Number(sub.passedTestCases ?? 0),
     totalTestCases: Number(sub.totalTestCases ?? 0),
@@ -742,6 +744,8 @@ export async function getSubmissionReviewDetail(submissionId: string, actorId: s
       actorRole: a.actorRole || "FACULTY",
       previousStatus: a.previousStatus,
       newStatus: a.newStatus,
+      previousMarks: a.previousMarks != null ? Number(a.previousMarks) : null,
+      newMarks: a.newMarks != null ? Number(a.newMarks) : null,
       reason: a.reason,
       editNumber: a.editNumber,
       createdAt: a.createdAt.toISOString(),
@@ -763,7 +767,7 @@ export async function reviewSubmissionDecision(
   submissionId: string,
   actorId: string,
   actorRole: string,
-  input: { action: "APPROVE" | "REJECT"; remarks?: string }
+  input: { action: "APPROVE" | "REJECT"; remarks?: string; facultyMarks?: number | string | null }
 ) {
   if (actorRole === "ADMIN" || actorRole === "SUPER_ADMIN") {
     throw new ApiError(
@@ -793,11 +797,13 @@ export async function reviewSubmissionDecision(
           select: {
             id: true,
             title: true,
+            marks: true,
+            maxMarks: true,
             subject: { select: { code: true } },
-            labQuestions: { select: { orderIndex: true }, take: 1, orderBy: { orderIndex: "asc" } },
+            labQuestions: { select: { orderIndex: true, marks: true }, take: 1, orderBy: { orderIndex: "asc" } },
           },
         },
-        problem: { select: { id: true, title: true } },
+        problem: { select: { id: true, title: true, marks: true } },
         labSchedule: { select: { subject: { select: { code: true } } } },
         labAllocation: { select: { id: true, subjectCode: true } },
       },
@@ -826,6 +832,31 @@ export async function reviewSubmissionDecision(
 
     const currentStatus = (sub.facultyReviewStatus || "PENDING_REVIEW") as FacultyReviewStatus;
     const isInitial = currentStatus === "PENDING_REVIEW";
+    const expMaxMarks = Number(
+      sub.question?.labQuestions?.[0]?.marks ||
+        sub.question?.maxMarks ||
+        sub.question?.marks ||
+        sub.problem?.marks ||
+        0
+    );
+    const automatedMarks = Number(sub.obtainedMarks ?? sub.score ?? 0);
+    const previousMarks = sub.facultyAwardedMarks != null ? Number(sub.facultyAwardedMarks) : null;
+
+    let awardedMarks: number | null = previousMarks;
+    if (input.facultyMarks !== undefined && input.facultyMarks !== null && String(input.facultyMarks).trim() !== "") {
+      const parsed = Number(input.facultyMarks);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        throw new ApiError("Faculty marks must be a non-negative number.", 400);
+      }
+      if (expMaxMarks > 0 && parsed > expMaxMarks) {
+        throw new ApiError(`Faculty marks cannot exceed maximum marks (${expMaxMarks}).`, 400);
+      }
+      awardedMarks = Math.round(parsed * 100) / 100;
+    } else if (nextStatus === "APPROVED" && isInitial) {
+      awardedMarks = expMaxMarks > 0 ? Math.min(expMaxMarks, automatedMarks) : automatedMarks;
+    } else if (nextStatus === "REJECTED" && isInitial) {
+      awardedMarks = null;
+    }
 
     if (isInitial) {
       if (nextStatus === "REJECTED" && !remarks) {
@@ -838,6 +869,7 @@ export async function reviewSubmissionDecision(
           facultyReviewedBy: actorId,
           facultyReviewedAt: now,
           facultyReviewRemarks: remarks || null,
+          facultyAwardedMarks: awardedMarks,
           labAllocationId: sub.labAllocationId || alloc.id,
         },
       });
@@ -853,17 +885,20 @@ export async function reviewSubmissionDecision(
           action: nextStatus === "APPROVED" ? "INITIAL_APPROVE" : "INITIAL_REJECT",
           previousStatus: "PENDING_REVIEW",
           newStatus: nextStatus,
-          reason: remarks || (nextStatus === "APPROVED" ? "Approved by assigned faculty" : null),
+          previousMarks: null,
+          newMarks: awardedMarks,
+          reason: remarks || (nextStatus === "APPROVED" ? `Approved with ${awardedMarks ?? automatedMarks} marks` : null),
           editNumber: 0,
         },
       });
     } else {
-      // STRICT ONE-TIME DECISION EDIT (atomic WHERE decisionEditCount = 0)
-      if (nextStatus === currentStatus) {
-        throw new ApiError(`Submission is already ${currentStatus}. Select the opposite decision to edit.`, 400);
+      // STRICT ONE-TIME DECISION & MARKS EDIT (atomic WHERE decisionEditCount = 0)
+      const marksChanged = awardedMarks !== previousMarks;
+      if (nextStatus === currentStatus && !marksChanged) {
+        throw new ApiError("Change the decision or faculty marks before saving the edit.", 400);
       }
       if (!remarks) {
-        throw new ApiError("A reason is mandatory for changing a faculty decision.", 400);
+        throw new ApiError("A reason is mandatory for editing a faculty decision or marks.", 400);
       }
       const upd = await tx.submission.updateMany({
         where: {
@@ -876,6 +911,7 @@ export async function reviewSubmissionDecision(
           facultyReviewedBy: actorId,
           facultyReviewedAt: now,
           facultyReviewRemarks: remarks,
+          facultyAwardedMarks: awardedMarks,
           decisionEditCount: { increment: 1 },
         },
       });
@@ -892,9 +928,15 @@ export async function reviewSubmissionDecision(
           actorName: actor.fullName,
           actorRole: actor.role,
           action:
-            currentStatus === "APPROVED" ? "EDIT_APPROVE_TO_REJECT" : "EDIT_REJECT_TO_APPROVE",
+            nextStatus === currentStatus
+              ? "EDIT_MARKS"
+              : currentStatus === "APPROVED"
+              ? "EDIT_APPROVE_TO_REJECT"
+              : "EDIT_REJECT_TO_APPROVE",
           previousStatus: currentStatus,
           newStatus: nextStatus,
+          previousMarks,
+          newMarks: awardedMarks,
           reason: remarks,
           editNumber: 1,
         },
@@ -978,6 +1020,7 @@ export async function reviewSubmissionDecision(
         facultyReviewedBy: true,
         facultyReviewedAt: true,
         facultyReviewRemarks: true,
+        facultyAwardedMarks: true,
         decisionEditCount: true,
       },
     });

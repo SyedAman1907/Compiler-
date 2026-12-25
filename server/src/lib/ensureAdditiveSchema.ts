@@ -491,6 +491,7 @@ export async function ensureAdditiveSchema(): Promise<void> {
     `ALTER TABLE "Submission" ADD COLUMN IF NOT EXISTS "facultyReviewedAt" TIMESTAMP(3)`,
     `ALTER TABLE "Submission" ADD COLUMN IF NOT EXISTS "facultyReviewRemarks" TEXT`,
     `ALTER TABLE "Submission" ADD COLUMN IF NOT EXISTS "decisionEditCount" INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE "Submission" ADD COLUMN IF NOT EXISTS "facultyAwardedMarks" DECIMAL(8,2)`,
     `CREATE INDEX IF NOT EXISTS "Submission_questionId_idx" ON "Submission"("questionId")`,
     `CREATE INDEX IF NOT EXISTS "Submission_facultyReviewStatus_idx" ON "Submission"("facultyReviewStatus")`,
     `CREATE INDEX IF NOT EXISTS "Submission_facultyReviewedBy_idx" ON "Submission"("facultyReviewedBy")`,
@@ -512,6 +513,8 @@ export async function ensureAdditiveSchema(): Promise<void> {
     )`,
     `CREATE INDEX IF NOT EXISTS "SubmissionReviewAudit_submissionId_createdAt_idx" ON "SubmissionReviewAudit"("submissionId", "createdAt")`,
     `CREATE INDEX IF NOT EXISTS "SubmissionReviewAudit_actorId_idx" ON "SubmissionReviewAudit"("actorId")`,
+    `ALTER TABLE "SubmissionReviewAudit" ADD COLUMN IF NOT EXISTS "previousMarks" DECIMAL(8,2)`,
+    `ALTER TABLE "SubmissionReviewAudit" ADD COLUMN IF NOT EXISTS "newMarks" DECIMAL(8,2)`,
   ];
 
   for (const sql of statements) {

@@ -606,6 +606,7 @@ model Submission {
   facultyReviewedBy    String?          @db.Uuid
   facultyReviewedAt    DateTime?
   facultyReviewRemarks String?          @db.Text
+  facultyAwardedMarks  Decimal?         @db.Decimal(8, 2)
   decisionEditCount    Int              @default(0) // strictly 0 or 1
 
   user                User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -653,6 +654,8 @@ model SubmissionReviewAudit {
   action         String // INITIAL_APPROVE | INITIAL_REJECT | EDIT_APPROVE_TO_REJECT | EDIT_REJECT_TO_APPROVE
   previousStatus String?
   newStatus      String
+  previousMarks  Decimal? @db.Decimal(8, 2)
+  newMarks       Decimal? @db.Decimal(8, 2)
   reason         String?  @db.Text
   editNumber     Int      @default(0) // 0 for initial review, 1 for one-time edit
   createdAt      DateTime @default(now())
