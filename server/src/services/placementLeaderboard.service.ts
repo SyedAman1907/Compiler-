@@ -1535,17 +1535,34 @@ export async function computeCohortBundle(
       const versatilityScore =
         distinctActiveLangs > 0 ? round2(clamp100((distinctActiveLangs / 3) * 100)) : null;
 
-      const readiness = computePlacementReadiness(
-        {
-          absoluteScore: abs.score,
-          dsaMasteryScore: dsaMastery,
-          independentScore: assessmentScore,
-          versatilityScore,
-          growthScore: normalizedGrowthForReadiness,
-        },
-        policy.readinessWeights,
-        policy.readinessThresholds
-      );
+      const readiness =
+        abs.score === null && allAcceptedKeys.size === 0 && !assess
+          ? {
+              score: null,
+              category: "Evaluation Required" as const,
+              contributions: { absolute: null, dsa: null, independent: null, versatility: null, growth: null },
+              effectiveWeights: {},
+              isProvisional: true,
+            }
+          : allAcceptedKeys.size === 0 && !assess && !cStat && !(bStat && bStat.played > 0)
+          ? {
+              score: null,
+              category: "Evaluation Required" as const,
+              contributions: { absolute: null, dsa: null, independent: null, versatility: null, growth: null },
+              effectiveWeights: {},
+              isProvisional: true,
+            }
+          : computePlacementReadiness(
+              {
+                absoluteScore: abs.score,
+                dsaMasteryScore: dsaMastery,
+                independentScore: assessmentScore,
+                versatilityScore,
+                growthScore: normalizedGrowthForReadiness,
+              },
+              policy.readinessWeights,
+              policy.readinessThresholds
+            );
 
       const weakTopics = topicsArray
         .filter((t) => (t.accuracy ?? 100) < 50 && t.attempted > 0)
@@ -1880,7 +1897,6 @@ function sanitizeRowForStudent(r: ComputedStudentRow, isSelf: boolean) {
 }
 
 function sortRows(rows: ComputedStudentRow[], sortBy?: string, sortDir?: "asc" | "desc") {
-  const dir = sortDir === "asc" ? 1 : -1;
   return [...rows].sort((a, b) => {
     const val = (r: ComputedStudentRow, field: string): number => {
       switch (field) {
@@ -1916,7 +1932,7 @@ function sortRows(rows: ComputedStudentRow[], sortBy?: string, sortDir?: "asc" |
       if (key === "absoluteRank" || key === "relativeRank") {
         return sortDir === "desc" ? -diff : diff;
       }
-      return diff * dir;
+      return diff * (sortDir === "asc" ? 1 : -1);
     }
     return a.registrationNumber.localeCompare(b.registrationNumber);
   });

@@ -40,7 +40,7 @@ function parseFilters(query: any): PlacementFilters {
     endDate: query.endDate ? String(query.endDate) : undefined,
     search: query.search ? String(query.search) : undefined,
     sortBy: query.sortBy ? String(query.sortBy) : undefined,
-    sortDir: query.sortDir === "asc" ? "asc" : "desc",
+    sortDir: query.sortDir === "asc" ? "asc" : query.sortDir === "desc" ? "desc" : undefined,
     page: Math.max(1, Number(query.page) || 1),
     limit: Math.min(200, Math.max(1, Number(query.limit) || 25)),
   };
