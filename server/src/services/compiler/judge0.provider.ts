@@ -12,7 +12,7 @@ const SUPPORTED_LANGUAGES = ["c", "c++", "java", "python", "javascript"];
 const ML_IMPORT_REGEX = /\b(numpy|pandas|sklearn|matplotlib|seaborn|scipy|joblib|openpyxl)\b/;
 const PNG_MARKER_PREFIX = "__RGMCSE_PNG_B64__:";
 
-const CE_LANGUAGE_IDS: Record<Language, number> = {
+const CE_LANGUAGE_IDS: Partial<Record<Language, number>> = {
   C: 103,         // C (GCC 14.1.0)
   CPP: 105,       // C++ (GCC 14.1.0)
   JAVA: 91,       // Java (JDK 17.0.6)

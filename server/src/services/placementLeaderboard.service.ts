@@ -1391,7 +1391,7 @@ export async function computeCohortBundle(
         subjectsObj[code] = {
           subjectCode: code,
           subjectName: alloc.subjectName || subjectNameByCode.get(code) || code,
-          section: (alloc.section || stu.section || "-").toUpperCase(),
+          section: (alloc.section || "UNVERIFIED").toUpperCase(),
           group: alloc.group || stu.group || "-",
           facultyId: alloc.facultyId,
           facultyName: alloc.faculty ? formatFacultyName(alloc.faculty.title, alloc.faculty.fullName) : "Unassigned",
@@ -1845,10 +1845,8 @@ async function applyViewerScopeAndFilters(
       const sc = filters.subjectCode.toUpperCase();
       rows = rows.filter((r) => r.subjects[sc]?.section === sec);
     } else {
-      rows = rows.filter(
-        (r) =>
-          r.globalSection.toUpperCase() === sec ||
-          Object.values(r.subjects).some((s) => s.section === sec)
+      rows = rows.filter((r) =>
+        Object.values(r.subjects).some((s) => s.section === sec)
       );
     }
   }

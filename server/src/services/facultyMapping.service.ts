@@ -8,6 +8,7 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/config/env";
 import { ApiError } from "@/middleware/error";
 import { invalidateCachePrefix } from "@/lib/cache";
+import { triggerPlacementRecalc } from "./placementSync.service";
 import { normalizeDob } from "@/utils/dateNormalization";
 import {
   getStudentMasterHealth,
@@ -742,13 +743,16 @@ export async function confirmFacultyAllocationMapping(params: {
           subjectCode,
           subjectName,
           group: grp,
-          section: reqSecUpper || stu.section || "A1",
+          section: reqSecUpper || "UNVERIFIED",
           academicYear: acadYear,
           batch: stu.batch || acadYear,
           year: yr,
           semester: sem,
+          uploadBatchId: batchId,
+          allocatedBy: params.actorId,
+          status: reqSecUpper ? "ACTIVE" : "NEEDS_VERIFICATION",
           isActive: true,
-        });
+        } as any);
       }
 
       if (reassignIds.length > 0) {
@@ -756,7 +760,9 @@ export async function confirmFacultyAllocationMapping(params: {
           where: { id: { in: reassignIds } },
           data: {
             facultyId: faculty.id,
-            ...(reqSecUpper ? { section: reqSecUpper } : {}),
+            uploadBatchId: batchId,
+            allocatedBy: params.actorId,
+            ...(reqSecUpper ? { section: reqSecUpper, status: "ACTIVE" } : {}),
             ...(params.group ? { group: reqGrpVal } : {}),
           },
         });
@@ -766,6 +772,34 @@ export async function confirmFacultyAllocationMapping(params: {
       if (allocsToCreate.length > 0) {
         const c = await tx.labAllocation.createMany({ data: allocsToCreate, skipDuplicates: true });
         created = c.count;
+      }
+
+      // Immutable per-student allocation audit trail
+      const auditRows = targetStudents
+        .map((stu) => {
+          const prev = existingByStudentId.get(stu.id);
+          if (prev && !reassignIds.includes(prev.id)) return null;
+          return {
+            allocationId: prev?.id || null,
+            studentMasterId: stu.id,
+            registrationNumber: stu.registrationNumber,
+            subjectCode,
+            action: prev ? "BULK_REASSIGNED" : "CREATED",
+            previousSection: prev?.section || null,
+            newSection: reqSecUpper || prev?.section || "UNVERIFIED",
+            previousGroup: prev?.group || null,
+            newGroup: params.group ? reqGrpVal : prev?.group || null,
+            previousFacultyId: prev?.facultyId || null,
+            newFacultyId: faculty.id,
+            uploadBatchId: batchId,
+            reason: prev ? "Authorized HOD reassignment via batch upload" : "Initial subject-specific allocation upload",
+            actorId: params.actorId,
+            actorRole: params.actorRole,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x));
+      if (auditRows.length > 0) {
+        await tx.allocationAuditLog.createMany({ data: auditRows }).catch(() => {});
       }
 
       await tx.auditLog.create({
@@ -796,7 +830,9 @@ export async function confirmFacultyAllocationMapping(params: {
     invalidateCachePrefix("hod:").catch(() => {}),
     invalidateCachePrefix("faculty:").catch(() => {}),
     invalidateCachePrefix("student:").catch(() => {}),
+    invalidateCachePrefix("placement:").catch(() => {}),
   ]);
+  triggerPlacementRecalc("allocation_changed", { subjectCode, batchId });
   return result;
 }
 

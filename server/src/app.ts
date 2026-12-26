@@ -46,6 +46,7 @@ import systemDesignRoutes from "./features/system-design/system-design.routes";
 import academicRoutes from "./routes/academic";
 import academicImportRoutes from "./routes/academicImport";
 import compilerRoutes from "./routes/compiler";
+import sqlRoutes from "./routes/sql";
 import portalRoutes from "./routes/portal";
 import communityQuestionRoutes from "./routes/communityQuestions";
 import facultyRoutes from "./routes/faculty";
@@ -299,6 +300,7 @@ app.use("/api/placement-leaderboard", placementLeaderboardRoutes);
 app.use("/api/academic", academicRoutes);
 app.use("/api/import", academicImportRoutes);
 app.use("/api/compiler", compilerRoutes);
+app.use("/api/compiler/sql", sqlRoutes);
 app.use("/api/portal", portalRoutes);
 app.use("/api/community-questions", communityQuestionRoutes);
 

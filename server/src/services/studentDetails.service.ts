@@ -676,7 +676,7 @@ export async function getStudentPublicDetails(
     langBuckets.set(displayLang, bucket);
   }
 
-  const orderedLanguages = ["C", "CPP", "JAVA", "PYTHON", "PYTHON_ML", "JAVASCRIPT"];
+  const orderedLanguages = ["C", "CPP", "JAVA", "PYTHON", "PYTHON_ML", "JAVASCRIPT", "SQL"];
   const languages: LanguageStat[] = orderedLanguages
     .filter((lang) => lang !== "PYTHON_ML" || langBuckets.has("PYTHON_ML"))
     .map((lang) => {

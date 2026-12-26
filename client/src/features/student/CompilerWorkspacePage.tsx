@@ -57,6 +57,9 @@ const AiAssistantDrawer = lazy(() =>
 const ExecutionHistoryPanel = lazy(() =>
   import("./compiler/ExecutionHistoryPanel").then((m) => ({ default: m.ExecutionHistoryPanel }))
 );
+const SqlWorkspacePanel = lazy(() =>
+  import("./compiler/SqlWorkspacePanel").then((m) => ({ default: m.SqlWorkspacePanel }))
+);
 
 type ConsoleTab = "console" | "testcases" | "results" | "problems" | "history" | "graphs";
 
@@ -67,6 +70,7 @@ const LANGUAGES = [
   { id: "CPP", label: "C++ 17", ext: "cpp", apiLang: "CPP" },
   { id: "JAVA", label: "Java 21", ext: "java", apiLang: "JAVA" },
   { id: "JAVASCRIPT", label: "JavaScript", ext: "js", apiLang: "JAVASCRIPT" },
+  { id: "SQL", label: "SQL (PostgreSQL)", ext: "sql", apiLang: "SQL" },
 ] as const;
 
 const LAYOUT_PREF_KEY = "rgmcse-compiler-layout-v2";
@@ -1264,8 +1268,19 @@ export function CompilerWorkspacePage() {
           </>
         )}
 
-        {/* Right Side: Monaco Editor + Bottom Execution Console */}
+        {/* Right Side: Monaco Editor + Bottom Execution Console (or Isolated PostgreSQL SQL Workspace) */}
         <div className="flex flex-1 flex-col overflow-hidden">
+          {language === "SQL" ? (
+            <ErrorBoundary fallback={<div className="p-6 text-sm text-red-600">SQL Workspace failed to load.</div>}>
+              <Suspense fallback={<div className="p-6 text-sm opacity-70">Loading isolated PostgreSQL SQL workspace...</div>}>
+                <SqlWorkspacePanel
+                  themeMode={themeMode}
+                  workspaceKey={problemId ? `problem-${problemId}` : "default"}
+                />
+              </Suspense>
+            </ErrorBoundary>
+          ) : (
+            <>
           <div className="min-h-[200px] flex-1 overflow-hidden">
             {(() => {
               const editorFallback = (
@@ -1668,6 +1683,8 @@ export function CompilerWorkspacePage() {
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
       </div>
 

@@ -1,5 +1,5 @@
-export type BackendCompilerLanguage = "C" | "CPP" | "JAVA" | "PYTHON" | "JAVASCRIPT";
-export type MonacoEditorLanguage = "c" | "cpp" | "java" | "python" | "javascript";
+export type BackendCompilerLanguage = "C" | "CPP" | "JAVA" | "PYTHON" | "JAVASCRIPT" | "SQL";
+export type MonacoEditorLanguage = "c" | "cpp" | "java" | "python" | "javascript" | "sql";
 
 const MONACO_TO_BACKEND: Record<string, BackendCompilerLanguage> = {
   c: "C",
@@ -13,6 +13,9 @@ const MONACO_TO_BACKEND: Record<string, BackendCompilerLanguage> = {
   javascript: "JAVASCRIPT",
   js: "JAVASCRIPT",
   node: "JAVASCRIPT",
+  sql: "SQL",
+  postgresql: "SQL",
+  postgres: "SQL",
 };
 
 const BACKEND_TO_MONACO: Record<BackendCompilerLanguage, MonacoEditorLanguage> = {
@@ -21,6 +24,7 @@ const BACKEND_TO_MONACO: Record<BackendCompilerLanguage, MonacoEditorLanguage> =
   JAVA: "java",
   PYTHON: "python",
   JAVASCRIPT: "javascript",
+  SQL: "sql",
 };
 
 export function toBackendLanguage(language: string | undefined | null): BackendCompilerLanguage {

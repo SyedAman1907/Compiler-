@@ -71,6 +71,7 @@ enum Language {
   JAVA
   PYTHON
   JAVASCRIPT
+  SQL
 }
 
 enum AchievementType {
@@ -1996,20 +1997,25 @@ model FacultyMaster {
 }
 
 model LabAllocation {
-  id           String          @id @default(uuid()) @db.Uuid
-  studentId    String          @db.Uuid // references StudentMaster.id
-  facultyId    String          @db.Uuid // references FacultyMaster.id
-  subjectCode  String // e.g. "ML", "CNS"
-  subjectName  String // e.g. "Machine Learning Lab"
-  group        AllocationGroup
-  section      String?
-  academicYear String
-  batch        String
-  year         Int
-  semester     Int
-  isActive     Boolean         @default(true)
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
+  id                  String          @id @default(uuid()) @db.Uuid
+  studentId           String          @db.Uuid // references StudentMaster.id
+  facultyId           String          @db.Uuid // references FacultyMaster.id
+  subjectId           String?         @db.Uuid
+  facultyAssignmentId String?         @db.Uuid
+  subjectCode         String // e.g. "ML", "CNS", "DBMS"
+  subjectName         String // e.g. "Machine Learning Lab"
+  group               AllocationGroup
+  section             String? // SUBJECT-SPECIFIC laboratory section (independent of StudentMaster.section!)
+  academicYear        String
+  batch               String
+  year                Int
+  semester            Int
+  uploadBatchId       String?
+  allocatedBy         String?         @db.Uuid
+  status              String          @default("ACTIVE") // ACTIVE | NEEDS_VERIFICATION | INACTIVE
+  isActive            Boolean         @default(true)
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
 
   student     StudentMaster @relation(fields: [studentId], references: [id], onDelete: Cascade)
   faculty     FacultyMaster @relation(fields: [facultyId], references: [id], onDelete: Cascade)
@@ -2020,9 +2026,71 @@ model LabAllocation {
   @@index([facultyId])
   @@index([subjectCode])
   @@index([group])
+  @@index([section])
   @@index([academicYear])
   @@index([year])
   @@index([semester])
+  @@index([status])
+  @@index([academicYear, year, semester, subjectCode, section])
+}
+
+model FacultySubjectAssignment {
+  id           String          @id @default(uuid()) @db.Uuid
+  facultyId    String          @db.Uuid
+  subjectCode  String
+  subjectName  String
+  academicYear String
+  year         Int
+  semester     Int
+  labSection   String
+  labGroup     AllocationGroup @default(A)
+  isActive     Boolean         @default(true)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@unique([facultyId, subjectCode, academicYear, year, semester, labSection])
+  @@index([subjectCode, academicYear, labSection])
+  @@index([facultyId, isActive])
+}
+
+model AllocationAuditLog {
+  id                 String   @id @default(uuid()) @db.Uuid
+  allocationId       String?  @db.Uuid
+  studentMasterId    String?  @db.Uuid
+  registrationNumber String
+  subjectCode        String
+  action             String // CREATED | REASSIGNED | BULK_REASSIGNED | SECTION_UPDATED | GROUP_UPDATED | UPLOAD_BATCH
+  previousSection    String?
+  newSection         String?
+  previousGroup      String?
+  newGroup           String?
+  previousFacultyId  String?  @db.Uuid
+  newFacultyId       String?  @db.Uuid
+  uploadBatchId      String?
+  reason             String?
+  actorId            String   @db.Uuid
+  actorRole          String?
+  createdAt          DateTime @default(now())
+
+  @@index([registrationNumber, subjectCode])
+  @@index([uploadBatchId])
+  @@index([createdAt])
+}
+
+model SqlQueryHistory {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @db.Uuid
+  workspaceKey   String   @default("default")
+  sqlText        String   @db.Text
+  status         String // SUCCESS | ERROR | TIMEOUT
+  durationMs     Int      @default(0)
+  rowsReturned   Int      @default(0)
+  rowsAffected   Int      @default(0)
+  errorMessage   String?
+  createdAt      DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([userId, workspaceKey])
 }
 
 model SectionMaster {
