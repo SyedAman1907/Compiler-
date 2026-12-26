@@ -106,7 +106,7 @@ export type ReadinessCategory =
   | "Placement Preparation"
   | "Developing Skills"
   | "Additional Training Recommended"
-  | "Evaluation Required";
+  | "Insufficient Data — Placement Readiness Not Assessed";
 
 export function clamp100(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -190,12 +190,11 @@ export function assignCompetitionRanks<T>(
 
 /**
  * Percentile = ((N - Rank) / (N - 1)) * 100.
- * Single-student cohort returns 100; null rank or empty cohort returns null.
+ * Requires at least 2 ranked students to avoid misleading 100th percentile when only 1 student is active.
  */
-export function computePercentile(rank: number | null | undefined, cohortSize: number): number | null {
-  if (rank === null || rank === undefined || cohortSize <= 0 || rank <= 0) return null;
-  if (cohortSize === 1) return 100;
-  return round2(clamp100(((cohortSize - rank) / (cohortSize - 1)) * 100));
+export function computePercentile(rank: number | null | undefined, rankedCohortSize: number): number | null {
+  if (rank === null || rank === undefined || rankedCohortSize < 2 || rank <= 0) return null;
+  return round2(clamp100(((rankedCohortSize - rank) / (rankedCohortSize - 1)) * 100));
 }
 
 /**
@@ -371,10 +370,42 @@ export function computeRelativeScore(
 ): RelativeScoreResult {
   const minCov = inputs.minEvaluationCoveragePct ?? DEFAULT_PLACEMENT_POLICY.minEvaluationCoveragePct;
 
-  const completionScore =
-    inputs.eligibleAssignedExperiments > 0
-      ? round2(clamp100((Math.min(inputs.uniqueAcceptedExperiments, inputs.eligibleAssignedExperiments) / inputs.eligibleAssignedExperiments) * 100))
-      : null;
+  const hasEligibleSubjectActivity =
+    inputs.uniqueAcceptedExperiments > 0 ||
+    (inputs.reviewedMarksObtained !== null && inputs.maxEvaluatedMarks !== null && inputs.maxEvaluatedMarks > 0);
+
+  // CRITICAL: A student with NO eligible evaluated submissions in THIS specific laboratory
+  // MUST be UNRANKED (score = null). Global coding frequency from another subject must NEVER
+  // leak into this subject's relative score!
+  if (inputs.eligibleAssignedExperiments === 0 || !hasEligibleSubjectActivity) {
+    return {
+      score: null,
+      completionScore: inputs.eligibleAssignedExperiments > 0 ? 0 : null,
+      marksScore: null,
+      efficiencyScore: null,
+      consistencyScore: null,
+      frequencyScore: inputs.targetCodingDays > 0 && inputs.activeCodingDays > 0
+        ? round2(clamp100((inputs.activeCodingDays / inputs.targetCodingDays) * 100))
+        : null,
+      evaluationCoveragePct: 0,
+      effectiveWeights: {},
+      unavailableComponents: [
+        ...(inputs.eligibleAssignedExperiments === 0 ? ["completion"] : []),
+        "marks",
+        "efficiency",
+        "consistency",
+      ],
+      isProvisional: true,
+    };
+  }
+
+  const completionScore = round2(
+    clamp100(
+      (Math.min(inputs.uniqueAcceptedExperiments, inputs.eligibleAssignedExperiments) /
+        inputs.eligibleAssignedExperiments) *
+        100
+    )
+  );
 
   const marksScore =
     inputs.reviewedMarksObtained !== null &&
@@ -394,10 +425,9 @@ export function computeRelativeScore(
       ? round2(clamp100((inputs.activeCodingDays / inputs.targetCodingDays) * 100))
       : null;
 
-  const evaluationCoveragePct =
-    inputs.eligibleAssignedExperiments > 0
-      ? round2(clamp100((inputs.evaluatedExperimentsCount / inputs.eligibleAssignedExperiments) * 100)) ?? 0
-      : 0;
+  const evaluationCoveragePct = round2(
+    clamp100((inputs.evaluatedExperimentsCount / inputs.eligibleAssignedExperiments) * 100)
+  ) ?? 0;
 
   const parts: Array<{ key: keyof RelativeWeights; val: number | null; w: number }> = [
     { key: "completion", val: completionScore, w: weights.completion },
@@ -482,6 +512,25 @@ export function computeAbsoluteScore(
   const assessmentScore = inputs.assessmentScore !== null ? round2(clamp100(inputs.assessmentScore)) : null;
   const competitiveScore = inputs.competitiveScore !== null ? round2(clamp100(inputs.competitiveScore)) : null;
 
+  const hasAnyEvidence =
+    validLabs.length > 0 ||
+    (practiceScore !== null && practiceScore > 0) ||
+    (assessmentScore !== null && assessmentScore > 0) ||
+    (competitiveScore !== null && competitiveScore > 0);
+
+  if (!hasAnyEvidence) {
+    return {
+      score: null,
+      labScore: null,
+      practiceScore: null,
+      assessmentScore: null,
+      competitiveScore: null,
+      effectiveWeights: {},
+      unavailableComponents: ["laboratory", "practice", "assessment", "competitive"],
+      isProvisional: true,
+    };
+  }
+
   const avail = inputs.cohortAvailable || {};
   const parts: Array<{ key: keyof AbsoluteWeights; val: number | null; w: number; cohortHas: boolean }> = [
     { key: "laboratory", val: labScore, w: weights.laboratory, cohortHas: avail.laboratory !== false },
@@ -490,7 +539,7 @@ export function computeAbsoluteScore(
     { key: "competitive", val: competitiveScore, w: weights.competitive, cohortHas: avail.competitive !== false },
   ];
 
-  // Redistribute weights ONLY for components unavailable cohort-wide (or missing safely without silent 0)
+  // Redistribute weights ONLY for components available with real evidence (never fabricate 0s)
   const active = parts.filter((p) => p.val !== null && p.cohortHas && p.w > 0);
   const unavailableComponents = parts.filter((p) => p.val === null || !p.cohortHas).map((p) => p.key);
   const wSum = active.reduce((s, p) => s + p.w, 0);
@@ -526,6 +575,10 @@ export interface ReadinessInputs {
   independentScore: number | null; // I
   versatilityScore: number | null; // V
   growthScore: number | null; // G (normalized 0..100, e.g. 50 = no change)
+  uniqueSolvedCount?: number;
+  evaluationCoveragePct?: number;
+  minSolvedForReadiness?: number;
+  minEvaluationCoveragePct?: number;
 }
 
 export interface ReadinessResult {
@@ -534,6 +587,7 @@ export interface ReadinessResult {
   contributions: Record<string, number | null>;
   effectiveWeights: Record<string, number>;
   isProvisional: boolean;
+  insufficientReason: string | null;
 }
 
 export function computePlacementReadiness(
@@ -541,6 +595,11 @@ export function computePlacementReadiness(
   weights: ReadinessWeights = DEFAULT_PLACEMENT_POLICY.readinessWeights,
   thresholds: ReadinessThresholds = DEFAULT_PLACEMENT_POLICY.readinessThresholds
 ): ReadinessResult {
+  const minSolved = inputs.minSolvedForReadiness ?? 3;
+  const minCov = inputs.minEvaluationCoveragePct ?? DEFAULT_PLACEMENT_POLICY.minEvaluationCoveragePct;
+  const solvedCount = inputs.uniqueSolvedCount ?? 0;
+  const covPct = inputs.evaluationCoveragePct ?? 0;
+
   const parts: Array<{ key: keyof ReadinessWeights; val: number | null; w: number }> = [
     { key: "absolute", val: inputs.absoluteScore !== null ? clamp100(inputs.absoluteScore) : null, w: weights.absolute },
     { key: "dsa", val: inputs.dsaMasteryScore !== null ? clamp100(inputs.dsaMasteryScore) : null, w: weights.dsa },
@@ -553,15 +612,30 @@ export function computePlacementReadiness(
   const wSum = available.reduce((s, p) => s + p.w, 0);
   const contributions: Record<string, number | null> = {};
   const effectiveWeights: Record<string, number> = {};
+  for (const p of parts) contributions[p.key] = null;
 
-  if (wSum <= 0) {
-    for (const p of parts) contributions[p.key] = null;
+  // Enforce sufficient evidence before assigning any readiness score or training classification!
+  const missingAssessment = inputs.independentScore === null;
+  const notEnoughSolved = inputs.uniqueSolvedCount !== undefined && solvedCount < minSolved;
+  const notEnoughCoverage = inputs.evaluationCoveragePct !== undefined && covPct < minCov;
+
+  if (wSum <= 0 || available.length < 3 || (notEnoughSolved && missingAssessment) || (notEnoughCoverage && notEnoughSolved)) {
+    const reasons: string[] = [];
+    if (inputs.uniqueSolvedCount !== undefined && solvedCount < minSolved) {
+      reasons.push(`only ${solvedCount}/${minSolved} minimum evaluated problems solved`);
+    }
+    if (inputs.evaluationCoveragePct !== undefined && covPct < minCov) {
+      reasons.push(`evaluation coverage ${covPct}% below ${minCov}% threshold`);
+    }
+    if (missingAssessment) reasons.push("no published timed/internal assessment score");
+    if (available.length < 3) reasons.push("fewer than 3 measurable readiness components");
     return {
       score: null,
-      category: "Evaluation Required",
+      category: "Insufficient Data — Placement Readiness Not Assessed",
       contributions,
       effectiveWeights,
       isProvisional: true,
+      insufficientReason: reasons.join("; ") || "Insufficient evaluation evidence",
     };
   }
 
@@ -573,8 +647,6 @@ export function computePlacementReadiness(
       const c = p.val * ew;
       contributions[p.key] = round2(c);
       total += c;
-    } else {
-      contributions[p.key] = null;
     }
   }
 
@@ -590,6 +662,7 @@ export function computePlacementReadiness(
     contributions,
     effectiveWeights,
     isProvisional: available.length < parts.filter((p) => p.w > 0).length,
+    insufficientReason: null,
   };
 }
 

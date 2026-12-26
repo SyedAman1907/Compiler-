@@ -271,7 +271,7 @@ export function PlacementLeaderboardPage() {
       {summary && (
         <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-8 gap-2.5">
           <SummaryCard label="Eligible Students" value={String(summary.totalEligibleStudents)} icon={<Users className="h-3.5 w-3.5" />} />
-          <SummaryCard label="Active Coders" value={String(summary.activeCodingStudents)} accent />
+          <SummaryCard label="Ranked / Active" value={`${summary.rankedAbsoluteStudents ?? summary.activeCodingStudents}`} accent />
           <SummaryCard label="Problems Solved" value={String(summary.totalUniqueProblemsSolved)} />
           <SummaryCard label="Avg Lab Completion" value={fmtVal(summary.avgLabCompletion, "%")} />
           <SummaryCard label="Avg Efficiency" value={fmtVal(summary.avgSolvingEfficiency, "%")} />
@@ -483,8 +483,8 @@ export function PlacementLeaderboardPage() {
                       ) : rows.map((r: any) => (
                         <tr key={r.registrationNumber} className="border-b border-[#2D493B]/10 hover:bg-[#F3EADB]/30 dark:hover:bg-zinc-800/60">
                           <Td className="font-mono font-bold">
-                            {r.absoluteRank ? `#${r.absoluteRank}` : "—"}
-                            {r.isProvisional && <span className="ml-1 text-[9px] text-amber-600" title="Provisional ranking">P</span>}
+                            {r.absoluteRank ? `#${r.absoluteRank}` : <span className="text-[10px] opacity-55">UNRANKED</span>}
+                            {r.absoluteRank && r.isProvisional && <span className="ml-1 text-[9px] text-amber-600" title="Provisional ranking">P</span>}
                           </Td>
                           <Td className="font-mono">{r.registrationNumber}</Td>
                           <Td className="font-semibold">

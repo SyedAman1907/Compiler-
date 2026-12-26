@@ -491,6 +491,7 @@ export interface SubjectMetricRow {
   facultyName: string;
   relativeRank: number | null;
   cohortSize: number;
+  rankedCohortSize: number;
   relativeScore: number | null;
   relativePercentile: number | null;
   completionScore: number | null;
@@ -579,7 +580,24 @@ export interface ComputedStudentRow {
   isProvisional: boolean;
   readinessScore: number | null;
   readinessCategory: string;
+  readinessInsufficientReason: string | null;
   readinessContributions: Record<string, number | null>;
+  absoluteRankedPopulation: number;
+  scoreCalculation: {
+    formula: string;
+    absoluteComponents: Array<{
+      key: string;
+      label: string;
+      value: number | null;
+      configuredWeight: number;
+      effectiveWeight: number | null;
+      contribution: number | null;
+    }>;
+    missingMetrics: string[];
+    policyVersion: number;
+    dataSource: string;
+    lastCalculatedAt: string;
+  };
   // Growth vs previous snapshot
   previousAbsoluteScore: number | null;
   previousAbsoluteRank: number | null;
@@ -654,6 +672,7 @@ interface CohortBundle {
     avgConsistency: number | null;
     studentsRequiringTraining: number;
     insufficientDataStudents: number;
+    rankedAbsoluteStudents: number;
   };
   fastestSolutions: Array<{
     rank: number;
@@ -1397,6 +1416,7 @@ export async function computeCohortBundle(
           facultyName: alloc.faculty ? formatFacultyName(alloc.faculty.title, alloc.faculty.fullName) : "Unassigned",
           relativeRank: null,
           cohortSize: 0,
+          rankedCohortSize: 0,
           relativeScore: rel.score,
           relativePercentile: null,
           completionScore: rel.completionScore,
@@ -1535,34 +1555,24 @@ export async function computeCohortBundle(
       const versatilityScore =
         distinctActiveLangs > 0 ? round2(clamp100((distinctActiveLangs / 3) * 100)) : null;
 
-      const readiness =
-        abs.score === null && allAcceptedKeys.size === 0 && !assess
-          ? {
-              score: null,
-              category: "Evaluation Required" as const,
-              contributions: { absolute: null, dsa: null, independent: null, versatility: null, growth: null },
-              effectiveWeights: {},
-              isProvisional: true,
-            }
-          : allAcceptedKeys.size === 0 && !assess && !cStat && !(bStat && bStat.played > 0)
-          ? {
-              score: null,
-              category: "Evaluation Required" as const,
-              contributions: { absolute: null, dsa: null, independent: null, versatility: null, growth: null },
-              effectiveWeights: {},
-              isProvisional: true,
-            }
-          : computePlacementReadiness(
-              {
-                absoluteScore: abs.score,
-                dsaMasteryScore: dsaMastery,
-                independentScore: assessmentScore,
-                versatilityScore,
-                growthScore: normalizedGrowthForReadiness,
-              },
-              policy.readinessWeights,
-              policy.readinessThresholds
-            );
+      const readiness = computePlacementReadiness(
+        {
+          absoluteScore: abs.score,
+          dsaMasteryScore: dsaMastery,
+          independentScore: assessmentScore,
+          versatilityScore,
+          growthScore: normalizedGrowthForReadiness,
+          uniqueSolvedCount: allAcceptedKeys.size,
+          evaluationCoveragePct:
+            subjectList.length > 0
+              ? round2(subjectList.reduce((a, s) => a + s.evaluationCoveragePct, 0) / subjectList.length) ?? 0
+              : 0,
+          minSolvedForReadiness: 3,
+          minEvaluationCoveragePct: policy.minEvaluationCoveragePct,
+        },
+        policy.readinessWeights,
+        policy.readinessThresholds
+      );
 
       const weakTopics = topicsArray
         .filter((t) => (t.accuracy ?? 100) < 50 && t.attempted > 0)
@@ -1609,6 +1619,30 @@ export async function computeCohortBundle(
       const cp = user?.studentProfile?.codingProfile;
       const candidateEmail = stu.email || user?.email || null;
       const realEmail = !isPlaceholderEmail(candidateEmail, reg) ? candidateEmail : null;
+
+      const calcTs = new Date().toISOString();
+      const absComponentDefs = [
+        { key: "laboratory", label: "Consolidated Labs (L)", value: abs.labScore, configuredWeight: policy.absoluteWeights.laboratory },
+        { key: "practice", label: "Independent Practice (P)", value: abs.practiceScore, configuredWeight: policy.absoluteWeights.practice },
+        { key: "assessment", label: "Timed Assessments (E)", value: abs.assessmentScore, configuredWeight: policy.absoluteWeights.assessment },
+        { key: "competitive", label: "Competitive Coding (K)", value: abs.competitiveScore, configuredWeight: policy.absoluteWeights.competitive },
+      ].map((c) => {
+        const ew = abs.effectiveWeights[c.key] ?? null;
+        return {
+          ...c,
+          effectiveWeight: ew,
+          contribution: c.value !== null && ew !== null ? round2(c.value * (ew / 100)) : null,
+        };
+      });
+
+      const missingMetrics = [
+        ...(subjectList.every((s) => s.marksScore === null) ? ["Faculty-Reviewed Marks"] : []),
+        ...(avgEfficiency === null ? ["Active Solving Time"] : []),
+        ...(avgConsistency === null ? ["Weekly Consistency"] : []),
+        ...(assessmentScore === null ? ["Published Timed Assessments"] : []),
+        ...(competitiveScore === null ? ["Contests / Battles"] : []),
+        ...(growthDelta === null ? ["Historical Weekly Snapshot"] : []),
+      ];
 
       computedRows.push({
         studentMasterId: stu.id,
@@ -1666,7 +1700,17 @@ export async function computeCohortBundle(
         isProvisional: abs.isProvisional,
         readinessScore: readiness.score,
         readinessCategory: readiness.category,
+        readinessInsufficientReason: readiness.insufficientReason,
         readinessContributions: readiness.contributions,
+        absoluteRankedPopulation: 0,
+        scoreCalculation: {
+          formula: "A = 0.60·L + 0.20·P + 0.15·E + 0.05·K (redistributed only over available evidence)",
+          absoluteComponents: absComponentDefs,
+          missingMetrics,
+          policyVersion: policy.version,
+          dataSource: "PostgreSQL (live authoritative records)",
+          lastCalculatedAt: calcTs,
+        },
         previousAbsoluteScore,
         previousAbsoluteRank,
         growthDelta,
@@ -1699,6 +1743,7 @@ export async function computeCohortBundle(
     const absCohortSize = computedRows.filter((r) => r.absoluteScore !== null).length;
     for (const r of computedRows) {
       r.absoluteRank = absRanks.get(r) ?? null;
+      r.absoluteRankedPopulation = absCohortSize;
       r.absolutePercentile = computePercentile(r.absoluteRank, absCohortSize);
       if (r.absoluteRank !== null && r.previousAbsoluteRank !== null) {
         r.rankMovement = r.previousAbsoluteRank - r.absoluteRank;
@@ -1736,6 +1781,7 @@ export async function computeCohortBundle(
       const rankedCount = bucket.filter((s) => s.relativeScore !== null).length;
       for (const sm of bucket) {
         sm.cohortSize = bucket.length;
+        sm.rankedCohortSize = rankedCount;
         sm.relativeRank = rankMap.get(sm) ?? null;
         sm.relativePercentile = computePercentile(sm.relativeRank, rankedCount);
       }
@@ -1764,7 +1810,12 @@ export async function computeCohortBundle(
       avgSolvingEfficiency: effVals.length > 0 ? round2(effVals.reduce((a, b) => a + b, 0) / effVals.length) : null,
       avgConsistency: consVals.length > 0 ? round2(consVals.reduce((a, b) => a + b, 0) / consVals.length) : null,
       studentsRequiringTraining: computedRows.filter((r) => r.readinessCategory === "Additional Training Recommended").length,
-      insufficientDataStudents: computedRows.filter((r) => r.readinessCategory === "Evaluation Required" || r.isProvisional).length,
+      insufficientDataStudents: computedRows.filter(
+        (r) =>
+          r.readinessCategory === "Insufficient Data — Placement Readiness Not Assessed" ||
+          r.isProvisional
+      ).length,
+      rankedAbsoluteStudents: absCohortSize,
     };
 
     const subjectsCatalog = Array.from(subjectSet.entries()).map(([code, name]) => ({ code, name })).sort((a, b) => a.code.localeCompare(b.code));
@@ -2530,7 +2581,28 @@ export async function buildStudentPlacementPdf(regNo: string, viewer: PlacementV
     line("External LeetCode (Display Only)", s.leetcode.linked ? `@${s.leetcode.username} — ${s.leetcode.totalSolved} solved (${s.leetcode.lastSyncStatus})` : "Not Linked");
     doc.moveDown(0.8);
 
-    doc.fillColor("#2D493B").font("Helvetica-Bold").fontSize(11).text("4. Explainable Training Recommendations");
+    doc.fillColor("#2D493B").font("Helvetica-Bold").fontSize(11).text("4. Score Calculation & Transparency");
+    doc.moveDown(0.3);
+    line("Formula", s.scoreCalculation.formula);
+    line("Policy Version / Source", `v${s.scoreCalculation.policyVersion} • ${s.scoreCalculation.dataSource}`);
+    line("Last Calculated", s.scoreCalculation.lastCalculatedAt);
+    line("Evaluation Coverage", `${s.evaluationCoveragePct}%`);
+    line("Ranked Population (Absolute)", `${s.absoluteRankedPopulation} eligible ranked students`);
+    if (s.readinessInsufficientReason) {
+      line("Readiness Note", s.readinessInsufficientReason);
+    }
+    for (const c of s.scoreCalculation.absoluteComponents) {
+      line(
+        `  ${c.label}`,
+        `value=${c.value ?? "N/A"}, cfgW=${c.configuredWeight}%, effW=${c.effectiveWeight ?? "—"}%, contrib=${c.contribution ?? "N/A"}`
+      );
+    }
+    if (s.scoreCalculation.missingMetrics.length > 0) {
+      line("Missing Metrics", s.scoreCalculation.missingMetrics.join(", "));
+    }
+    doc.moveDown(0.8);
+
+    doc.fillColor("#2D493B").font("Helvetica-Bold").fontSize(11).text("5. Explainable Training Recommendations");
     doc.moveDown(0.3);
     if (s.recommendations.length === 0) {
       doc.fillColor("#374151").font("Helvetica").fontSize(9).text("No immediate skill gaps flagged from available evaluation data.");

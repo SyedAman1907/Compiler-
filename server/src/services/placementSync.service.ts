@@ -66,6 +66,17 @@ export function startPlacementSyncWorker() {
       const q = await createQueue(QUEUE_NAME);
       if (!q) return;
       queue = q;
+      // Schedule automatic weekly snapshot (deduplicated by date+policyVersion in DB)
+      await queue.add(
+        "weekly-snapshot",
+        { reason: "scheduled_weekly_snapshot" },
+        {
+          repeat: { every: 7 * 24 * 60 * 60 * 1000 },
+          jobId: "placement-weekly-snapshot-job",
+          removeOnComplete: 5,
+          removeOnFail: 10,
+        }
+      ).catch(() => {});
       worker = new Worker(
         QUEUE_NAME,
         async (job) => {
@@ -73,6 +84,12 @@ export function startPlacementSyncWorker() {
             reason?: string;
             meta?: Record<string, any>;
           };
+          if (job.name === "weekly-snapshot") {
+            const { capturePlacementSnapshot } = require("./placementLeaderboard.service");
+            await capturePlacementSnapshot("WEEKLY").catch((err: any) =>
+              logger.warn("[PlacementSync] Weekly snapshot skipped", { error: String(err) })
+            );
+          }
           await emitUpdated(reason || "background", meta);
           return { ok: true };
         },

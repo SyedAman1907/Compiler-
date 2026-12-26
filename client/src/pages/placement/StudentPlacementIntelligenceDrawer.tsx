@@ -16,6 +16,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Legend,
   Line,
   LineChart,
   ResponsiveContainer,
@@ -45,6 +46,7 @@ export function StudentPlacementIntelligenceDrawer({ registrationNumber, isHod, 
   const [weeklyTarget, setWeeklyTarget] = useState(3);
   const [planNotes, setPlanNotes] = useState("");
   const [downloading, setDownloading] = useState(false);
+  const [showCalc, setShowCalc] = useState(false);
 
   useEffect(() => {
     if (!registrationNumber) return;
@@ -110,12 +112,15 @@ export function StudentPlacementIntelligenceDrawer({ registrationNumber, isHod, 
   const s = data?.student;
   const history: any[] = Array.isArray(data?.history) ? data.history : [];
   const labCompareData = s
-    ? Object.values(s.subjects || {}).map((sm: any) => ({
-        subject: sm.subjectCode,
-        Relative: sm.relativeScore ?? 0,
-        Completion: sm.completionScore ?? 0,
-        Marks: sm.marksScore ?? 0,
-      }))
+    ? Object.values(s.subjects || {})
+        .filter((sm: any) => (sm.assignedExperiments ?? 0) > 0 || (sm.acceptedExperiments ?? 0) > 0)
+        .map((sm: any) => ({
+          subject: sm.subjectCode,
+          Assigned: sm.assignedExperiments ?? 0,
+          Solved: sm.acceptedExperiments ?? 0,
+          Approved: sm.approvedExperiments ?? 0,
+          Pending: sm.pendingReviews ?? 0,
+        }))
     : [];
 
   return (
@@ -205,26 +210,47 @@ export function StudentPlacementIntelligenceDrawer({ registrationNumber, isHod, 
                     )}
                   </div>
                 </div>
-                <div className="text-right">
+                <div className="text-right max-w-[260px]">
                   <div className="text-[10px] uppercase tracking-wider opacity-60 font-semibold">
                     Placement Readiness
                   </div>
                   <div className="font-['Quicksand',sans-serif] text-2xl font-bold text-[#2D493B] dark:text-[#FF7F50]">
-                    {s.readinessScore !== null ? s.readinessScore : "Evaluation Required"}
+                    {s.readinessScore !== null ? s.readinessScore : "Not Assessed"}
                   </div>
-                  <Badge className="mt-1 bg-[#FF7F50] text-white hover:bg-[#FF7F50]/90 text-[10px]">
+                  <Badge className={`mt-1 text-[10px] whitespace-normal text-right ${s.readinessScore !== null ? "bg-[#FF7F50] text-white hover:bg-[#FF7F50]/90" : "bg-zinc-200 dark:bg-zinc-700 text-[#2D493B] dark:text-[#F3EADB] hover:bg-zinc-200"}`}>
                     {s.readinessCategory}
                   </Badge>
+                  {s.readinessInsufficientReason && (
+                    <p className="text-[10px] opacity-65 mt-1">{s.readinessInsufficientReason}</p>
+                  )}
                 </div>
               </div>
 
               {/* Key Ranking Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                <Kpi title="Absolute Rank" value={s.absoluteRank ? `#${s.absoluteRank}` : "Unranked"} sub={fmt(s.absolutePercentile, "% ile", "—")} />
+                <Kpi
+                  title="Absolute Rank"
+                  value={s.absoluteRank ? `#${s.absoluteRank}` : "UNRANKED"}
+                  sub={
+                    s.absolutePercentile !== null
+                      ? `${s.absolutePercentile}% ile (${s.absoluteRankedPopulation ?? 0} ranked)`
+                      : s.absoluteRank
+                      ? `1 ranked (need ≥2 for %ile)`
+                      : "No evaluated activity"
+                  }
+                />
                 <Kpi title="Absolute Score" value={fmt(s.absoluteScore, "", "N/A")} sub={s.isProvisional ? "Provisional" : "Evaluated"} />
-                <Kpi title="ML Relative" value={s.ml?.relativeRank ? `${s.ml.relativeRank}/${s.ml.cohortSize}` : "—"} sub={`Score: ${fmt(s.ml?.relativeScore, "", "N/A")}`} />
-                <Kpi title="CNS Relative" value={s.cns?.relativeRank ? `${s.cns.relativeRank}/${s.cns.cohortSize}` : "—"} sub={`Score: ${fmt(s.cns?.relativeScore, "", "N/A")}`} />
-                <Kpi title="Consistency / Speed" value={s.consistencyRank ? `#${s.consistencyRank}` : "—"} sub={`Speed: ${s.efficiencyRank ? `#${s.efficiencyRank}` : "—"}`} />
+                <Kpi
+                  title="ML Relative"
+                  value={s.ml?.relativeRank ? `${s.ml.relativeRank}/${s.ml.cohortSize}` : "UNRANKED"}
+                  sub={s.ml?.relativeScore !== null && s.ml?.relativeScore !== undefined ? `Score: ${s.ml.relativeScore} (${s.ml.rankedCohortSize ?? 0} ranked)` : "No evaluated ML activity"}
+                />
+                <Kpi
+                  title="CNS Relative"
+                  value={s.cns?.relativeRank ? `${s.cns.relativeRank}/${s.cns.cohortSize}` : "UNRANKED"}
+                  sub={s.cns?.relativeScore !== null && s.cns?.relativeScore !== undefined ? `Score: ${s.cns.relativeScore} (${s.cns.rankedCohortSize ?? 0} ranked)` : "No evaluated CNS activity"}
+                />
+                <Kpi title="Consistency / Speed" value={s.consistencyRank ? `#${s.consistencyRank}` : "UNRANKED"} sub={`Speed: ${s.efficiencyRank ? `#${s.efficiencyRank}` : "N/A"}`} />
               </div>
 
               {/* Coding & External LeetCode */}
@@ -280,17 +306,21 @@ export function StudentPlacementIntelligenceDrawer({ registrationNumber, isHod, 
                     <FlaskConical className="h-3.5 w-3.5 text-[#FF7F50]" /> Laboratory Comparison
                   </h4>
                   {labCompareData.length === 0 ? (
-                    <p className="text-xs opacity-60 py-10 text-center">No laboratory allocations yet.</p>
+                    <p className="text-xs opacity-60 py-10 text-center">
+                      No published laboratory experiments or evaluated submissions yet. Missing data is not drawn as zero.
+                    </p>
                   ) : (
-                    <ResponsiveContainer width="100%" height={190}>
+                    <ResponsiveContainer width="100%" height={200}>
                       <BarChart data={labCompareData}>
                         <CartesianGrid strokeDasharray="3 3" opacity={0.25} />
                         <XAxis dataKey="subject" tick={{ fontSize: 11 }} />
-                        <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
+                        <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
                         <Tooltip />
-                        <Bar dataKey="Relative" fill="#2D493B" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="Completion" fill="#FF7F50" radius={[4, 4, 0, 0]} />
-                        <Bar dataKey="Marks" fill="#8B6F4E" radius={[4, 4, 0, 0]} />
+                        <Legend wrapperStyle={{ fontSize: 10 }} />
+                        <Bar dataKey="Assigned" fill="#8B6F4E" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="Solved" fill="#2D493B" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="Approved" fill="#087F5B" radius={[4, 4, 0, 0]} />
+                        <Bar dataKey="Pending" fill="#FF7F50" radius={[4, 4, 0, 0]} />
                       </BarChart>
                     </ResponsiveContainer>
                   )}
@@ -321,9 +351,14 @@ export function StudentPlacementIntelligenceDrawer({ registrationNumber, isHod, 
 
               {/* Readiness Parameter Contributions */}
               <div className="rounded-xl border border-[#2D493B]/15 bg-white dark:bg-zinc-900 p-4 space-y-2">
-                <h4 className="font-['Quicksand',sans-serif] text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
-                  <Target className="h-3.5 w-3.5 text-[#FF7F50]" /> Placement Readiness Breakdown
-                </h4>
+                <div className="flex items-center justify-between">
+                  <h4 className="font-['Quicksand',sans-serif] text-xs font-bold uppercase tracking-wider flex items-center gap-1.5">
+                    <Target className="h-3.5 w-3.5 text-[#FF7F50]" /> Placement Readiness &amp; Score Transparency
+                  </h4>
+                  <Button size="sm" variant="outline" onClick={() => setShowCalc((v) => !v)} className="h-7 text-[11px]">
+                    {showCalc ? "Hide Score Calculation" : "View Score Calculation"}
+                  </Button>
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                   {Object.entries(s.readinessContributions || {}).map(([k, v]) => (
                     <div key={k} className="rounded-lg bg-[#F3EADB]/50 dark:bg-zinc-800 p-2 text-center">
@@ -332,6 +367,47 @@ export function StudentPlacementIntelligenceDrawer({ registrationNumber, isHod, 
                     </div>
                   ))}
                 </div>
+                {showCalc && s.scoreCalculation && (
+                  <div className="rounded-lg border border-[#2D493B]/15 bg-[#FAF7F2] dark:bg-zinc-800/70 p-3 space-y-2 text-[11px]">
+                    <div className="font-mono font-semibold">{s.scoreCalculation.formula}</div>
+                    <div className="grid grid-cols-2 gap-1 opacity-80">
+                      <div>Data source: <strong>{s.scoreCalculation.dataSource}</strong></div>
+                      <div>Policy version: <strong>v{s.scoreCalculation.policyVersion}</strong></div>
+                      <div>Ranked population: <strong>{s.absoluteRankedPopulation ?? 0}</strong></div>
+                      <div>Evaluation coverage: <strong>{s.evaluationCoveragePct}%</strong></div>
+                      <div className="col-span-2">Last calculated: <strong>{new Date(s.scoreCalculation.lastCalculatedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST</strong></div>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-[11px] font-mono">
+                        <thead>
+                          <tr className="border-b border-[#2D493B]/15 text-left opacity-70">
+                            <th className="py-1 pr-2">Metric</th>
+                            <th className="py-1 px-2 text-right">Value</th>
+                            <th className="py-1 px-2 text-right">Cfg W%</th>
+                            <th className="py-1 px-2 text-right">Eff W%</th>
+                            <th className="py-1 pl-2 text-right">Contribution</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(s.scoreCalculation.absoluteComponents || []).map((c: any) => (
+                            <tr key={c.key} className="border-b border-[#2D493B]/10 last:border-0">
+                              <td className="py-1 pr-2">{c.label}</td>
+                              <td className="py-1 px-2 text-right">{c.value ?? "N/A"}</td>
+                              <td className="py-1 px-2 text-right">{c.configuredWeight}%</td>
+                              <td className="py-1 px-2 text-right">{c.effectiveWeight !== null ? `${c.effectiveWeight}%` : "—"}</td>
+                              <td className="py-1 pl-2 text-right font-bold">{c.contribution ?? "N/A"}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {s.scoreCalculation.missingMetrics?.length > 0 && (
+                      <div className="text-amber-800 dark:text-amber-300">
+                        Missing metrics: {s.scoreCalculation.missingMetrics.join(", ")}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <p className="text-[10px] opacity-60">
                   Category recommendations are training guidance only, never placement rejections.
                 </p>
