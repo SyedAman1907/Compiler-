@@ -131,7 +131,7 @@ function mapExecStateLabel(status?: string): string {
 }
 
 export function CompilerWorkspacePage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const problemId = searchParams.get("problemId");
@@ -140,6 +140,8 @@ export function CompilerWorkspacePage() {
   const themeMode: "light" | "dark" = theme === "dark" ? "dark" : "light";
 
   const [navDrawerOpen, setNavDrawerOpen] = useState(false);
+  const [labProgramsOpen, setLabProgramsOpen] = useState(true);
+  const [isSwitchingProgram, setIsSwitchingProgram] = useState(false);
   const [pendingNavHref, setPendingNavHref] = useState<string | null>(null);
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -278,12 +280,49 @@ export function CompilerWorkspacePage() {
     retry: 1,
   });
 
-  const { data: problem } = useQuery({
+  const { data: problem, error: problemError } = useQuery({
     queryKey: ["problem-detail", problemId],
     queryFn: async () => (await api.get(`/problems/${problemId}`)).data?.data,
     enabled: Boolean(problemId),
-    retry: 1,
+    retry: (failureCount, err: any) => err?.response?.status !== 403 && failureCount < 1,
   });
+
+  const { data: labSequence, error: labSeqError, refetch: refetchLabSequence } = useQuery({
+    queryKey: ["lab-sequence", subjectParam, problemId],
+    queryFn: async () => {
+      const p = new URLSearchParams();
+      if (subjectParam) p.set("subjectCode", subjectParam);
+      if (problemId) p.set("problemId", problemId);
+      return (await api.get(`/portal/student/lab-sequence?${p.toString()}`)).data?.data;
+    },
+    enabled: isLabModeParam || Boolean(subjectParam) || Boolean(problemId),
+    retry: (failureCount, err: any) => err?.response?.status !== 403 && failureCount < 1,
+    staleTime: 10000,
+  });
+
+  const isUnauthorizedLabAccess =
+    (problemError as any)?.response?.status === 403 ||
+    (labSeqError as any)?.response?.status === 403;
+
+  // Prefetch next authorized program's public metadata (no hidden test cases / reference solutions!)
+  const nextLabProgram = labSequence?.nextProgram || null;
+  const prevLabProgram = labSequence?.previousProgram || null;
+  const labProgramsList: any[] = Array.isArray(labSequence?.programs) ? labSequence.programs : [];
+  const labProgress = labSequence?.progress || null;
+  const isFinalLabProgram =
+    Boolean(labSequence?.allocated) &&
+    labProgramsList.length > 0 &&
+    labSequence?.currentIndex === labProgramsList.length - 1;
+
+  useEffect(() => {
+    if (nextLabProgram?.id && !isUnauthorizedLabAccess) {
+      void queryClient.prefetchQuery({
+        queryKey: ["problem-detail", nextLabProgram.id],
+        queryFn: async () => (await api.get(`/problems/${nextLabProgram.id}`)).data?.data,
+        staleTime: 60000,
+      });
+    }
+  }, [nextLabProgram?.id, isUnauthorizedLabAccess, queryClient]);
 
   const mode: "PRACTICE" | "LAB" | "CONTEST" = policy?.mode === "CONTEST" ? "CONTEST" : policy?.mode === "LAB" || isLabModeParam ? "LAB" : "PRACTICE";
   const isRestricted = mode === "LAB" || mode === "CONTEST";
@@ -318,6 +357,15 @@ export function CompilerWorkspacePage() {
     isExecuting: running || submitting,
     requireFullscreenViolation: Boolean(policy?.antiCheatingEnabled),
     isCompleted: isAuthorizedExit,
+    suppressBlur:
+      navDrawerOpen ||
+      settingsOpen ||
+      aiOpen ||
+      batchInputModalOpen ||
+      Boolean(pendingNavHref) ||
+      logoutConfirmOpen ||
+      fullscreenModal.open ||
+      isSwitchingProgram,
   });
 
   useEffect(() => {
@@ -342,12 +390,85 @@ export function CompilerWorkspacePage() {
     } catch {}
   }, [language, fontSize, wordWrap, leftWidthPct, leftCollapsed, consoleHeightPx, consoleCollapsed, activeTab]);
 
+  // Seamless in-place program switching (preserves fullscreen, Monaco instance & violation counters!)
+  const switchToLabProgram = useCallback(
+    async (targetId: string, targetSubject?: string) => {
+      if (!targetId || targetId === problemId) {
+        setNavDrawerOpen(false);
+        return;
+      }
+      if (submitting) {
+        toast.info("Please wait for your current submission to finish saving.");
+        return;
+      }
+      setIsSwitchingProgram(true);
+      try {
+        // 1. Autosave current source code immediately
+        if (autosaveTimerRef.current) {
+          window.clearTimeout(autosaveTimerRef.current);
+          autosaveTimerRef.current = null;
+        }
+        localStorage.setItem(getStorageKey(language), code);
+        if (problemId && code.trim().length > 0) {
+          api
+            .post(`/drafts/${problemId}`, { language: toBackendLanguage(language), code })
+            .catch(() => {});
+        }
+        // 2. Stop any running execution session safely
+        if (interactiveIdRef.current) {
+          const sid = interactiveIdRef.current;
+          interactiveIdRef.current = null;
+          if (pollTimerRef.current) {
+            window.clearTimeout(pollTimerRef.current);
+            pollTimerRef.current = null;
+          }
+          pollingActiveRef.current = false;
+          socketCleanupRef.current?.();
+          socketCleanupRef.current = null;
+          runInFlightRef.current = false;
+          setRunning(false);
+          void api.post(`/compiler/interactive/${sid}/stop`).catch(() => {});
+        }
+        // 3. Switch params in-place (never reloads page, never exits fullscreen!)
+        const nextSubject = (targetSubject || subjectParam || labSequence?.subjectCode || "").toUpperCase();
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.set("problemId", targetId);
+        nextParams.set("labMode", "1");
+        if (nextSubject) nextParams.set("subject", nextSubject);
+        setNavDrawerOpen(false);
+        setConsoleText("");
+        setExecResult(null);
+        setExecError(null);
+        setExecState("Ready");
+        setSearchParams(nextParams, { replace: false });
+      } finally {
+        window.setTimeout(() => setIsSwitchingProgram(false), 300);
+      }
+    },
+    [
+      problemId,
+      submitting,
+      language,
+      code,
+      getStorageKey,
+      subjectParam,
+      labSequence?.subjectCode,
+      searchParams,
+      setSearchParams,
+    ]
+  );
+
   // Code load & debounced autosave (scoped by student + workspace + problem + language)
   const storageKey = getStorageKey(language);
   useEffect(() => {
     if (autosaveTimerRef.current) window.clearTimeout(autosaveTimerRef.current);
     const saved = localStorage.getItem(storageKey);
-    setCode(saved !== null ? saved : getStarterCodeForContext(problem, language, Boolean(problemId)));
+    if (saved !== null) {
+      setCode(saved);
+    } else {
+      // Unattempted program: empty editor or essential non-solution scaffold (never carry previous program's code!)
+      setCode(getStarterCodeForContext(problem, language, Boolean(problemId)));
+    }
   }, [storageKey, language, problem?.id, problemId]);
 
   useEffect(() => {
@@ -861,6 +982,14 @@ export function CompilerWorkspacePage() {
         }
         setExecResult(finalSub);
         setExecState(mapExecStateLabel(finalSub?.status));
+        // Refresh progress, lab records, faculty reviews & placement caches immediately
+        void Promise.all([
+          refetchLabSequence(),
+          queryClient.invalidateQueries({ queryKey: ["lab-sequence"] }),
+          queryClient.invalidateQueries({ queryKey: ["student-lab-records"] }),
+          queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
+          queryClient.invalidateQueries({ queryKey: ["placement-leaderboard"] }),
+        ]);
         if (finalSub?.status === "ACCEPTED") {
           toast.success(
             `Accepted! Obtained ${finalSub.obtainedMarks ?? finalSub.score ?? 0}/${
@@ -1040,6 +1169,59 @@ export function CompilerWorkspacePage() {
             {mode}
           </span>
 
+          {labSequence?.allocated && labProgramsList.length > 0 && labProgress && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={!prevLabProgram || submitting}
+                onClick={() => prevLabProgram && void switchToLabProgram(prevLabProgram.id)}
+                className="inline-flex items-center gap-0.5 rounded border px-2 py-1 text-[11px] font-medium hover:border-[#FF7F50] disabled:opacity-40"
+                style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+                title={prevLabProgram ? `Previous: ${prevLabProgram.title}` : "First program"}
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Prev</span>
+              </button>
+              <span
+                className="inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[11px] font-semibold"
+                style={{ borderColor: "#2D493B", backgroundColor: palette.editorBg }}
+              >
+                <span className="text-[#2D493B] dark:text-[#F3EADB]">
+                  {labSequence.subjectCode} • Program {labSequence.currentNumber || 1} of {labProgress.totalPrograms}
+                </span>
+                <span className="hidden md:inline font-normal" style={{ color: palette.muted }}>
+                  | Submitted: {labProgress.submittedCount}/{labProgress.totalPrograms} | Approved: {labProgress.facultyApprovedCount}
+                </span>
+              </span>
+              {isFinalLabProgram ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    localStorage.setItem(getStorageKey(language), code);
+                    setIsAuthorizedExit(true);
+                    exitFullscreen();
+                    navigate("/student/labs");
+                  }}
+                  className="inline-flex items-center gap-1 rounded bg-[#2D493B] px-2.5 py-1 text-[11px] font-semibold text-[#F3EADB] hover:opacity-90"
+                >
+                  View Progress
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!nextLabProgram || submitting || Boolean(labSequence?.requireApprovalToAdvance)}
+                  onClick={() => nextLabProgram && void switchToLabProgram(nextLabProgram.id)}
+                  className="inline-flex items-center gap-0.5 rounded border px-2 py-1 text-[11px] font-medium hover:border-[#FF7F50] disabled:opacity-40"
+                  style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+                  title={nextLabProgram ? `Next: ${nextLabProgram.title}` : "Final program"}
+                >
+                  <span className="hidden sm:inline">Next</span>
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
           {(isRestricted || isPracticeMonitored || violationCount > 0) && (
             <span
               className="rounded border px-2 py-1 text-[11px] font-semibold"
@@ -1099,7 +1281,7 @@ export function CompilerWorkspacePage() {
           <button
             type="button"
             onClick={() => void handleRun()}
-            disabled={!compilerStatus.canExecute || !isBrowserFullscreen || running || submitting || isSuspended || leaseConflict || violationCount >= maxViolations}
+            disabled={!compilerStatus.canExecute || !isBrowserFullscreen || isUnauthorizedLabAccess || running || submitting || isSuspended || leaseConflict || violationCount >= maxViolations}
             className="inline-flex items-center gap-1 rounded bg-[#FF6D24] px-3 py-1 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
             title="Run Interactive Console (Ctrl+Enter)"
           >
@@ -1135,7 +1317,7 @@ export function CompilerWorkspacePage() {
             <button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={!compilerStatus.canExecute || !isBrowserFullscreen || running || submitting || isSuspended || leaseConflict || violationCount >= maxViolations}
+              disabled={!compilerStatus.canExecute || !isBrowserFullscreen || isUnauthorizedLabAccess || running || submitting || isSuspended || leaseConflict || violationCount >= maxViolations}
               className="inline-flex items-center gap-1 rounded px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
               style={{ backgroundColor: palette.success }}
             >
@@ -1230,15 +1412,62 @@ export function CompilerWorkspacePage() {
                 backgroundColor: palette.editorBg,
               }}
             >
-              {problem ? (
+              {isUnauthorizedLabAccess ? (
+                <div className="rounded-lg border border-red-300 bg-red-50/70 p-4 space-y-2 text-red-800">
+                  <h2 className="text-sm font-bold">Access Denied</h2>
+                  <p>
+                    You are not allocated to this laboratory subject. Ask your assigned faculty to confirm your laboratory mapping first.
+                  </p>
+                  <Link to="/student/labs" className="inline-block font-semibold text-[#2D493B] underline">
+                    Return to My Laboratories →
+                  </Link>
+                </div>
+              ) : problem ? (
                 <div className="space-y-3">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-start justify-between gap-2">
                     <h2 className="text-sm font-bold">{problem.title}</h2>
                     <StatusBadge label={problem.difficulty || "MEDIUM"} variant="accent" />
+                  </div>
+                  <div className="flex flex-wrap gap-2 text-[11px]" style={{ color: palette.muted }}>
+                    <span>Marks: <strong style={{ color: palette.text }}>{problem.maxMarks ?? problem.marks ?? 10}</strong></span>
+                    {labSequence?.allocated && labSequence?.facultyName && (
+                      <span>Faculty: <strong style={{ color: palette.text }}>{labSequence.facultyName}</strong></span>
+                    )}
                   </div>
                   <p className="whitespace-pre-wrap leading-relaxed" style={{ color: palette.muted }}>
                     {problem.description}
                   </p>
+                  {problem.inputFormat && (
+                    <div>
+                      <p className="font-semibold mb-0.5">Input Format</p>
+                      <p className="whitespace-pre-wrap" style={{ color: palette.muted }}>{problem.inputFormat}</p>
+                    </div>
+                  )}
+                  {problem.outputFormat && (
+                    <div>
+                      <p className="font-semibold mb-0.5">Output Format</p>
+                      <p className="whitespace-pre-wrap" style={{ color: palette.muted }}>{problem.outputFormat}</p>
+                    </div>
+                  )}
+                  {problem.constraints && (
+                    <div>
+                      <p className="font-semibold mb-0.5">Constraints</p>
+                      <p className="whitespace-pre-wrap font-mono text-[11px]" style={{ color: palette.muted }}>{problem.constraints}</p>
+                    </div>
+                  )}
+                  {Array.isArray(problem.testCases) && problem.testCases.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="font-semibold">Public Sample Test Cases</p>
+                      {problem.testCases.map((tc: any, idx: number) => (
+                        <div key={tc.id || idx} className="rounded border p-2 font-mono text-[11px] space-y-1" style={{ borderColor: palette.border, backgroundColor: palette.surface }}>
+                          <div><span className="font-sans font-semibold">Input:</span> {tc.input || "(none)"}</div>
+                          {tc.expectedOutput !== undefined && (
+                            <div><span className="font-sans font-semibold">Expected Output:</span> {tc.expectedOutput}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="space-y-3">
@@ -1602,8 +1831,61 @@ export function CompilerWorkspacePage() {
                               {execResult.obtainedMarks ?? execResult.score ?? 0} /{" "}
                               {execResult.maxMarks ?? problem?.maxMarks ?? problem?.marks ?? 100}
                             </div>
+                            <div>
+                              <span className="font-semibold">Faculty Review: </span>
+                              <span style={{ color: execResult.facultyReviewStatus === "APPROVED" ? palette.success : execResult.facultyReviewStatus === "REJECTED" ? palette.error : palette.accent }}>
+                                {execResult.facultyReviewStatus === "APPROVED"
+                                  ? "Approved"
+                                  : execResult.facultyReviewStatus === "REJECTED"
+                                  ? "Rejected"
+                                  : "Pending Faculty Review"}
+                              </span>
+                            </div>
                           </>
                         )}
+                      </div>
+                    )}
+                    {execResult && execResult.status && execResult.status !== "QUEUED" && execResult.status !== "PROCESSING" && labSequence?.allocated && (
+                      <div
+                        className="rounded border p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        style={{ borderColor: "#2D493B", backgroundColor: palette.surface }}
+                      >
+                        {isFinalLabProgram ? (
+                          <>
+                            <span className="font-semibold text-[#2D493B] dark:text-[#F3EADB]">
+                              Final program completed ({labProgress?.submittedCount ?? 0}/{labProgress?.totalPrograms ?? 0} submitted • {labProgress?.facultyApprovedCount ?? 0} approved)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                localStorage.setItem(getStorageKey(language), code);
+                                setIsAuthorizedExit(true);
+                                exitFullscreen();
+                                navigate("/student/labs");
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded bg-[#2D493B] px-3 py-1.5 text-xs font-semibold text-[#F3EADB] hover:opacity-90"
+                            >
+                              View Laboratory Progress →
+                            </button>
+                          </>
+                        ) : nextLabProgram ? (
+                          <>
+                            <div>
+                              <span className="text-[11px] uppercase tracking-wider font-semibold" style={{ color: palette.muted }}>
+                                Next Assigned Program
+                              </span>
+                              <p className="font-bold">{nextLabProgram.title}</p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={Boolean(labSequence?.requireApprovalToAdvance)}
+                              onClick={() => void switchToLabProgram(nextLabProgram.id)}
+                              className="inline-flex items-center gap-1.5 rounded bg-[#FF7F50] px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                              Next Program <ChevronRight className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        ) : null}
                       </div>
                     )}
                     {Array.isArray(execResult?.testResults) && execResult.testResults.length > 0 ? (
@@ -1754,7 +2036,61 @@ export function CompilerWorkspacePage() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto space-y-1 text-xs">
+            <div className="flex-1 overflow-y-auto space-y-2 text-xs">
+              {labSequence?.allocated && labProgramsList.length > 0 && (
+                <div className="rounded-lg bg-white/10 p-2 space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setLabProgramsOpen((o) => !o)}
+                    className="flex w-full items-center justify-between text-left font-bold text-[#F3EADB]"
+                  >
+                    <span>Current Laboratory Programs ({labSequence.subjectCode})</span>
+                    {labProgramsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </button>
+                  {labProgress && (
+                    <p className="text-[10px] text-white/75">
+                      Submitted: {labProgress.submittedCount}/{labProgress.totalPrograms} • Approved: {labProgress.facultyApprovedCount}
+                    </p>
+                  )}
+                  {labProgramsOpen && (
+                    <div className="space-y-1 max-h-56 overflow-y-auto pr-0.5">
+                      {labProgramsList.map((lp: any) => {
+                        const isActive = lp.id === problemId;
+                        const statusLabel =
+                          lp.status === "APPROVED"
+                            ? "Approved"
+                            : lp.status === "REJECTED"
+                            ? "Rejected"
+                            : lp.status === "PENDING_FACULTY_REVIEW"
+                            ? "Pending Faculty Review"
+                            : lp.status === "SUBMITTED"
+                            ? "Submitted"
+                            : lp.status === "IN_PROGRESS"
+                            ? "In Progress"
+                            : "Not Attempted";
+                        return (
+                          <button
+                            key={lp.id}
+                            type="button"
+                            onClick={() => void switchToLabProgram(lp.id, labSequence.subjectCode)}
+                            className={`w-full text-left rounded-md px-2 py-1.5 transition-colors border ${
+                              isActive
+                                ? "bg-[#FF7F50] border-[#FF7F50] text-white font-semibold"
+                                : "bg-white/5 border-white/10 text-white/90 hover:bg-white/15"
+                            }`}
+                          >
+                            <div className="truncate text-[11px]">{lp.experimentNumber}. {lp.title}</div>
+                            <div className={`text-[10px] ${isActive ? "text-white/90" : "text-white/65"}`}>
+                              {statusLabel}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+              <div className="space-y-1">
               {[
                 { label: "Dashboard", href: "/student/dashboard" },
                 { label: "My Laboratories", href: "/student/labs" },
@@ -1784,6 +2120,7 @@ export function CompilerWorkspacePage() {
                   {item.label}
                 </button>
               ))}
+              </div>
             </div>
           </div>
         </div>

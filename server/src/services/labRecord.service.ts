@@ -452,6 +452,8 @@ export interface AssignedExperiment {
   difficulty: string;
   maxMarks: number;
   sampleInput: string | null;
+  sampleOutput?: string | null;
+  supportedLanguages?: string[];
 }
 
 export async function getAssignedExperimentsForSubject(
@@ -521,6 +523,8 @@ export async function getAssignedExperimentsForSubject(
       difficulty: q.difficulty,
       maxMarks: Number(q.maxMarks ?? q.marks ?? 10),
       sampleInput: q.testCases?.[0]?.input ?? null,
+      sampleOutput: q.testCases?.[0]?.expectedOutput ?? null,
+      supportedLanguages: q.supportedLanguages || ["C", "CPP", "JAVA", "PYTHON", "JAVASCRIPT"],
     });
   }
 
@@ -542,6 +546,7 @@ export async function getAssignedExperimentsForSubject(
       difficulty: p.difficulty,
       maxMarks: Number(p.marks ?? 10),
       sampleInput: p.testCases?.[0]?.input ?? null,
+      sampleOutput: p.testCases?.[0]?.expectedOutput ?? null,
     });
   }
 

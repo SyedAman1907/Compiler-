@@ -102,9 +102,42 @@ router.get("/student/activity-heatmap", authorize("STUDENT"), studentActivityHea
 router.get("/student/ml-rote-question", authorize("STUDENT"), getMlRoteQuestionHandler);
 router.get("/student/lab-programs", authorize("STUDENT"), async (req: any, res, next) => {
   try {
-    const subjectCode = (req.query.subjectCode as string) || undefined;
-    // Student view: hide hidden test cases and expected outputs.
+    const { prisma } = require("../lib/prisma");
+    const subjectCode = req.query.subjectCode ? String(req.query.subjectCode).trim().toUpperCase() : undefined;
+    // Strictly check confirmed active LabAllocation before returning lab programs!
+    const user = await prisma.user.findUnique({
+      where: { id: req.user!.id },
+      select: { registrationNumber: true },
+    });
+    if (!user?.registrationNumber) {
+      res.json({ success: true, data: [] });
+      return;
+    }
+    const master = await prisma.studentMaster.findUnique({
+      where: { registrationNumber: user.registrationNumber },
+      include: { allocations: { where: { isActive: true }, select: { subjectCode: true } } },
+    });
+    const allowedCodes = new Set((master?.allocations || []).map((a: any) => a.subjectCode.toUpperCase()));
+    if (allowedCodes.size === 0 || (subjectCode && !allowedCodes.has(subjectCode))) {
+      res.json({ success: true, data: [] });
+      return;
+    }
     const data = await listLabPrograms({ subjectCode, includeDrafts: false, studentView: true });
+    const filtered = Array.isArray(data)
+      ? data.filter((p: any) => allowedCodes.has(String(p.subjectCode || "").toUpperCase()))
+      : [];
+    res.json({ success: true, data: filtered });
+  } catch (err) {
+    next(err);
+  }
+});
+router.get("/student/lab-sequence", authorize("STUDENT"), async (req: any, res, next) => {
+  try {
+    const { getStudentLabSequence } = require("../services/labSequence.service");
+    const data = await getStudentLabSequence(req.user!.id, {
+      subjectCode: req.query.subjectCode ? String(req.query.subjectCode) : undefined,
+      problemId: req.query.problemId ? String(req.query.problemId) : undefined,
+    });
     res.json({ success: true, data });
   } catch (err) {
     next(err);

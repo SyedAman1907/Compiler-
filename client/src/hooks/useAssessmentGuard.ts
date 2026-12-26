@@ -41,6 +41,7 @@ interface UseAssessmentGuardOptions {
   isExecuting?: boolean;
   requireFullscreenViolation?: boolean;
   isCompleted?: boolean;
+  suppressBlur?: boolean;
 }
 
 const PENDING_VIOLATIONS_KEY = "rgmcse_pending_violations_v1";
@@ -100,6 +101,7 @@ export function useAssessmentGuard({
   isExecuting = false,
   requireFullscreenViolation = false,
   isCompleted = false,
+  suppressBlur = false,
 }: UseAssessmentGuardOptions) {
   const { user, token } = useAuthStore();
   const [violationCount, setViolationCount] = useState(0);
@@ -116,6 +118,7 @@ export function useAssessmentGuard({
   const probRef = useRef(problemId);
   const execRef = useRef(isExecuting);
   const completedRef = useRef(isCompleted);
+  const suppressBlurRef = useRef(suppressBlur);
   const tokenRef = useRef(token);
   const policyRef = useRef(policy);
   const isSuspendedRef = useRef(isSuspended);
@@ -126,6 +129,7 @@ export function useAssessmentGuard({
   probRef.current = problemId;
   execRef.current = isExecuting;
   completedRef.current = isCompleted;
+  suppressBlurRef.current = suppressBlur;
   tokenRef.current = token;
   policyRef.current = policy;
   isSuspendedRef.current = isSuspended;
@@ -373,12 +377,15 @@ export function useAssessmentGuard({
     };
 
     const onWindowBlur = () => {
-      if (completedRef.current) return;
+      if (completedRef.current || suppressBlurRef.current) return;
       window.setTimeout(() => {
-        if (!document.hasFocus() && !completedRef.current) {
+        if (completedRef.current || suppressBlurRef.current) return;
+        // Ignore transient internal focus shifts (e.g., navigation drawer, selects, Monaco portals).
+        // Genuine tab switches are always caught immediately by visibilitychange.
+        if (!document.hasFocus() && document.visibilityState === "hidden") {
           triggerFocusIncident("WINDOW_FOCUS_LOST", "External window focus loss detected");
         }
-      }, 150);
+      }, 250);
     };
 
     const onFullscreenChange = () => {

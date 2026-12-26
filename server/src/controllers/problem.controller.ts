@@ -77,6 +77,32 @@ export async function getProblemForStudent(req: Request, res: Response, next: Ne
       if (!q || (!q.isPublished && !isStaff)) {
         throw new ApiError("Question not found", 404);
       }
+      if (!isStaff && authReq.user?.role === "STUDENT" && q.subject?.code) {
+        const u = await prisma.user.findUnique({
+          where: { id: authReq.user.id },
+          select: { registrationNumber: true },
+        });
+        const master = u?.registrationNumber
+          ? await prisma.studentMaster.findUnique({
+              where: { registrationNumber: u.registrationNumber },
+              select: {
+                allocations: {
+                  where: {
+                    isActive: true,
+                    subjectCode: { equals: q.subject.code, mode: "insensitive" },
+                  },
+                  select: { id: true },
+                },
+              },
+            })
+          : null;
+        if (!master || master.allocations.length === 0) {
+          throw new ApiError(
+            `Access denied: You are not allocated to ${q.subject.code.toUpperCase()} laboratory.`,
+            403
+          );
+        }
+      }
       const publicTestCases = q.testCases.map((tc) => ({
         id: tc.id,
         input: tc.input ?? "",
