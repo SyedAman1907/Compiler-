@@ -257,6 +257,9 @@ const HodAcademicIntelligencePage = lazyWithRetry(() =>
 const MarksManagementPage = lazyWithRetry(() =>
   import("@/pages/admin/MarksManagementPage").then((m) => ({ default: m.MarksManagementPage }))
 );
+const PlacementLeaderboardPage = lazyWithRetry(() =>
+  import("@/pages/placement/PlacementLeaderboardPage").then((m) => ({ default: m.PlacementLeaderboardPage }))
+);
 const InternalMarksPage = lazyWithRetry(() =>
   import("@/pages/faculty/InternalMarksPage").then((m) => ({ default: m.InternalMarksPage }))
 );
@@ -340,6 +343,7 @@ const router = createBrowserRouter([
               { path: "/student/contribute-question", element: <ContributeQuestionPage /> },
               { path: "/student/contributions", element: <MyContributionsPage /> },
               { path: "/student/leaderboard", element: <UnifiedLeaderboardPage defaultTab="overall" /> },
+              { path: "/student/placement-leaderboard", element: <PlacementLeaderboardPage /> },
               { path: "/student/leetcode-leaderboard", element: <UnifiedLeaderboardPage defaultTab="leetcode" /> },
               { path: "/student/attendance", element: <StudentAttendancePage /> },
               { path: "/student/performance", element: <StudentPerformancePage /> },
@@ -369,6 +373,7 @@ const router = createBrowserRouter([
               { path: "/faculty/violations", element: <FacultyViolations /> },
               { path: "/faculty/feedback", element: <FacultyFeedback /> },
               { path: "/faculty/leaderboard", element: <UnifiedLeaderboardPage defaultTab="overall" /> },
+              { path: "/faculty/placement-leaderboard", element: <PlacementLeaderboardPage /> },
               { path: "/faculty/reports", element: <FacultyReportsPage /> },
             ],
           },
@@ -405,6 +410,7 @@ const router = createBrowserRouter([
               { path: "/admin/battles/questions", element: <AdminBattleQuestionBankPage /> },
               { path: "/admin/moderation", element: <DiscussionFeed /> },
               { path: "/admin/leaderboard", element: <UnifiedLeaderboardPage defaultTab="overall" /> },
+              { path: "/admin/placement-leaderboard", element: <PlacementLeaderboardPage /> },
               { path: "/admin/reports", element: <HodReportsPage /> },
               { path: "/admin/audit-logs", element: <HodAuditLogsPage /> },
               { path: "/admin/settings", element: <AdminSettings /> },

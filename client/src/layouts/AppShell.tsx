@@ -101,6 +101,7 @@ const STUDENT_NAV: NavGroup[] = [
         ],
       },
       { label: "Leaderboard", href: "/student/leaderboard", icon: BarChart3 },
+      { label: "Placement Leaderboard", href: "/student/placement-leaderboard", icon: Trophy },
     ],
   },
   {
@@ -156,6 +157,7 @@ const FACULTY_NAV: NavGroup[] = [
     items: [
       { label: "Discussions", href: "/discussions", icon: MessageSquare },
       { label: "Leaderboard", href: "/faculty/leaderboard", icon: BarChart3 },
+      { label: "Placement Leaderboard", href: "/faculty/placement-leaderboard", icon: Trophy },
       { label: "Reports", href: "/faculty/reports", icon: FileSpreadsheet },
       { label: "Notifications", href: "/notifications", icon: Bell },
     ],
@@ -217,6 +219,7 @@ const ADMIN_NAV: NavGroup[] = [
       { label: "Contests", href: "/admin/contests", icon: Trophy },
       { label: "Coding Battles", href: "/admin/battles", icon: Zap },
       { label: "Leaderboard", href: "/admin/leaderboard", icon: BarChart3 },
+      { label: "Placement Leaderboard", href: "/admin/placement-leaderboard", icon: Trophy },
       { label: "Discussions", href: "/discussions", icon: MessageSquare },
       { label: "Compiler Engine", href: "/admin/compiler-monitoring", icon: Code2 },
     ],

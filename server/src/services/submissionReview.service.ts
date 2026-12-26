@@ -3,6 +3,7 @@ import { LabRecordEntryApprovalStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { invalidateCachePrefix } from "../lib/cache";
+import { triggerPlacementRecalc } from "./placementSync.service";
 import { getIo } from "./submission.service";
 
 export type FacultyReviewStatus = "PENDING_REVIEW" | "APPROVED" | "REJECTED";
@@ -1045,7 +1046,9 @@ export async function reviewSubmissionDecision(
     invalidateCachePrefix("hod:"),
     invalidateCachePrefix("faculty:"),
     invalidateCachePrefix("leaderboard:"),
+    invalidateCachePrefix("placement:"),
   ]).catch(() => {});
+  triggerPlacementRecalc("submission_reviewed", { submissionId, userId: txResult.userId });
 
   try {
     const io = getIo();

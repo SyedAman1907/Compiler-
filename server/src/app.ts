@@ -41,6 +41,7 @@ import ratingRoutes from "./features/rating/rating.routes";
 import contestExtensionsRoutes from "./routes/contest-extensions";
 import aiCoachRoutes from "./features/ai-coach/ai-coach.routes";
 import placementRoutes from "./features/placement/placement.routes";
+import placementLeaderboardRoutes from "./routes/placementLeaderboard";
 import systemDesignRoutes from "./features/system-design/system-design.routes";
 import academicRoutes from "./routes/academic";
 import academicImportRoutes from "./routes/academicImport";
@@ -293,6 +294,7 @@ export function createApp(): AppWithIO {
   app.use("/api/contest-extensions", contestExtensionsRoutes);
   app.use("/api/ai-coach", aiCoachRoutes);
   app.use("/api/placement", placementRoutes);
+app.use("/api/placement-leaderboard", placementLeaderboardRoutes);
   app.use("/api/system-design", systemDesignRoutes);
 app.use("/api/academic", academicRoutes);
 app.use("/api/import", academicImportRoutes);

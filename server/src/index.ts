@@ -8,6 +8,7 @@ import { contestScheduler } from "./schedulers/contestScheduler";
 import { battleScheduler } from "./schedulers/battleScheduler";
 import { labScheduler, setLabSchedulerIo } from "./services/labFeedbackAttendance.service";
 import { startLeetCodeSyncScheduler, stopLeetCodeSyncScheduler } from "./services/leetcodeSync.service";
+import { setPlacementIO, startPlacementSyncWorker, stopPlacementSyncWorker } from "./services/placementSync.service";
 import { startSubmissionWorker } from "./workers/submission.worker";
 import { startCompilerWorker } from "./workers/compiler.worker";
 import { shutdownQueues } from "./queues/connection";
@@ -72,8 +73,10 @@ async function bootstrap() {
   contestScheduler.start();
   battleScheduler.start();
   setLabSchedulerIo(io);
+  setPlacementIO(io);
   labScheduler.start();
   startLeetCodeSyncScheduler();
+  startPlacementSyncWorker();
 
   // Start BullMQ submission worker (degrades gracefully without Redis)
   startSubmissionWorker();
@@ -110,6 +113,7 @@ async function bootstrap() {
       battleScheduler.stop();
       labScheduler.stop();
       await stopLeetCodeSyncScheduler();
+      await stopPlacementSyncWorker();
       await shutdownQueues();
       io.close();
       await httpServer.close();

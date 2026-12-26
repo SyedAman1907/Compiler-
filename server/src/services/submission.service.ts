@@ -6,6 +6,7 @@ import { addSubmissionJob } from "../queues/connection";
 import { getExecutionProvider } from "./compiler/execution-router";
 import { autoCreateLabRecordEntry } from "./labRecordEntry.service";
 import { invalidateCachePrefix } from "../lib/cache";
+import { triggerPlacementRecalc } from "./placementSync.service";
 
 let io: any = null;
 export function setIo(socketIo: any) {
@@ -940,7 +941,9 @@ export async function processAcceptedSubmission(params: {
     invalidateCachePrefix("portal:"),
     invalidateCachePrefix("hod:"),
     invalidateCachePrefix("faculty:"),
+    invalidateCachePrefix("placement:"),
   ]).catch(() => {});
+  triggerPlacementRecalc("submission_accepted", { submissionId, userId });
 
   // 10. Broadcast via Socket.IO
   try {

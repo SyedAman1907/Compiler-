@@ -3547,3 +3547,173 @@ model InternalMarkAudit {
   @@index([assessmentId, createdAt])
   @@index([registrationNumber])
 }
+
+// =============================================================================
+// UNIVERSITY-LEVEL PLACEMENT LEADERBOARD (Additive — preserves all existing data)
+// =============================================================================
+
+model PlacementRankingPolicy {
+  id                       String   @id @default(uuid()) @db.Uuid
+  version                  Int      @unique
+  isActive                 Boolean  @default(false)
+  label                    String   @default("Default University Policy")
+  relativeWeights          Json
+  absoluteWeights          Json
+  readinessWeights         Json
+  difficultyWeights        Json
+  defaultBenchmarksMin     Json
+  readinessThresholds      Json
+  weeklyTarget             Int      @default(1)
+  monthlyActiveDayTarget   Int      @default(12)
+  practiceWeightedTarget   Int      @default(30)
+  minEvaluationCoveragePct Float    @default(30)
+  minSolvedForSpeedRank    Int      @default(1)
+  holidayDates             Json?
+  reason                   String?
+  createdBy                String?  @db.Uuid
+  createdAt                DateTime @default(now())
+
+  audits    PlacementRankingAudit[]
+  snapshots PlacementRankingSnapshot[]
+
+  @@index([isActive])
+  @@index([createdAt])
+}
+
+model PlacementRankingAudit {
+  id             String   @id @default(uuid()) @db.Uuid
+  policyId       String?  @db.Uuid
+  action         String // POLICY_CREATED | POLICY_UPDATED | POLICY_RESTORED | BENCHMARK_UPDATED | SNAPSHOT_CAPTURED | TRAINING_PLAN_UPDATED
+  actorId        String   @db.Uuid
+  actorRole      String?
+  reason         String?
+  previousConfig Json?
+  newConfig      Json?
+  createdAt      DateTime @default(now())
+
+  policy PlacementRankingPolicy? @relation(fields: [policyId], references: [id], onDelete: SetNull)
+
+  @@index([policyId, createdAt])
+  @@index([action, createdAt])
+}
+
+model PlacementBenchmark {
+  id               String   @id @default(uuid()) @db.Uuid
+  entityType       String // QUESTION | PROBLEM
+  entityId         String   @db.Uuid
+  difficulty       String   @default("MEDIUM")
+  benchmarkMinutes Float    @default(30)
+  updatedBy        String?  @db.Uuid
+  updatedAt        DateTime @updatedAt
+  createdAt        DateTime @default(now())
+
+  @@unique([entityType, entityId])
+  @@index([difficulty])
+}
+
+model CodingActivityEvent {
+  id                 String   @id @default(uuid()) @db.Uuid
+  userId             String   @db.Uuid
+  registrationNumber String?
+  eventType          String // EDITOR_ACTIVE | ACCEPTED_SUBMISSION | VALID_SUBMISSION | LAB_COMPLETED
+  entityType         String? // QUESTION | PROBLEM | COMPILER
+  entityId           String?
+  sessionId          String?
+  activeSeconds      Int      @default(0)
+  infraDelaySeconds  Int      @default(0)
+  idleSeconds        Int      @default(0)
+  activityDateIst    String // YYYY-MM-DD in Asia/Kolkata
+  dedupeKey          String   @unique
+  metadata           Json?
+  createdAt          DateTime @default(now())
+
+  @@index([userId, activityDateIst])
+  @@index([registrationNumber, activityDateIst])
+  @@index([eventType, createdAt])
+}
+
+model ProblemSolvingSession {
+  id                  String    @id @default(uuid()) @db.Uuid
+  userId              String    @db.Uuid
+  registrationNumber  String?
+  entityType          String // QUESTION | PROBLEM
+  entityId            String    @db.Uuid
+  firstActivityAt     DateTime  @default(now())
+  firstRunAt          DateTime?
+  firstSubmitAt       DateTime?
+  firstAcceptedAt     DateTime?
+  activeSeconds       Int       @default(0)
+  idleSeconds         Int       @default(0)
+  compilerExecSeconds Int       @default(0)
+  infraWaitSeconds    Int       @default(0)
+  attemptCount        Int       @default(0)
+  lastHeartbeatAt     DateTime?
+  lastTabId           String?
+  isValid             Boolean   @default(true)
+  updatedAt           DateTime  @updatedAt
+  createdAt           DateTime  @default(now())
+
+  @@unique([userId, entityType, entityId])
+  @@index([entityType, entityId])
+  @@index([registrationNumber])
+  @@index([firstAcceptedAt])
+}
+
+model PlacementRankingSnapshot {
+  id                    String   @id @default(uuid()) @db.Uuid
+  policyId              String   @db.Uuid
+  policyVersion         Int
+  snapshotDate          String // YYYY-MM-DD in Asia/Kolkata
+  periodType            String // DAILY | WEEKLY | MONTHLY | SEMESTER
+  scopeKey              String   @default("ALL")
+  cohortSize            Int      @default(0)
+  studentMasterId       String   @db.Uuid
+  registrationNumber    String
+  subjectScores         Json?
+  mlRelativeRank        Int?
+  mlRelativeScore       Float?
+  cnsRelativeRank       Int?
+  cnsRelativeScore      Float?
+  absoluteRank          Int?
+  absoluteScore         Float?
+  absolutePercentile    Float?
+  consistencyScore      Float?
+  consistencyRank       Int?
+  efficiencyScore       Float?
+  efficiencyRank        Int?
+  frequencyScore        Float?
+  frequencyRank         Int?
+  readinessScore        Float?
+  readinessCategory     String?
+  evaluationCoveragePct Float?
+  isProvisional         Boolean  @default(true)
+  uniqueProblemsSolved  Int      @default(0)
+  firstAttemptAccuracy  Float?
+  createdAt             DateTime @default(now())
+
+  policy PlacementRankingPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@unique([policyVersion, periodType, snapshotDate, scopeKey, registrationNumber])
+  @@index([registrationNumber, snapshotDate])
+  @@index([periodType, snapshotDate, scopeKey])
+  @@index([policyVersion, snapshotDate])
+}
+
+model PlacementTrainingPlan {
+  id                  String   @id @default(uuid()) @db.Uuid
+  studentMasterId     String?  @db.Uuid
+  registrationNumber  String
+  facultyMentorId     String?  @db.Uuid
+  trainingGroup       String?
+  recommendedProblems Json?
+  weeklyTarget        Int      @default(3)
+  notes               String?  @db.Text
+  status              String   @default("ACTIVE") // ACTIVE | IN_PROGRESS | COMPLETED
+  createdBy           String   @db.Uuid
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([registrationNumber, status])
+  @@index([trainingGroup])
+  @@index([facultyMentorId])
+}
