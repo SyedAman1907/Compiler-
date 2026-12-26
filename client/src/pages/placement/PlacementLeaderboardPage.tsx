@@ -346,7 +346,7 @@ export function PlacementLeaderboardPage() {
               setRange(e.target.value as any);
               resetPage();
             }}
-            className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+            className="h-8 rounded-md border border-input bg-background pl-2.5 pr-7 text-xs appearance-auto"
             aria-label="Date range"
           >
             <option value="today">Today</option>
@@ -463,17 +463,17 @@ export function PlacementLeaderboardPage() {
                   <table className="w-full text-xs">
                     <thead className="sticky top-0 bg-[#2D493B] text-[#F3EADB]">
                       <tr>
-                        <Th onClick={() => toggleSort("absoluteRank")} clickable>Absolute Rank</Th>
-                        <Th>Registration Number</Th>
+                        <Th onClick={() => toggleSort("absoluteRank")} clickable>Abs Rank</Th>
+                        <Th>Reg No.</Th>
                         <Th>Student Name</Th>
-                        <Th>ML Section</Th>
-                        <Th right>ML Relative Rank</Th>
-                        <Th>CNS Section</Th>
-                        <Th right>CNS Relative Rank</Th>
-                        <Th onClick={() => toggleSort("problemsSolved")} clickable right>Problems Solved</Th>
-                        <Th onClick={() => toggleSort("relativeScore")} clickable right>Relative Score</Th>
-                        <Th onClick={() => toggleSort("absoluteScore")} clickable right>Absolute Score</Th>
-                        <Th onClick={() => toggleSort("rankMovement")} clickable center>Rank Movement</Th>
+                        <Th>ML Sec</Th>
+                        <Th right>ML Rank</Th>
+                        <Th>CNS Sec</Th>
+                        <Th right>CNS Rank</Th>
+                        <Th onClick={() => toggleSort("problemsSolved")} clickable right>Solved</Th>
+                        <Th onClick={() => toggleSort("relativeScore")} clickable right>Rel Score</Th>
+                        <Th onClick={() => toggleSort("absoluteScore")} clickable right>Abs Score</Th>
+                        <Th onClick={() => toggleSort("rankMovement")} clickable center>Move</Th>
                         <Th center>View</Th>
                       </tr>
                     </thead>
@@ -849,7 +849,7 @@ function FilterSelect({
       value={value}
       onChange={(e) => onChange(e.target.value)}
       aria-label={label}
-      className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+      className="h-8 rounded-md border border-input bg-background pl-2.5 pr-7 text-xs"
     >
       <option value="ALL">All {label}</option>
       {options.map((o) => (
@@ -924,7 +924,7 @@ function Th({
   return (
     <th
       onClick={onClick}
-      className={`px-3 py-2.5 text-[11px] font-bold uppercase tracking-wide whitespace-nowrap ${
+      className={`px-2 py-2.5 text-[10px] font-bold uppercase tracking-wide whitespace-nowrap ${
         right ? "text-right" : center ? "text-center" : "text-left"
       } ${clickable ? "cursor-pointer hover:text-[#FF7F50]" : ""}`}
     >
@@ -946,7 +946,7 @@ function Td({
 }) {
   return (
     <td
-      className={`px-3 py-2.5 whitespace-nowrap ${
+      className={`px-2 py-2 whitespace-nowrap text-[11px] ${
         right ? "text-right" : center ? "text-center" : "text-left"
       } ${className}`}
     >
