@@ -282,18 +282,46 @@ export async function previewFacultyAllocationMapping(params: {
 
   const subjectCode = String(params.subjectCode || "").trim().toUpperCase();
   if (!subjectCode) throw new ApiError("Laboratory subject code is required.", 400);
+  const selectedSection = String(params.section || "").trim().toUpperCase();
+  if (selectedSection && !/^A[1-6]$/.test(selectedSection)) {
+    throw new ApiError("Laboratory section must be between A1 and A6.", 400);
+  }
 
   const isHod = ["ADMIN", "SUPER_ADMIN"].includes(String(params.actorRole || "").toUpperCase());
   if (!isHod) {
-    const allowedSubject = await prisma.labAllocation.findFirst({
-      where: { facultyId: faculty.id, subjectCode, isActive: true },
-      select: { id: true },
-    });
-    const anyFacultyAlloc = await prisma.labAllocation.count({
+    const authAssignments = await prisma.facultySubjectAssignment.findMany({
       where: { facultyId: faculty.id, isActive: true },
+      select: { subjectCode: true, labSection: true },
     });
-    if (anyFacultyAlloc > 0 && !allowedSubject) {
-      throw new ApiError(`You are not authorized to upload allocations for subject ${subjectCode}.`, 403);
+    if (authAssignments.length > 0) {
+      const allowedSubjs = new Set(authAssignments.map((a) => a.subjectCode.toUpperCase()));
+      if (!allowedSubjs.has(subjectCode)) {
+        throw new ApiError(`You are not authorized to map students for subject ${subjectCode}.`, 403);
+      }
+      if (selectedSection) {
+        const allowedSecs = new Set(
+          authAssignments
+            .filter((a) => a.subjectCode.toUpperCase() === subjectCode)
+            .map((a) => a.labSection.toUpperCase())
+        );
+        if (!allowedSecs.has(selectedSection)) {
+          throw new ApiError(
+            `You are not authorized to map section ${selectedSection} for ${subjectCode}. Allowed sections: ${Array.from(allowedSecs).sort().join(", ")}`,
+            403
+          );
+        }
+      }
+    } else {
+      const allowedSubject = await prisma.labAllocation.findFirst({
+        where: { facultyId: faculty.id, subjectCode, isActive: true },
+        select: { id: true },
+      });
+      const anyFacultyAlloc = await prisma.labAllocation.count({
+        where: { facultyId: faculty.id, isActive: true },
+      });
+      if (anyFacultyAlloc > 0 && !allowedSubject) {
+        throw new ApiError(`You are not authorized to upload allocations for subject ${subjectCode}.`, 403);
+      }
     }
   }
 
@@ -552,6 +580,29 @@ export async function confirmFacultyAllocationMapping(params: {
 
   const faculty = await resolveFacultyActor(params.actorId, params.actorRole, params.facultyId);
   const subjectCode = String(params.subjectCode || "").trim().toUpperCase();
+  const reqSectionUpper = String(params.section || "").trim().toUpperCase();
+  if (!reqSectionUpper || !/^A[1-6]$/.test(reqSectionUpper)) {
+    throw new ApiError("Please select a valid laboratory section (A1–A6).", 400);
+  }
+  if (!isHod) {
+    const authAssignments = await prisma.facultySubjectAssignment.findMany({
+      where: { facultyId: faculty.id, isActive: true },
+      select: { subjectCode: true, labSection: true },
+    });
+    if (authAssignments.length > 0) {
+      const allowed = authAssignments.some(
+        (a) =>
+          a.subjectCode.toUpperCase() === subjectCode &&
+          a.labSection.toUpperCase() === reqSectionUpper
+      );
+      if (!allowed) {
+        throw new ApiError(
+          `You are not authorized to map ${subjectCode} Section ${reqSectionUpper}.`,
+          403
+        );
+      }
+    }
+  }
   const subjectName =
     String(params.subjectName || "").trim() ||
     (subjectCode === "ML" ? "Machine Learning Lab" : subjectCode === "CNS" ? "Cryptography & Network Security Lab" : `${subjectCode} Lab`);
@@ -703,15 +754,12 @@ export async function confirmFacultyAllocationMapping(params: {
       const yr = params.year || 3;
       const sem = params.semester || 2;
 
+      // Look up ALL rows for (studentId, subjectCode) regardless of isActive so reset/removed rows reactivate cleanly!
       const existingAllocs = targetStudentIds.length > 0
         ? await tx.labAllocation.findMany({
             where: {
               studentId: { in: targetStudentIds },
               subjectCode,
-              academicYear: acadYear,
-              year: yr,
-              semester: sem,
-              isActive: true,
             },
           })
         : [];
@@ -719,6 +767,7 @@ export async function confirmFacultyAllocationMapping(params: {
 
       let created = 0;
       let reassigned = 0;
+      const reactivateIds: string[] = [];
       const reassignIds: string[] = [];
       const allocsToCreate: Array<{
         studentId: string;
@@ -741,6 +790,10 @@ export async function confirmFacultyAllocationMapping(params: {
       for (const stu of targetStudents) {
         const existing = existingByStudentId.get(stu.id);
         if (existing) {
+          if (!existing.isActive) {
+            reactivateIds.push(existing.id);
+            continue;
+          }
           const diffAlloc =
             existing.facultyId !== faculty.id ||
             (reqSecUpper && String(existing.section || "").toUpperCase() !== reqSecUpper) ||
@@ -761,16 +814,36 @@ export async function confirmFacultyAllocationMapping(params: {
           subjectCode,
           subjectName,
           group: grp,
-          section: reqSecUpper || "UNVERIFIED",
+          section: reqSecUpper,
           academicYear: acadYear,
           batch: stu.batch || acadYear,
           year: yr,
           semester: sem,
           uploadBatchId: batchId,
           allocatedBy: params.actorId,
-          status: reqSecUpper ? "ACTIVE" : "NEEDS_VERIFICATION",
+          status: "ACTIVE",
           isActive: true,
         } as any);
+      }
+
+      if (reactivateIds.length > 0) {
+        const rv = await tx.labAllocation.updateMany({
+          where: { id: { in: reactivateIds } },
+          data: {
+            facultyId: faculty.id,
+            subjectName,
+            academicYear: acadYear,
+            year: yr,
+            semester: sem,
+            section: reqSecUpper,
+            group: reqGrpVal,
+            uploadBatchId: batchId,
+            allocatedBy: params.actorId,
+            status: "ACTIVE",
+            isActive: true,
+          },
+        });
+        created += rv.count;
       }
 
       if (reassignIds.length > 0) {
@@ -789,28 +862,34 @@ export async function confirmFacultyAllocationMapping(params: {
 
       if (allocsToCreate.length > 0) {
         const c = await tx.labAllocation.createMany({ data: allocsToCreate, skipDuplicates: true });
-        created = c.count;
+        created += c.count;
       }
 
       // Immutable per-student allocation audit trail
       const auditRows = targetStudents
         .map((stu) => {
           const prev = existingByStudentId.get(stu.id);
-          if (prev && !reassignIds.includes(prev.id)) return null;
+          const isReactivated = Boolean(prev && reactivateIds.includes(prev.id));
+          const isReassigned = Boolean(prev && reassignIds.includes(prev.id));
+          if (prev && !isReactivated && !isReassigned) return null;
           return {
             allocationId: prev?.id || null,
             studentMasterId: stu.id,
             registrationNumber: stu.registrationNumber,
             subjectCode,
-            action: prev ? "BULK_REASSIGNED" : "CREATED",
+            action: isReactivated ? "REACTIVATED" : isReassigned ? "BULK_REASSIGNED" : "CREATED",
             previousSection: prev?.section || null,
-            newSection: reqSecUpper || prev?.section || "UNVERIFIED",
+            newSection: reqSecUpper || prev?.section || null,
             previousGroup: prev?.group || null,
             newGroup: params.group ? reqGrpVal : prev?.group || null,
             previousFacultyId: prev?.facultyId || null,
             newFacultyId: faculty.id,
             uploadBatchId: batchId,
-            reason: prev ? "Authorized HOD reassignment via batch upload" : "Initial subject-specific allocation upload",
+            reason: isReactivated
+              ? "Re-mapped after allocation reset or removal"
+              : isReassigned
+              ? "Authorized HOD reassignment via batch upload"
+              : "Initial subject-specific allocation upload",
             actorId: params.actorId,
             actorRole: params.actorRole,
           };
@@ -938,6 +1017,506 @@ export async function rollbackAllocationBatch(batchId: string, actorId: string) 
     });
     return { removed: res.count };
   });
-  await invalidateCachePrefix("leaderboard:").catch(() => {});
+  await Promise.all([
+    invalidateCachePrefix("leaderboard:").catch(() => {}),
+    invalidateCachePrefix("hod:").catch(() => {}),
+    invalidateCachePrefix("faculty:").catch(() => {}),
+    invalidateCachePrefix("student:").catch(() => {}),
+    invalidateCachePrefix("placement:").catch(() => {}),
+  ]);
   return del;
+}
+
+async function invalidateAllocationCaches(reason: string, meta?: Record<string, any>) {
+  await Promise.all([
+    invalidateCachePrefix("leaderboard:").catch(() => {}),
+    invalidateCachePrefix("hod:").catch(() => {}),
+    invalidateCachePrefix("faculty:").catch(() => {}),
+    invalidateCachePrefix("student:").catch(() => {}),
+    invalidateCachePrefix("placement:").catch(() => {}),
+  ]);
+  triggerPlacementRecalc(reason, meta);
+}
+
+export async function getFacultyAuthorizedOptions(actorId: string, actorRole: string, requestedFacultyId?: string) {
+  const isHod = ["ADMIN", "SUPER_ADMIN"].includes(String(actorRole || "").toUpperCase());
+  const allSubjects = [
+    { code: "ML", name: "Machine Learning Lab" },
+    { code: "CNS", name: "Cryptography & Network Security Lab" },
+  ];
+  const allSections = ["A1", "A2", "A3", "A4", "A5", "A6"];
+
+  if (isHod && !requestedFacultyId) {
+    const allocatedCount = await prisma.labAllocation.count({ where: { isActive: true } });
+    return {
+      isHod: true,
+      faculty: null,
+      authorizedSubjects: allSubjects,
+      authorizedSectionsBySubject: { ML: allSections, CNS: allSections },
+      authorizedGroupsBySection: { A1: "A", A2: "A", A3: "A", A4: "B", A5: "B", A6: "B" },
+      allocatedCount,
+    };
+  }
+
+  const faculty = await resolveFacultyActor(actorId, actorRole, requestedFacultyId);
+  const [assignments, allocatedCount] = await Promise.all([
+    prisma.facultySubjectAssignment.findMany({
+      where: { facultyId: faculty.id, isActive: true },
+      orderBy: [{ subjectCode: "asc" }, { labSection: "asc" }],
+    }),
+    prisma.labAllocation.count({ where: { facultyId: faculty.id, isActive: true } }),
+  ]);
+
+  const subjectMap = new Map<string, string>();
+  const sectionsBySubj: Record<string, string[]> = {};
+  const groupBySec: Record<string, string> = { A1: "A", A2: "A", A3: "A", A4: "B", A5: "B", A6: "B" };
+
+  for (const a of assignments) {
+    const code = a.subjectCode.toUpperCase();
+    const sec = a.labSection.toUpperCase();
+    subjectMap.set(code, a.subjectName);
+    if (!sectionsBySubj[code]) sectionsBySubj[code] = [];
+    if (!sectionsBySubj[code].includes(sec)) sectionsBySubj[code].push(sec);
+    groupBySec[sec] = a.labGroup;
+  }
+
+  const authorizedSubjects =
+    subjectMap.size > 0
+      ? Array.from(subjectMap.entries()).map(([code, name]) => ({ code, name }))
+      : allSubjects;
+
+  if (subjectMap.size === 0) {
+    sectionsBySubj.ML = allSections;
+    sectionsBySubj.CNS = allSections;
+  }
+
+  return {
+    isHod,
+    faculty: { id: faculty.id, fullName: faculty.fullName, employeeId: faculty.employeeId },
+    authorizedSubjects,
+    authorizedSectionsBySubject: sectionsBySubj,
+    authorizedGroupsBySection: groupBySec,
+    allocatedCount,
+  };
+}
+
+export async function updateFacultyAllocationMapping(params: {
+  allocationId: string;
+  actorId: string;
+  actorRole: string;
+  section?: string;
+  group?: string;
+}) {
+  const isHod = ["ADMIN", "SUPER_ADMIN"].includes(String(params.actorRole || "").toUpperCase());
+  const existing = await prisma.labAllocation.findUnique({
+    where: { id: params.allocationId },
+    include: { student: { select: { id: true, registrationNumber: true } } },
+  });
+  if (!existing || !existing.isActive) {
+    throw new ApiError("Active laboratory allocation not found.", 404);
+  }
+
+  if (!isHod) {
+    const faculty = await resolveFacultyActor(params.actorId, params.actorRole);
+    if (existing.facultyId !== faculty.id) {
+      throw new ApiError("You can only edit your own allocated students.", 403);
+    }
+  }
+
+  const nextSection = params.section ? params.section.trim().toUpperCase() : existing.section;
+  if (nextSection && !/^A[1-6]$/.test(nextSection)) {
+    throw new ApiError("Laboratory section must be between A1 and A6.", 400);
+  }
+  const nextGroup: AllocationGroup = params.group
+    ? String(params.group).toUpperCase() === "B"
+      ? "B"
+      : "A"
+    : existing.group;
+
+  if (!isHod && nextSection && nextSection !== existing.section) {
+    const authAssignments = await prisma.facultySubjectAssignment.findMany({
+      where: { facultyId: existing.facultyId, subjectCode: existing.subjectCode, isActive: true },
+      select: { labSection: true },
+    });
+    if (authAssignments.length > 0) {
+      const allowedSecs = new Set(authAssignments.map((a) => a.labSection.toUpperCase()));
+      if (!allowedSecs.has(nextSection)) {
+        throw new ApiError(
+          `You are not authorized for ${existing.subjectCode} Section ${nextSection}.`,
+          403
+        );
+      }
+    }
+  }
+
+  const updated = await prisma.labAllocation.update({
+    where: { id: existing.id },
+    data: { section: nextSection, group: nextGroup, status: nextSection ? "ACTIVE" : "NEEDS_VERIFICATION" },
+  });
+
+  await prisma.allocationAuditLog
+    .create({
+      data: {
+        allocationId: existing.id,
+        studentMasterId: existing.studentId,
+        registrationNumber: existing.student.registrationNumber,
+        subjectCode: existing.subjectCode,
+        action: "SECTION_UPDATED",
+        previousSection: existing.section || null,
+        newSection: nextSection || null,
+        previousGroup: existing.group || null,
+        newGroup: nextGroup,
+        previousFacultyId: existing.facultyId,
+        newFacultyId: existing.facultyId,
+        reason: "Manual mapping edit",
+        actorId: params.actorId,
+        actorRole: params.actorRole,
+      },
+    })
+    .catch(() => {});
+
+  await invalidateAllocationCaches("allocation_updated", { allocationId: existing.id });
+  return updated;
+}
+
+export async function removeFacultyAllocationMapping(params: {
+  allocationId: string;
+  actorId: string;
+  actorRole: string;
+  reason?: string;
+}) {
+  const isHod = ["ADMIN", "SUPER_ADMIN"].includes(String(params.actorRole || "").toUpperCase());
+  const existing = await prisma.labAllocation.findUnique({
+    where: { id: params.allocationId },
+    include: { student: { select: { id: true, registrationNumber: true } } },
+  });
+  if (!existing || !existing.isActive) {
+    throw new ApiError("Active laboratory allocation not found.", 404);
+  }
+
+  if (!isHod) {
+    const faculty = await resolveFacultyActor(params.actorId, params.actorRole);
+    if (existing.facultyId !== faculty.id) {
+      throw new ApiError("You can only remove your own allocated students.", 403);
+    }
+  }
+
+  await prisma.labAllocation.update({
+    where: { id: existing.id },
+    data: { isActive: false, status: "REMOVED" },
+  });
+
+  await prisma.allocationAuditLog
+    .create({
+      data: {
+        allocationId: existing.id,
+        studentMasterId: existing.studentId,
+        registrationNumber: existing.student.registrationNumber,
+        subjectCode: existing.subjectCode,
+        action: "REMOVED",
+        previousSection: existing.section || null,
+        newSection: null,
+        previousGroup: existing.group || null,
+        newGroup: null,
+        previousFacultyId: existing.facultyId,
+        newFacultyId: null,
+        reason: params.reason || "Removed from faculty laboratory mapping",
+        actorId: params.actorId,
+        actorRole: params.actorRole,
+      },
+    })
+    .catch(() => {});
+
+  await invalidateAllocationCaches("allocation_removed", { allocationId: existing.id });
+  return { removed: true, allocationId: existing.id, registrationNumber: existing.student.registrationNumber };
+}
+
+export async function exportFacultyAllocatedStudents(params: {
+  actorId: string;
+  actorRole: string;
+  facultyId?: string;
+  subjectCode?: string;
+  section?: string;
+}) {
+  const isHod = ["ADMIN", "SUPER_ADMIN"].includes(String(params.actorRole || "").toUpperCase());
+  let facultyFilterId: string | undefined;
+  if (!isHod || params.facultyId) {
+    const fm = await resolveFacultyActor(params.actorId, params.actorRole, params.facultyId);
+    facultyFilterId = fm.id;
+  }
+
+  const rows = await prisma.labAllocation.findMany({
+    where: {
+      isActive: true,
+      ...(facultyFilterId ? { facultyId: facultyFilterId } : {}),
+      ...(params.subjectCode ? { subjectCode: params.subjectCode.toUpperCase() } : {}),
+      ...(params.section ? { section: params.section.toUpperCase() } : {}),
+    },
+    include: {
+      student: {
+        select: {
+          registrationNumber: true,
+          fullName: true,
+          section: true,
+          year: true,
+          semester: true,
+          department: true,
+        },
+      },
+      faculty: { select: { fullName: true, employeeId: true } },
+    },
+    orderBy: [{ subjectCode: "asc" }, { section: "asc" }, { student: { registrationNumber: "asc" } }],
+  });
+
+  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const header = [
+    "Registration Number",
+    "Student Name",
+    "Academic Section",
+    "Subject Code",
+    "Laboratory Section",
+    "Group",
+    "Year",
+    "Semester",
+    "Faculty Name",
+    "Faculty ID",
+    "Status",
+  ].join(",");
+
+  const lines = rows.map((r) =>
+    [
+      r.student.registrationNumber,
+      r.student.fullName,
+      r.student.section || "",
+      r.subjectCode,
+      r.section || "",
+      r.group,
+      r.year,
+      r.semester,
+      r.faculty.fullName,
+      r.faculty.employeeId,
+      r.status,
+    ]
+      .map(esc)
+      .join(",")
+  );
+  return { csv: [header, ...lines].join("\n"), count: rows.length };
+}
+
+export async function getAllocationResetPreview() {
+  const now = new Date();
+  const [
+    activeAllocations,
+    mlAllocations,
+    cnsAllocations,
+    futureSchedules,
+    completedSchedules,
+    activeRecurringSchedules,
+    studentMasterCount,
+    facultyMasterCount,
+    submissionCount,
+    labRecordCount,
+    attendanceCount,
+    internalMarkCount,
+    labScoreCount,
+    codingProfileCount,
+  ] = await Promise.all([
+    prisma.labAllocation.count({ where: { isActive: true } }),
+    prisma.labAllocation.count({ where: { isActive: true, subjectCode: "ML" } }),
+    prisma.labAllocation.count({ where: { isActive: true, subjectCode: "CNS" } }),
+    prisma.labSchedule.count({ where: { status: "SCHEDULED", scheduledStartAt: { gt: now } } }),
+    prisma.labSchedule.count({ where: { status: "COMPLETED" } }),
+    prisma.recurringLabSchedule.count({ where: { isPaused: false, isEnded: false } }),
+    prisma.studentMaster.count({ where: { isActive: true } }),
+    prisma.facultyMaster.count({ where: { isActive: true } }),
+    prisma.submission.count(),
+    prisma.laboratoryRecord.count(),
+    prisma.attendance.count(),
+    prisma.internalAssessment.count(),
+    prisma.labScore.count(),
+    prisma.codingProfile.count(),
+  ]);
+
+  return {
+    dryRun: true,
+    willClear: {
+      activeAllocations,
+      mlAllocations,
+      cnsAllocations,
+      futureScheduledSessions: futureSchedules,
+      activeRecurringSchedules,
+    },
+    willPreserve: {
+      studentMaster: studentMasterCount,
+      facultyMaster: facultyMasterCount,
+      completedSessions: completedSchedules,
+      submissions: submissionCount,
+      laboratoryRecords: labRecordCount,
+      attendance: attendanceCount,
+      internalMarks: internalMarkCount,
+      labScores: labScoreCount,
+      codingProfiles: codingProfileCount,
+    },
+  };
+}
+
+export async function resetAllLabAllocations(params: {
+  actorId: string;
+  password: string;
+  confirmation: string;
+  ipAddress?: string | null;
+}) {
+  if (!params.password || params.confirmation !== "RESET LAB ALLOCATIONS") {
+    throw new ApiError(
+      "Password and exact confirmation 'RESET LAB ALLOCATIONS' are required.",
+      400
+    );
+  }
+
+  const admin = await prisma.user.findUnique({
+    where: { id: params.actorId },
+    select: { id: true, passwordHash: true },
+  });
+  if (!admin || !admin.passwordHash) {
+    throw new ApiError("Invalid administrator account.", 401);
+  }
+  const bcrypt = await import("bcryptjs");
+  const pwdValid = admin.passwordHash.startsWith("$argon2")
+    ? await argon2.verify(admin.passwordHash, String(params.password))
+    : await bcrypt.default.compare(String(params.password), admin.passwordHash);
+  if (!pwdValid) {
+    throw new ApiError("Invalid administrator password.", 401);
+  }
+
+  const now = new Date();
+  const result = await prisma.$transaction(
+    async (tx) => {
+      const [activeAllocs, futureScheds, activeRecur] = await Promise.all([
+        tx.labAllocation.findMany({
+          where: { isActive: true },
+          include: {
+            student: { select: { registrationNumber: true } },
+            faculty: { select: { employeeId: true, fullName: true } },
+          },
+        }),
+        tx.labSchedule.findMany({
+          where: { status: "SCHEDULED", scheduledStartAt: { gt: now } },
+          select: { id: true, title: true, scheduledStartAt: true, subjectId: true, sectionId: true, facultyId: true },
+        }),
+        tx.recurringLabSchedule.findMany({
+          where: { isPaused: false, isEnded: false },
+          select: { id: true },
+        }),
+      ]);
+
+      // 1. Recoverable backup snapshot inside AuditLog before archiving anything
+      const backupLog = await tx.auditLog.create({
+        data: {
+          actorId: params.actorId,
+          action: "LAB_ALLOCATIONS_BACKUP_CREATED",
+          resource: "LabAllocation",
+          resourceId: `backup-${Date.now()}`,
+          details: {
+            createdAt: now.toISOString(),
+            allocationCount: activeAllocs.length,
+            futureScheduleCount: futureScheds.length,
+            activeRecurringCount: activeRecur.length,
+            allocations: activeAllocs.map((a) => ({
+              id: a.id,
+              studentId: a.studentId,
+              registrationNumber: a.student.registrationNumber,
+              facultyId: a.facultyId,
+              facultyEmployeeId: a.faculty.employeeId,
+              subjectCode: a.subjectCode,
+              subjectName: a.subjectName,
+              section: a.section,
+              group: a.group,
+              academicYear: a.academicYear,
+              batch: a.batch,
+              year: a.year,
+              semester: a.semester,
+              status: a.status,
+              uploadBatchId: a.uploadBatchId,
+            })),
+            futureScheduleIds: futureScheds.map((s) => s.id),
+            activeRecurringIds: activeRecur.map((r) => r.id),
+          } as any,
+          ipAddress: params.ipAddress || null,
+        },
+      });
+
+      // 2. Archive audit trail entries for all cleared mappings
+      if (activeAllocs.length > 0) {
+        await tx.allocationAuditLog.createMany({
+          data: activeAllocs.map((a) => ({
+            allocationId: a.id,
+            studentMasterId: a.studentId,
+            registrationNumber: a.student.registrationNumber,
+            subjectCode: a.subjectCode,
+            action: "RESET_CLEARED",
+            previousSection: a.section || null,
+            newSection: null,
+            previousGroup: a.group || null,
+            newGroup: null,
+            previousFacultyId: a.facultyId,
+            newFacultyId: null,
+            uploadBatchId: backupLog.resourceId,
+            reason: "HOD full laboratory allocation reset for fresh faculty-driven mapping",
+            actorId: params.actorId,
+            actorRole: "ADMIN",
+          })),
+        });
+      }
+
+      // 3. Soft-archive active LabAllocation rows so Submission / LaboratoryRecord / Certificate FKs stay intact
+      const archived = await tx.labAllocation.updateMany({
+        where: { isActive: true },
+        data: { isActive: false, status: "RESET_CLEARED" },
+      });
+
+      // 4. Cancel obsolete future SCHEDULED sessions (preserve COMPLETED & historical sessions)
+      const cancelledScheds = futureScheds.length > 0
+        ? await tx.labSchedule.updateMany({
+            where: { id: { in: futureScheds.map((s) => s.id) } },
+            data: { status: "CANCELLED" },
+          })
+        : { count: 0 };
+
+      // 5. Pause active recurring schedules so old mappings never auto-generate future sessions
+      const pausedRecur = activeRecur.length > 0
+        ? await tx.recurringLabSchedule.updateMany({
+            where: { id: { in: activeRecur.map((r) => r.id) } },
+            data: { isPaused: true },
+          })
+        : { count: 0 };
+
+      await tx.auditLog.create({
+        data: {
+          actorId: params.actorId,
+          action: "LAB_ALLOCATIONS_RESET_COMPLETED",
+          resource: "LabAllocation",
+          resourceId: backupLog.id,
+          details: {
+            backupId: backupLog.id,
+            backupResourceId: backupLog.resourceId,
+            clearedAllocations: archived.count,
+            cancelledFutureSchedules: cancelledScheds.count,
+            pausedRecurringSchedules: pausedRecur.count,
+          } as any,
+          ipAddress: params.ipAddress || null,
+        },
+      });
+
+      return {
+        backupId: backupLog.id,
+        clearedAllocations: archived.count,
+        cancelledFutureSchedules: cancelledScheds.count,
+        pausedRecurringSchedules: pausedRecur.count,
+      };
+    },
+    { maxWait: 10000, timeout: 60000 }
+  );
+
+  await invalidateAllocationCaches("allocation_reset", result);
+  return result;
 }

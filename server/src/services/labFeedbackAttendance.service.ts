@@ -120,13 +120,8 @@ export async function getHodLabScheduleOptions(actor?: { id: string; role: strin
     }
   }
 
-  // Reconcile Sections from StudentMaster / LabAllocation
-  const [masterGroups, officialAllocations, facultyUsers] = await Promise.all([
-    prisma.studentMaster.groupBy({
-      by: ["section", "group", "year", "semester"],
-      where: { isActive: true },
-      _count: { _all: true },
-    }),
+  // Reconcile Sections from confirmed LabAllocation rows (never StudentMaster.section!)
+  const [officialAllocations, facultyUsers, facultyAssignments] = await Promise.all([
     prisma.labAllocation.findMany({
       where: { isActive: true },
       include: {
@@ -138,6 +133,10 @@ export async function getHodLabScheduleOptions(actor?: { id: string; role: strin
       select: { id: true, fullName: true, email: true, registrationNumber: true },
       orderBy: { fullName: "asc" },
     }),
+    prisma.facultySubjectAssignment.findMany({
+      where: { isActive: true },
+      select: { facultyId: true, subjectCode: true, subjectName: true, labSection: true, labGroup: true, year: true, semester: true },
+    }),
   ]);
 
   const primarySem = await prisma.semester.findFirst({
@@ -145,11 +144,11 @@ export async function getHodLabScheduleOptions(actor?: { id: string; role: strin
   }) || (await prisma.semester.findFirst({ where: { yearId: activeYear.id } }));
 
   const discoveredCodes = [
-    ...masterGroups.map((g) => String(g.section || "").trim().toUpperCase()),
     ...officialAllocations.map((a) => String(a.section || "").trim().toUpperCase()),
+    ...facultyAssignments.map((fa) => String(fa.labSection || "").trim().toUpperCase()),
   ].filter(Boolean);
   const sectionCodes = Array.from(
-    new Set(discoveredCodes.length > 0 ? discoveredCodes : ["A1", "A2", "A3", "A4", "A5", "A6"])
+    new Set(["A1", "A2", "A3", "A4", "A5", "A6", ...discoveredCodes])
   ).sort();
 
   if (primarySem) {
@@ -202,17 +201,23 @@ export async function getHodLabScheduleOptions(actor?: { id: string; role: strin
     }),
   ]);
 
-  // Build eligible student counts per (year, semester, section, group)
+  // Build eligible student counts strictly from confirmed active LabAllocation rows
   const countMap = new Map<string, number>();
-  for (const g of masterGroups) {
-    const sec = String(g.section || "").trim().toUpperCase();
-    const grp = String(g.group || "").trim().toUpperCase();
-    const yr = g.year ?? 3;
-    const sem = g.semester ?? 2;
-    const key = `${yr}-${sem}:${sec}:${grp}`;
-    countMap.set(key, (countMap.get(key) || 0) + g._count._all);
-    const allKey = `${yr}-${sem}:${sec}:ALL`;
-    countMap.set(allKey, (countMap.get(allKey) || 0) + g._count._all);
+  for (const a of officialAllocations) {
+    const sec = String(a.section || "").trim().toUpperCase();
+    const grp = String(a.group || "").trim().toUpperCase();
+    const subj = String(a.subjectCode || "").trim().toUpperCase();
+    const yr = a.year ?? 3;
+    const sem = a.semester ?? 2;
+    if (!sec) continue;
+    const key = `${yr}-${sem}:${subj}:${sec}:${grp}`;
+    countMap.set(key, (countMap.get(key) || 0) + 1);
+    const allKey = `${yr}-${sem}:${subj}:${sec}:ALL`;
+    countMap.set(allKey, (countMap.get(allKey) || 0) + 1);
+    const legacyKey = `${yr}-${sem}:${sec}:${grp}`;
+    countMap.set(legacyKey, (countMap.get(legacyKey) || 0) + 1);
+    const legacyAllKey = `${yr}-${sem}:${sec}:ALL`;
+    countMap.set(legacyAllKey, (countMap.get(legacyAllKey) || 0) + 1);
   }
 
   const isFacultyActor = String(actor?.role || "").toUpperCase() === "FACULTY";
@@ -222,14 +227,15 @@ export async function getHodLabScheduleOptions(actor?: { id: string; role: strin
 
   const subjectByCode = new Map(subjects.map((s) => [s.code.toUpperCase(), s]));
   const filteredAllocations = officialAllocations
-    .filter((a) => !isFacultyActor || a.facultyId === actor?.id)
+    .filter((a) => !isFacultyActor || a.faculty?.email?.toLowerCase() === matchedFacultyProfile?.user?.email?.toLowerCase())
     .map((a) => {
       const sec = String(a.section || "").trim().toUpperCase();
       const grp = String(a.group || "All").trim();
       const grpKey = grp.toUpperCase() === "ALL" ? "ALL" : grp.replace(/^GROUP\s*/i, "").toUpperCase();
+      const subj = String(a.subjectCode || "").trim().toUpperCase();
       const yr = a.year ?? 3;
       const sem = a.semester ?? 2;
-      const sub = subjectByCode.get(String(a.subjectCode || "").toUpperCase());
+      const sub = subjectByCode.get(subj);
       return {
         id: a.id,
         facultyUserId: a.facultyId,
@@ -242,7 +248,7 @@ export async function getHodLabScheduleOptions(actor?: { id: string; role: strin
         year: yr,
         semester: sem,
         semCode: `${yr}-${sem}`,
-        eligibleStudentCount: countMap.get(`${yr}-${sem}:${sec}:${grpKey}`) || 0,
+        eligibleStudentCount: countMap.get(`${yr}-${sem}:${subj}:${sec}:${grpKey}`) || 0,
       };
     });
 
@@ -335,34 +341,37 @@ export async function checkLabScheduleConflicts(params: {
   });
 }
 
-async function resolveEligibleStudentProfiles(sectionId: string, groupName?: string | null) {
+async function resolveEligibleStudentProfiles(
+  sectionId: string,
+  groupName?: string | null,
+  subjectId?: string | null
+) {
   const sec = await prisma.section.findUnique({ where: { id: sectionId }, select: { code: true } });
+  if (!sec?.code) return [];
   const grpClean = (groupName || "").trim();
   const isAll = !grpClean || grpClean.toLowerCase() === "all";
   const grpLetter = grpClean.replace(/^(group|batch)\s*/i, "").trim().toUpperCase();
 
-  const bySectionId = await prisma.studentProfile.findMany({
-    where: {
-      sectionId,
-      isActive: true,
-      ...(isAll ? {} : { OR: [{ batch: grpClean }, { batch: grpLetter }, { batch: `Group ${grpLetter}` }] }),
-    },
-    select: { id: true, registrationNumber: true },
-  });
-  if (bySectionId.length > 0) return bySectionId;
-  if (!sec?.code) return [];
+  let subjectCode: string | null = null;
+  if (subjectId) {
+    const sub = await prisma.subject.findUnique({ where: { id: subjectId }, select: { code: true } });
+    if (sub?.code) subjectCode = sub.code.trim().toUpperCase();
+  }
 
-  const masterRegs = await prisma.studentMaster.findMany({
+  // Strictly use confirmed active LabAllocation rows — never academic StudentMaster.section!
+  const allocs = await prisma.labAllocation.findMany({
     where: {
-      section: sec.code.toUpperCase(),
       isActive: true,
+      section: { equals: sec.code.trim().toUpperCase(), mode: "insensitive" },
+      ...(subjectCode ? { subjectCode: { equals: subjectCode, mode: "insensitive" } } : {}),
       ...(isAll ? {} : { group: grpLetter as any }),
     },
-    select: { registrationNumber: true },
+    select: { student: { select: { registrationNumber: true } } },
   });
-  if (masterRegs.length === 0) return [];
+  const regNos = Array.from(new Set(allocs.map((a) => a.student.registrationNumber).filter(Boolean)));
+  if (regNos.length === 0) return [];
   return prisma.studentProfile.findMany({
-    where: { registrationNumber: { in: masterRegs.map((m) => m.registrationNumber) }, isActive: true },
+    where: { registrationNumber: { in: regNos }, isActive: true },
     select: { id: true, registrationNumber: true },
   });
 }
@@ -440,7 +449,7 @@ export async function createHodLabSchedule(
       },
     });
 
-    const eligibleStudents = await resolveEligibleStudentProfiles(payload.sectionId, payload.groupName);
+    const eligibleStudents = await resolveEligibleStudentProfiles(payload.sectionId, payload.groupName, payload.subjectId);
 
     if (eligibleStudents.length > 0) {
       await tx.labParticipant.createMany({
@@ -1366,7 +1375,7 @@ export async function createRecurringLabSchedule(
     },
   });
 
-  const eligibleStudents = await resolveEligibleStudentProfiles(payload.sectionId, payload.groupName);
+  const eligibleStudents = await resolveEligibleStudentProfiles(payload.sectionId, payload.groupName, payload.subjectId);
   const createdSessions: any[] = [];
   const cursor = new Date(startDt);
   const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];

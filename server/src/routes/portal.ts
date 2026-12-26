@@ -432,12 +432,124 @@ import {
   confirmFacultyAllocationMapping,
   getConsolidatedMappingOverview,
   rollbackAllocationBatch,
+  getFacultyAuthorizedOptions,
+  updateFacultyAllocationMapping,
+  removeFacultyAllocationMapping,
+  exportFacultyAllocatedStudents,
+  getAllocationResetPreview,
+  resetAllLabAllocations,
 } from "../services/facultyMapping.service";
 
 const mappingUpload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 10 * 1024 * 1024 },
 });
+
+router.get(
+  "/allocations/my-options",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  async (req: any, res, next) => {
+    try {
+      const data = await getFacultyAuthorizedOptions(
+        req.user!.id,
+        req.user!.role,
+        req.query?.facultyId ? String(req.query.facultyId) : undefined
+      );
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  "/allocations/export",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  async (req: any, res, next) => {
+    try {
+      const { csv } = await exportFacultyAllocatedStudents({
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        facultyId: req.query?.facultyId ? String(req.query.facultyId) : undefined,
+        subjectCode: req.query?.subjectCode ? String(req.query.subjectCode) : undefined,
+        section: req.query?.section ? String(req.query.section) : undefined,
+      });
+      res.setHeader("Content-Type", "text/csv; charset=utf-8");
+      res.setHeader("Content-Disposition", 'attachment; filename="allocated-students.csv"');
+      res.send(csv);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.patch(
+  "/allocations/:allocationId",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  async (req: any, res, next) => {
+    try {
+      const data = await updateFacultyAllocationMapping({
+        allocationId: req.params.allocationId,
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        section: req.body?.section,
+        group: req.body?.group,
+      });
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete(
+  "/allocations/:allocationId",
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
+  async (req: any, res, next) => {
+    try {
+      const data = await removeFacultyAllocationMapping({
+        allocationId: req.params.allocationId,
+        actorId: req.user!.id,
+        actorRole: req.user!.role,
+        reason: req.body?.reason,
+      });
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  "/hod/allocations/reset-preview",
+  authorize("ADMIN", "SUPER_ADMIN"),
+  async (_req, res, next) => {
+    try {
+      const data = await getAllocationResetPreview();
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  "/hod/allocations/reset",
+  authorize("ADMIN", "SUPER_ADMIN"),
+  async (req: any, res, next) => {
+    try {
+      const data = await resetAllLabAllocations({
+        actorId: req.user!.id,
+        password: String(req.body?.password || ""),
+        confirmation: String(req.body?.confirmation || ""),
+        ipAddress: req.ip || null,
+      });
+      res.json({ success: true, data });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 router.get(
   "/student-master/health",

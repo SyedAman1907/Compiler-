@@ -67,6 +67,57 @@ export function HodAllocationsWorkspace() {
   const [manageGroup, setManageGroup] = useState<"A" | "B">("A");
   const [savingManage, setSavingManage] = useState(false);
 
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetPreview, setResetPreview] = useState<any | null>(null);
+  const [resetPreviewLoading, setResetPreviewLoading] = useState(false);
+  const [resetPassword, setResetPassword] = useState("");
+  const [resetConfirmText, setResetConfirmText] = useState("");
+  const [resetting, setResetting] = useState(false);
+
+  async function openResetModal() {
+    setResetOpen(true);
+    setResetPassword("");
+    setResetConfirmText("");
+    setResetPreviewLoading(true);
+    try {
+      const res = await api.get("/portal/hod/allocations/reset-preview");
+      setResetPreview(res.data?.data || null);
+    } catch {
+      toast.error("Failed to load reset preview");
+    } finally {
+      setResetPreviewLoading(false);
+    }
+  }
+
+  async function handleExecuteReset() {
+    setResetting(true);
+    try {
+      const res = await api.post("/portal/hod/allocations/reset", {
+        password: resetPassword,
+        confirmation: resetConfirmText,
+      });
+      const d = res.data?.data;
+      toast.success(
+        `Reset complete: cleared ${d?.clearedAllocations ?? 0} allocation(s), cancelled ${d?.cancelledFutureSchedules ?? 0} future session(s).`
+      );
+      setResetOpen(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["hod-allocations-faculty-summary"] }),
+        queryClient.invalidateQueries({ queryKey: ["hod-allocations-student-wise"] }),
+        queryClient.invalidateQueries({ queryKey: ["hod-allocations-faculty-students"] }),
+        queryClient.invalidateQueries({ queryKey: ["consolidated-mapping-overview"] }),
+        queryClient.invalidateQueries({ queryKey: ["faculty-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["faculty-students"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["placement-leaderboard"] }),
+      ]);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Allocation reset failed");
+    } finally {
+      setResetting(false);
+    }
+  }
+
   const summaryQuery = useQuery({
     queryKey: ["hod-allocations-faculty-summary", search, subjectCode, group, section],
     queryFn: async () => {
@@ -288,20 +339,28 @@ export function HodAllocationsWorkspace() {
           <Button size="sm" variant="outline" onClick={() => window.print()}>
             <Printer className="h-3.5 w-3.5 mr-1.5" /> Print
           </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-red-700 border-red-200 hover:bg-red-50"
+            onClick={() => void openResetModal()}
+          >
+            Reset Lab Allocations
+          </Button>
         </div>
       </div>
 
       {/* Dynamic Summary Cards (Unique students strictly separated from subject allocations!) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
         {[
-          { label: "Official Students", value: summary?.totalUniqueStudents ?? "—" },
-          { label: "ML Allocated", value: summary?.mlAllocatedStudents ?? summary?.mlAllocations ?? "—" },
+          { label: "Total Official Students", value: summary?.totalUniqueStudents ?? "—" },
+          { label: "ML Allocated", value: summary?.mlAllocatedStudents ?? 0 },
           { label: "ML Unallocated", value: summary?.mlUnallocatedStudents ?? "—" },
-          { label: "CNS Allocated", value: summary?.cnsAllocatedStudents ?? summary?.cnsAllocations ?? "—" },
+          { label: "CNS Allocated", value: summary?.cnsAllocatedStudents ?? 0 },
           { label: "CNS Unallocated", value: summary?.cnsUnallocatedStudents ?? "—" },
-          { label: "Fully Allocated", value: summary?.fullyAllocatedStudents ?? "—" },
-          { label: "Partially Allocated", value: summary?.partiallyAllocatedStudents ?? "—" },
-          { label: "Conflicts", value: summary?.allocationConflicts ?? "—" },
+          { label: "Fully Allocated", value: summary?.fullyAllocatedStudents ?? 0 },
+          { label: "Unallocated Students", value: summary?.unassignedStudents ?? "—" },
+          { label: "Conflicts", value: summary?.allocationConflicts ?? 0 },
         ].map((card) => (
           <div key={card.label} className="rounded-md border border-border bg-card p-3">
             <p className="text-[11px] text-muted-foreground truncate">{card.label}</p>
@@ -407,7 +466,10 @@ export function HodAllocationsWorkspace() {
             <Loader2 className="h-6 w-6 animate-spin" />
           </div>
         ) : laboratories.length === 0 ? (
-          <EmptyState title="No allocations match your filters" description="Try clearing the search or filter selections." />
+          <EmptyState
+            title="No laboratory allocations yet"
+            description="All ML and CNS faculty currently have 0 allocated students. Mappings appear here dynamically as each faculty uploads and confirms their student list."
+          />
         ) : (
           <div className="space-y-6">
             {laboratories.map((lab) => (
@@ -709,6 +771,61 @@ export function HodAllocationsWorkspace() {
             <Button onClick={() => void handleSaveAllocation()} disabled={savingManage}>
               {savingManage && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Save Allocation
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={resetOpen} onOpenChange={setResetOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-red-700">Reset All Laboratory Allocations</DialogTitle>
+          </DialogHeader>
+          {resetPreviewLoading ? (
+            <div className="py-8 flex justify-center">
+              <Loader2 className="h-5 w-5 animate-spin" />
+            </div>
+          ) : (
+            <div className="space-y-3 text-xs">
+              <p className="text-muted-foreground">
+                A recoverable backup snapshot is stored inside <code>AuditLog</code> before clearing. Official student/faculty accounts, submissions, marks, attendance, and completed sessions are preserved.
+              </p>
+              {resetPreview && (
+                <div className="grid grid-cols-2 gap-2 rounded border p-3 bg-muted/20">
+                  <div><span className="text-muted-foreground">Active Allocations to Archive:</span> <strong>{resetPreview.willClear.activeAllocations}</strong></div>
+                  <div><span className="text-muted-foreground">Future Sessions to Cancel:</span> <strong>{resetPreview.willClear.futureScheduledSessions}</strong></div>
+                  <div><span className="text-muted-foreground">Students Preserved:</span> <strong>{resetPreview.willPreserve.studentMaster}</strong></div>
+                  <div><span className="text-muted-foreground">Submissions Preserved:</span> <strong>{resetPreview.willPreserve.submissions}</strong></div>
+                </div>
+              )}
+              <div>
+                <Label>Administrator Password</Label>
+                <Input
+                  type="password"
+                  value={resetPassword}
+                  onChange={(e) => setResetPassword(e.target.value)}
+                  placeholder="Enter HOD password"
+                />
+              </div>
+              <div>
+                <Label>Type <code>RESET LAB ALLOCATIONS</code> to confirm</Label>
+                <Input
+                  value={resetConfirmText}
+                  onChange={(e) => setResetConfirmText(e.target.value)}
+                  placeholder="RESET LAB ALLOCATIONS"
+                />
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setResetOpen(false)}>Cancel</Button>
+            <Button
+              variant="destructive"
+              disabled={resetting || !resetPassword || resetConfirmText !== "RESET LAB ALLOCATIONS"}
+              onClick={() => void handleExecuteReset()}
+            >
+              {resetting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              Confirm Reset
             </Button>
           </DialogFooter>
         </DialogContent>

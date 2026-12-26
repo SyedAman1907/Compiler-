@@ -200,10 +200,15 @@ export function FacultyDashboardPage() {
 }
 
 export function FacultyStudentsPage() {
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
   const [page, setPage] = useState(1);
   const [selectedStudentReg, setSelectedStudentReg] = useState<string | null>(null);
+  const [editAlloc, setEditAlloc] = useState<any | null>(null);
+  const [editSection, setEditSection] = useState("A1");
+  const [editGroup, setEditGroup] = useState("A");
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["faculty-students", page, search, group],
@@ -218,9 +223,64 @@ export function FacultyStudentsPage() {
     },
   });
 
+  async function handleExportCsv() {
+    try {
+      const res = await api.get("/portal/allocations/export", { responseType: "blob" });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "my-allocated-students.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error("Failed to export allocated students");
+    }
+  }
+
+  async function handleSaveEdit() {
+    if (!editAlloc) return;
+    setSavingEdit(true);
+    try {
+      await api.patch(`/portal/allocations/${editAlloc.id}`, {
+        section: editSection,
+        group: editGroup,
+      });
+      toast.success("Mapping updated");
+      setEditAlloc(null);
+      await Promise.all([
+        refetch(),
+        queryClient.invalidateQueries({ queryKey: ["faculty-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["hod-allocations-faculty-summary"] }),
+      ]);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to update mapping");
+    } finally {
+      setSavingEdit(false);
+    }
+  }
+
+  async function handleRemoveAlloc(alloc: any) {
+    if (!window.confirm(`Remove ${alloc.student.registrationNumber} from ${alloc.subjectCode} (${alloc.section || "-"})?`)) {
+      return;
+    }
+    try {
+      await api.delete(`/portal/allocations/${alloc.id}`);
+      toast.success("Student mapping removed");
+      await Promise.all([
+        refetch(),
+        queryClient.invalidateQueries({ queryKey: ["faculty-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["faculty-authorized-options"] }),
+        queryClient.invalidateQueries({ queryKey: ["hod-allocations-faculty-summary"] }),
+      ]);
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || "Failed to remove mapping");
+    }
+  }
+
   if (isError) return <ErrorState onRetry={() => refetch()} />;
 
   const rows = data?.students || [];
+  const totalCount = data?.total ?? 0;
   const columns: Column<any>[] = [
     {
       key: "reg",
@@ -258,6 +318,11 @@ export function FacultyStudentsPage() {
         </span>
       ),
     },
+    {
+      key: "labSec",
+      header: "Lab Section",
+      render: (r) => <span className="font-mono text-xs font-semibold">{r.section || "—"}</span>,
+    },
     { key: "group", header: "Group", render: (r) => `Group ${r.group}` },
     {
       key: "profile",
@@ -274,26 +339,62 @@ export function FacultyStudentsPage() {
       header: "Actions",
       className: "text-right",
       render: (r) => (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-8 text-xs"
-          onClick={() => setSelectedStudentReg(r.student.registrationNumber)}
-        >
-          <Eye className="h-3 w-3 mr-1" /> Profile
-        </Button>
+        <div className="flex items-center justify-end gap-1.5">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs"
+            onClick={() => {
+              setEditAlloc(r);
+              setEditSection(r.section || "A1");
+              setEditGroup(r.group || "A");
+            }}
+          >
+            Edit
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs text-red-700 border-red-200 hover:bg-red-50"
+            onClick={() => void handleRemoveAlloc(r)}
+          >
+            Remove
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-8 text-xs"
+            onClick={() => setSelectedStudentReg(r.student.registrationNumber)}
+          >
+            <Eye className="h-3 w-3 mr-1" /> Profile
+          </Button>
+        </div>
       ),
     },
   ];
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-bold tracking-tight">My Allocated Students</h1>
-        <p className="text-xs text-muted-foreground mt-0.5">
-          Students officially mapped to your laboratory batches
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold tracking-tight">My Allocated Students: {totalCount}</h1>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            Students officially mapped to your laboratory batches
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild size="sm" variant="orange">
+            <Link to="/faculty/mapping">
+              <Plus className="h-3.5 w-3.5 mr-1.5" /> Upload Student List
+            </Link>
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void handleExportCsv()} disabled={totalCount === 0}>
+            <Download className="h-3.5 w-3.5 mr-1.5" /> Export CSV
+          </Button>
+        </div>
       </div>
       <div className="flex flex-wrap gap-3">
         <SearchField
@@ -319,16 +420,68 @@ export function FacultyStudentsPage() {
           <option value="B">Group B</option>
         </select>
       </div>
-      <DataTable
-        columns={columns}
-        data={rows}
-        rowKey={(r) => r.id}
-        loading={isLoading}
-        page={data?.page || 1}
-        totalPages={data?.totalPages || 1}
-        totalItems={data?.total}
-        onPageChange={setPage}
-      />
+      {!isLoading && totalCount === 0 && !search.trim() && !group ? (
+        <div className="rounded-xl border border-dashed border-[#2D493B]/35 bg-[#FAF7F2] p-8 text-center space-y-3">
+          <Users className="h-8 w-8 mx-auto text-[#2D493B]/70" />
+          <p className="text-sm font-semibold text-[#2D493B]">
+            No students allocated yet. Upload your student list to begin.
+          </p>
+          <Button asChild size="sm" variant="orange">
+            <Link to="/faculty/mapping">Go to Student Mapping</Link>
+          </Button>
+        </div>
+      ) : (
+        <DataTable
+          columns={columns}
+          data={rows}
+          rowKey={(r) => r.id}
+          loading={isLoading}
+          page={data?.page || 1}
+          totalPages={data?.totalPages || 1}
+          totalItems={data?.total}
+          onPageChange={setPage}
+        />
+      )}
+      {editAlloc && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-sm rounded-xl border border-border bg-card p-5 space-y-4 shadow-lg">
+            <h2 className="text-sm font-bold">
+              Edit Mapping — {editAlloc.student.registrationNumber} ({editAlloc.subjectCode})
+            </h2>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <Label>Lab Section</Label>
+                <select
+                  value={editSection}
+                  onChange={(e) => setEditSection(e.target.value)}
+                  className="w-full mt-1 rounded-md border border-input bg-background px-2 py-2 text-xs"
+                >
+                  {["A1", "A2", "A3", "A4", "A5", "A6"].map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <Label>Group</Label>
+                <select
+                  value={editGroup}
+                  onChange={(e) => setEditGroup(e.target.value)}
+                  className="w-full mt-1 rounded-md border border-input bg-background px-2 py-2 text-xs"
+                >
+                  <option value="A">Group A</option>
+                  <option value="B">Group B</option>
+                </select>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button size="sm" variant="outline" onClick={() => setEditAlloc(null)}>Cancel</Button>
+              <Button size="sm" variant="orange" disabled={savingEdit} onClick={() => void handleSaveEdit()}>
+                Save
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
       <StudentDetailsDrawer
         identifier={selectedStudentReg}
         onClose={() => setSelectedStudentReg(null)}

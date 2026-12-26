@@ -1349,11 +1349,12 @@ export async function manageHodAllocation(params: {
   const reqSection = params.section ? params.section.trim().toUpperCase() : undefined;
   const targetGroup = params.group || (student.group as "A" | "B") || "A";
 
-  const existing = await prisma.labAllocation.findFirst({
+  const existing = await prisma.labAllocation.findUnique({
     where: {
-      studentId: student.id,
-      subjectCode: params.subjectCode,
-      isActive: true,
+      studentId_subjectCode: {
+        studentId: student.id,
+        subjectCode: params.subjectCode,
+      },
     },
   });
 
@@ -1364,9 +1365,10 @@ export async function manageHodAllocation(params: {
       data: {
         facultyId: faculty.id,
         group: targetGroup,
-        ...(reqSection ? { section: reqSection, status: "ACTIVE" } : {}),
+        ...(reqSection ? { section: reqSection, status: "ACTIVE" } : { status: existing.section ? "ACTIVE" : "NEEDS_VERIFICATION" }),
         subjectName,
         allocatedBy: params.actorUserId,
+        isActive: true,
       },
     });
   } else {

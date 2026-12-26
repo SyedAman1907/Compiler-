@@ -464,7 +464,7 @@ export async function saveInternalMarksBulk(
           studentMasterId: alloc.student.id,
           registrationNumber: reg,
           studentName: alloc.student.fullName,
-          section: alloc.section || alloc.student.section,
+          section: alloc.section || "UNALLOCATED",
           groupName: alloc.group || alloc.student.group,
           subjectCode: assessment.subjectCode,
           facultyId: facultyMaster.id,

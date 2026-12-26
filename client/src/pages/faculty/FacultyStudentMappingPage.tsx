@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Upload,
   Download,
@@ -26,6 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 
 export function FacultyStudentMappingPage() {
   const { user } = useAuthStore();
+  const queryClient = useQueryClient();
   const isHod = user?.role === "ADMIN" || user?.role === "SUPER_ADMIN";
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -47,6 +48,38 @@ export function FacultyStudentMappingPage() {
   const [lastMode, setLastMode] = useState<"file" | "paste" | null>(null);
   const [uploading, setUploading] = useState(false);
 
+  const { data: myOptions, refetch: refetchOptions } = useQuery({
+    queryKey: ["faculty-authorized-options", facultyId],
+    queryFn: async () => {
+      const q = isHod && facultyId ? `?facultyId=${encodeURIComponent(facultyId)}` : "";
+      const res = await api.get(`/portal/allocations/my-options${q}`);
+      return res.data?.data;
+    },
+  });
+
+  const authorizedSubjects: Array<{ code: string; name: string }> =
+    myOptions?.authorizedSubjects || [
+      { code: "ML", name: "Machine Learning Lab" },
+      { code: "CNS", name: "Cryptography & Network Security Lab" },
+    ];
+  const authorizedSections: string[] =
+    myOptions?.authorizedSectionsBySubject?.[subjectCode] || ["A1", "A2", "A3", "A4", "A5", "A6"];
+
+  useEffect(() => {
+    if (authorizedSubjects.length > 0 && !authorizedSubjects.some((s) => s.code === subjectCode)) {
+      setSubjectCode(authorizedSubjects[0].code);
+    }
+  }, [authorizedSubjects, subjectCode]);
+
+  useEffect(() => {
+    if (authorizedSections.length > 0 && !authorizedSections.includes(section)) {
+      const nextSec = authorizedSections[0];
+      setSection(nextSec);
+      const grp = myOptions?.authorizedGroupsBySection?.[nextSec];
+      if (grp === "A" || grp === "B") setGroup(grp);
+    }
+  }, [authorizedSections, section, myOptions]);
+
   const {
     data: overview,
     isLoading: overviewLoading,
@@ -60,6 +93,23 @@ export function FacultyStudentMappingPage() {
       return res.data?.data;
     },
   });
+
+  async function handleExportAllocated() {
+    try {
+      const p = new URLSearchParams();
+      if (subjectCode) p.set("subjectCode", subjectCode);
+      if (isHod && facultyId) p.set("facultyId", facultyId);
+      const res = await api.get(`/portal/allocations/export?${p.toString()}`, { responseType: "blob" });
+      const url = URL.createObjectURL(res.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `allocated-students-${subjectCode || "all"}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error("Failed to export allocated students");
+    }
+  }
 
   const handleFilePreview = useCallback(
     async (f: File) => {
@@ -218,7 +268,15 @@ export function FacultyStudentMappingPage() {
       toast.success(`Allocated ${d?.created ?? 0} student(s) (Reassigned: ${d?.reassigned ?? 0})`);
       setPreview(null);
       setPastedText("");
-      void refetchOverview();
+      void Promise.all([
+        refetchOverview(),
+        refetchOptions(),
+        queryClient.invalidateQueries({ queryKey: ["faculty-dashboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["faculty-students"] }),
+        queryClient.invalidateQueries({ queryKey: ["hod-allocations-faculty-summary"] }),
+        queryClient.invalidateQueries({ queryKey: ["hod-allocations-student-wise"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-dashboard"] }),
+      ]);
     },
     onError: (err: any) => toast.error(err?.response?.data?.error || "Allocation failed"),
   });
@@ -286,9 +344,21 @@ export function FacultyStudentMappingPage() {
             <Badge variant={health.connected ? "success" : "destructive"}>{health.mode}</Badge>
             <span className="text-muted-foreground">{health.message}</span>
           </div>
-          <span className="font-mono font-semibold">
-            {overview?.totalAllocations ?? 0} active allocations • {overview?.unallocatedStudents?.length ?? 0} unallocated
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-mono font-semibold">
+              {isHod
+                ? `${overview?.totalAllocations ?? 0} active allocations • ${overview?.unallocatedStudents?.length ?? 0} unallocated`
+                : `My Allocated Students: ${myOptions?.allocatedCount ?? 0}`}
+            </span>
+            <Button variant="outline" size="sm" className="h-7 text-[11px]" onClick={() => void handleExportAllocated()}>
+              <Download className="h-3 w-3 mr-1" /> Export Allocated
+            </Button>
+          </div>
+        </div>
+      )}
+      {!isHod && (myOptions?.allocatedCount ?? 0) === 0 && (
+        <div className="mb-5 rounded-xl border border-dashed border-[#2D493B]/40 bg-[#FAF7F2] px-4 py-3 text-xs text-[#2D493B]">
+          <strong>My Allocated Students: 0</strong> — No students allocated yet. Upload your student list to begin. Academic section and group columns in uploaded files are ignored; your selected laboratory section and group apply.
         </div>
       )}
 
@@ -316,13 +386,38 @@ export function FacultyStudentMappingPage() {
                 <Input type="number" min={1} max={2} value={semester} onChange={(e) => setSemester(Number(e.target.value))} />
               </div>
               <div>
-                <Label className="text-[11px]">Lab Subject Code</Label>
-                <Input value={subjectCode} onChange={(e) => setSubjectCode(e.target.value.toUpperCase())} placeholder="ML / CNS" />
+                <Label className="text-[11px]">Laboratory Subject</Label>
+                <select
+                  value={subjectCode}
+                  onChange={(e) => setSubjectCode(e.target.value)}
+                  className="w-full rounded-md border border-input bg-background px-2 py-2 text-xs"
+                >
+                  {authorizedSubjects.map((s) => (
+                    <option key={s.code} value={s.code}>
+                      {s.code} — {s.name}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 <div>
-                  <Label className="text-[11px]">Section</Label>
-                  <Input value={section} onChange={(e) => setSection(e.target.value.toUpperCase())} />
+                  <Label className="text-[11px]">Lab Section</Label>
+                  <select
+                    value={section}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setSection(next);
+                      const grp = myOptions?.authorizedGroupsBySection?.[next];
+                      if (grp === "A" || grp === "B") setGroup(grp);
+                    }}
+                    className="w-full rounded-md border border-input bg-background px-2 py-2 text-xs"
+                  >
+                    {authorizedSections.map((sec) => (
+                      <option key={sec} value={sec}>
+                        {sec}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 <div>
                   <Label className="text-[11px]">Group</Label>

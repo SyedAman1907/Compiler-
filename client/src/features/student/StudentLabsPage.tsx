@@ -210,10 +210,13 @@ export function StudentLabsPage() {
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-['Quicksand',sans-serif] font-bold text-[#2D493B] dark:text-[#F3EADB]">
                     <FlaskConical className="h-4 w-4 text-[#FF7F50]" />
-                    <span>{u.subjectCode} — Not Allocated</span>
+                    <span>{u.subjectCode}: Not Allocated</span>
                   </div>
                   <StatusBadge label="Pending Mapping" variant="warning" />
                 </div>
+                <p className="text-xs font-medium text-foreground/80">
+                  Assigned Faculty: <span className="font-semibold">Not Assigned</span>
+                </p>
                 <p className="text-xs text-muted-foreground">
                   Waiting for the respective faculty to upload and confirm your laboratory allocation.
                 </p>

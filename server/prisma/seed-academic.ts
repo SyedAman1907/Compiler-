@@ -100,71 +100,13 @@ async function main() {
   const iii = await prisma.studentMaster.count({ where: { year: 3, semester: 2, isActive: true } });
   console.log("[Seed Academic] Student totals:", { totalStudents, groupA, groupB, iiiYearIISem: iii });
 
-  // --- Lab Allocations: ML Lab + CNS Lab for every III-II student ---
-  const iiiStudents = await prisma.studentMaster.findMany({
-    where: { year: 3, semester: 2, isActive: true },
-    orderBy: { registrationNumber: "asc" },
-  });
-
-  const allFaculty = await prisma.facultyMaster.findMany({ where: { isActive: true } });
-  const mlFacultyList = allFaculty.filter((f) => f.employeeId === "EMP1001" || f.employeeId === "EMP1003" || f.employeeId === "EMP1005");
-  const cnsFacultyList = allFaculty.filter((f) => f.employeeId === "EMP1002" || f.employeeId === "EMP1004");
-
-  let mlCount = 0;
-  let cnsCount = 0;
-
-  for (let i = 0; i < iiiStudents.length; i++) {
-    const s = iiiStudents[i];
-    const mlFac = mlFacultyList[i % mlFacultyList.length];
-    const cnsFac = cnsFacultyList[i % cnsFacultyList.length];
-
-    try {
-      await prisma.labAllocation.create({
-        data: {
-          studentId: s.id,
-          facultyId: mlFac.id,
-          subjectCode: "ML",
-          subjectName: "Machine Learning Lab",
-          group: s.group,
-          section: s.section || null,
-          academicYear: ACADEMIC_YEAR,
-          batch: BATCH,
-          year: s.year,
-          semester: s.semester,
-          isActive: true,
-        },
-      });
-      mlCount++;
-    } catch (e: any) {
-      if (e.code !== "P2002") throw e;
-    }
-
-    try {
-      await prisma.labAllocation.create({
-        data: {
-          studentId: s.id,
-          facultyId: cnsFac.id,
-          subjectCode: "CNS",
-          subjectName: "Cryptography & Network Security Lab",
-          group: s.group,
-          section: s.section || null,
-          academicYear: ACADEMIC_YEAR,
-          batch: BATCH,
-          year: s.year,
-          semester: s.semester,
-          isActive: true,
-        },
-      });
-      cnsCount++;
-    } catch (e: any) {
-      if (e.code !== "P2002") throw e;
-    }
-  }
-
-  const totalAllocs = await prisma.labAllocation.count();
-  const mlAllocs = await prisma.labAllocation.count({ where: { subjectCode: "ML" } });
-  const cnsAllocs = await prisma.labAllocation.count({ where: { subjectCode: "CNS" } });
-  console.log("[Seed Academic] Allocation totals:", { totalAllocs, mlAllocs, cnsAllocs });
+  // NOTE: Automatic laboratory allocation has been intentionally removed.
+  // Faculty members upload and confirm their own subject-specific student mappings
+  // independently from the Faculty Student Mapping workspace.
+  const totalAllocs = await prisma.labAllocation.count({ where: { isActive: true } });
+  const mlAllocs = await prisma.labAllocation.count({ where: { subjectCode: "ML", isActive: true } });
+  const cnsAllocs = await prisma.labAllocation.count({ where: { subjectCode: "CNS", isActive: true } });
+  console.log("[Seed Academic] Active allocation totals (faculty-driven only):", { totalAllocs, mlAllocs, cnsAllocs });
 
   console.log("[Seed Academic] Academic master seed complete.");
 }
