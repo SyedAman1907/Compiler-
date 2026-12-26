@@ -5,8 +5,8 @@ import { logger } from "../../lib/logger";
 
 const MAX_RETURNED_ROWS = 500;
 const QUERY_TIMEOUT_MS = 8_000;
-const MAX_WORKSPACES = 60;
-const WORKSPACE_TTL_MS = 30 * 60_000;
+const MAX_WORKSPACES = 15;
+const WORKSPACE_TTL_MS = 10 * 60_000;
 
 interface SqlWorkspaceEntry {
   key: string;
@@ -412,14 +412,15 @@ export async function evaluateSqlSubmission(params: {
   const timeoutMs = Math.min(10_000, Math.max(1_000, params.timeoutMs || 5_000));
   const ordered = Boolean(params.ordered);
 
-  const runFresh = async (sqlToRun: string) => {
-    const db = new PGlite();
+  const runInSchema = async (db: PGlite, schemaName: string, sqlToRun: string) => {
     try {
-      await db.waitReady;
+      await db.exec(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE; CREATE SCHEMA "${schemaName}"; SET search_path TO "${schemaName}";`);
       if (params.schemaSql?.trim()) await withTimeout(db.exec(params.schemaSql), timeoutMs);
       if (params.seedSql?.trim()) await withTimeout(db.exec(params.seedSql), timeoutMs);
       const res = (await withTimeout(db.exec(sqlToRun), timeoutMs)) as any[];
-      let finalRes = [...res].reverse().find((r) => Array.isArray(r?.fields) && r.fields.length > 0) || res[res.length - 1];
+      let finalRes =
+        [...res].reverse().find((r) => Array.isArray(r?.fields) && r.fields.length > 0) ||
+        res[res.length - 1];
       if (params.verificationSql?.trim()) {
         const vRes = (await withTimeout(db.exec(params.verificationSql), timeoutMs)) as any[];
         finalRes = vRes[vRes.length - 1];
@@ -435,13 +436,23 @@ export async function evaluateSqlSubmission(params: {
       };
     } catch (err: any) {
       return { ok: false, rows: [], error: err?.message || "SQL evaluation error" };
-    } finally {
-      await db.close().catch(() => {});
     }
   };
 
+  // Use a single ephemeral PGlite instance with separate schemas to halve memory & startup time
   const startedAt = Date.now();
-  const actual = await runFresh(params.submittedSql);
+  const evalDb = new PGlite();
+  let actual: { ok: boolean; rows: Record<string, any>[]; error: string | null };
+  let refResult: { ok: boolean; rows: Record<string, any>[]; error: string | null } | null = null;
+  try {
+    await evalDb.waitReady;
+    actual = await runInSchema(evalDb, "student_eval", params.submittedSql);
+    if (actual.ok && !params.expectedRows && params.referenceSql?.trim()) {
+      refResult = await runInSchema(evalDb, "ref_eval", params.referenceSql);
+    }
+  } finally {
+    await evalDb.close().catch(() => {});
+  }
   const executionTimeMs = Date.now() - startedAt;
 
   if (!actual.ok) {
@@ -457,12 +468,11 @@ export async function evaluateSqlSubmission(params: {
   }
 
   let expectedRows = params.expectedRows;
-  if (!expectedRows && params.referenceSql?.trim()) {
-    const ref = await runFresh(params.referenceSql);
-    if (!ref.ok) {
+  if (!expectedRows && refResult) {
+    if (!refResult.ok) {
       throw new ApiError("Reference SQL failed to execute during evaluation", 500);
     }
-    expectedRows = ref.rows;
+    expectedRows = refResult.rows;
   }
 
   if (!expectedRows) {
