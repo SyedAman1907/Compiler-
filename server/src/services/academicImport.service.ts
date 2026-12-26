@@ -461,51 +461,12 @@ export async function createLabAllocations(
       );
     }
 
-    let studentIndex = 0;
-    for (const mapping of subjectConfig.facultyMappings) {
-      const faculty = await prisma.facultyMaster.findUnique({
-        where: { employeeId: mapping.facultyEmployeeId },
-      });
-
-      if (!faculty) {
-        throw new ApiError(
-          `Faculty not found: ${mapping.facultyEmployeeId}`,
-          404
-        );
-      }
-
-      const assignedStudents = students.slice(studentIndex, studentIndex + mapping.studentCount);
-      studentIndex += mapping.studentCount;
-
-      for (const student of assignedStudents) {
-        try {
-          const allocation = await prisma.labAllocation.create({
-            data: {
-              studentId: student.id,
-              facultyId: faculty.id,
-              subjectCode: subjectConfig.subjectCode,
-              subjectName: subjectConfig.subjectName,
-              group: subjectConfig.group,
-              section: student.section,
-              academicYear,
-              batch,
-              year,
-              semester,
-            },
-          });
-          allocations.push(allocation);
-        } catch (err) {
-          // Skip duplicate allocations
-        }
-      }
-    }
-
-    if (studentIndex < students.length) {
-      throw new ApiError(
-        `Not all students allocated for ${subjectConfig.subjectName}. ${students.length - studentIndex} students unassigned.`,
-        400
-      );
-    }
+    // Faculty-driven policy: automatic laboratory allocation by student count/section is disabled.
+    // Authorized faculty must map students explicitly via /api/portal/allocations/preview & /confirm.
+    throw new ApiError(
+      "Automatic student laboratory allocation is disabled. Use Faculty Student Mapping (Excel/CSV upload or pasted list) to create subject-specific allocations.",
+      400
+    );
   }
 
   return allocations;

@@ -1013,17 +1013,29 @@ async function _getHodFacultyAllocationsSummary(params: {
   const cnsCount = activeAllocs.filter((a) => a.subjectCode === "CNS").length;
 
   // Detect students with fewer than 2 active labs (unassigned) or >1 in same subject (conflicts)
+  const mlStudents = new Set<string>();
+  const cnsStudents = new Set<string>();
   const studentSubCount = new Map<string, number>();
   const studentSet = new Set<string>();
   let conflicts = 0;
   for (const a of activeAllocs) {
     studentSet.add(a.studentId);
+    if (a.subjectCode === "ML") mlStudents.add(a.studentId);
+    if (a.subjectCode === "CNS") cnsStudents.add(a.studentId);
     const k = `${a.studentId}:${a.subjectCode}`;
     const next = (studentSubCount.get(k) || 0) + 1;
     studentSubCount.set(k, next);
     if (next === 2) conflicts += 1;
   }
   const unassignedStudents = allStudentsCount.filter((s) => !studentSet.has(s.id)).length;
+  const mlAllocatedStudents = allStudentsCount.filter((s) => mlStudents.has(s.id)).length;
+  const cnsAllocatedStudents = allStudentsCount.filter((s) => cnsStudents.has(s.id)).length;
+  const fullyAllocatedStudents = allStudentsCount.filter(
+    (s) => mlStudents.has(s.id) && cnsStudents.has(s.id)
+  ).length;
+  const partiallyAllocatedStudents = allStudentsCount.filter(
+    (s) => (mlStudents.has(s.id) ? 1 : 0) + (cnsStudents.has(s.id) ? 1 : 0) === 1
+  ).length;
 
   // Completed program count per subject
   const completedBySubject = await prisma.submission.groupBy({
@@ -1052,7 +1064,7 @@ async function _getHodFacultyAllocationsSummary(params: {
   for (const a of activeAllocs) {
     if (params.subjectCode && a.subjectCode !== params.subjectCode) continue;
     if (params.group && (params.group === "A" || params.group === "B") && a.group !== params.group) continue;
-    if (params.section && (a.section || a.student?.section || "").toUpperCase() !== params.section.toUpperCase()) continue;
+    if (params.section && (a.section || "").toUpperCase() !== params.section.toUpperCase()) continue;
 
     const facName = formatFacultyName(a.faculty?.title, a.faculty?.fullName);
     if (
@@ -1081,7 +1093,7 @@ async function _getHodFacultyAllocationsSummary(params: {
       };
       buckets.set(key, b);
     }
-    const allocSec = a.section || a.student?.section;
+    const allocSec = a.section;
     if (allocSec) b.sections.add(allocSec);
     b.studentIds.add(a.studentId);
   }
@@ -1149,6 +1161,12 @@ async function _getHodFacultyAllocationsSummary(params: {
       totalAllocations: activeAllocs.length,
       mlAllocations: mlCount,
       cnsAllocations: cnsCount,
+      mlAllocatedStudents,
+      mlUnallocatedStudents: Math.max(0, totalUniqueStudents - mlAllocatedStudents),
+      cnsAllocatedStudents,
+      cnsUnallocatedStudents: Math.max(0, totalUniqueStudents - cnsAllocatedStudents),
+      fullyAllocatedStudents,
+      partiallyAllocatedStudents,
       unassignedStudents,
       allocationConflicts: conflicts,
     },
@@ -2147,47 +2165,46 @@ export async function createHodFacultyWithAllocations(
       });
     }
 
+    // Faculty-driven policy: record authorized FacultySubjectAssignment rows ONLY.
+    // Do NOT automatically enroll students based on StudentMaster.section!
     let assignedStudentCount = 0;
     for (const alloc of payload.allocations || []) {
       const subCode = String(alloc.subjectCode || "").trim().toUpperCase();
       const sec = String(alloc.section || "").trim().toUpperCase();
-      const grp = String(alloc.group || "ALL").trim().toUpperCase();
+      const grp = String(alloc.group || "A").trim().toUpperCase() === "B" ? "B" : "A";
       const yr = alloc.year || defaultYear;
       const sem = alloc.semester || defaultSem;
       if (!subCode || !sec) continue;
-
-      const students = await tx.studentMaster.findMany({
-        where: {
-          isActive: true,
-          year: yr,
-          semester: sem,
-          section: sec,
-          ...(grp === "A" || grp === "B" ? { group: grp as any } : {}),
-        },
-        select: { id: true, batch: true, group: true },
-      });
-      if (students.length > 0) {
-        const subName =
-          alloc.subjectName?.trim() ||
-          (subCode === "ML" ? "Machine Learning Lab" : subCode === "CNS" ? "Cryptography & Network Security Lab" : subCode);
-        const createdAllocs = await tx.labAllocation.createMany({
-          data: students.map((s) => ({
+      const subName =
+        alloc.subjectName?.trim() ||
+        (subCode === "ML" ? "Machine Learning Lab" : subCode === "CNS" ? "Cryptography & Network Security Lab" : subCode);
+      await tx.facultySubjectAssignment
+        .upsert({
+          where: {
+            facultyId_subjectCode_academicYear_year_semester_labSection: {
+              facultyId: facultyMaster.id,
+              subjectCode: subCode,
+              academicYear: acadYear,
+              year: yr,
+              semester: sem,
+              labSection: sec,
+            },
+          },
+          create: {
+            facultyId: facultyMaster.id,
+            subjectCode: subCode,
+            subjectName: subName,
             academicYear: acadYear,
             year: yr,
             semester: sem,
-            batch: s.batch || "2024",
-            section: sec,
-            group: s.group,
-            subjectCode: subCode,
-            subjectName: subName,
-            studentId: s.id,
-            facultyId: facultyMaster.id,
+            labSection: sec,
+            labGroup: grp as any,
             isActive: true,
-          })),
-          skipDuplicates: true,
-        });
-        assignedStudentCount += createdAllocs.count;
-      }
+          },
+          update: { isActive: true, labGroup: grp as any, subjectName: subName },
+        })
+        .catch(() => {});
+      assignedStudentCount += 0;
     }
 
     await tx.auditLog.create({
@@ -2416,12 +2433,8 @@ export async function reconcileOfficialFacultyAndAllocations(
         });
       }
 
-      await tx.labAllocation.updateMany({
-        where: { year: 3, semester: 2, isActive: true },
-        data: { isActive: false },
-      });
-
-      // 4. Create the 12 official 3-2 laboratory-section allocations
+      // Faculty-driven policy: preserve existing verified LabAllocation rows!
+      // Only update/upsert FacultySubjectAssignment authorizations below.
       let allocationsCreated = 0;
       for (const f of payload.facultyAccounts) {
         const fmId = facultyMasterByEmail.get(f.email.trim().toLowerCase());
@@ -2429,57 +2442,35 @@ export async function reconcileOfficialFacultyAndAllocations(
         for (const a of f.assignments) {
           const sec = a.section.toUpperCase();
           const subCode = a.subjectCode.toUpperCase();
-          const secStudents = studentBySec.get(sec) || [];
-          if (secStudents.length === 0) continue;
-
-          // Update existing rows if present, then insert any missing rows
-          const updated = await tx.labAllocation.updateMany({
-            where: {
-              year: 3,
-              semester: 2,
-              subjectCode: subCode,
-              studentId: { in: secStudents.map((s) => s.id) },
-            },
-            data: {
-              section: sec,
-              group: a.group as any,
-              facultyId: fmId,
-              subjectName: a.subjectName,
-              isActive: true,
-            },
-          });
-          allocationsCreated += updated.count;
-
-          const existingRows = await tx.labAllocation.findMany({
-            where: {
-              year: 3,
-              semester: 2,
-              subjectCode: subCode,
-              studentId: { in: secStudents.map((s) => s.id) },
-            },
-            select: { studentId: true },
-          });
-          const existingIds = new Set(existingRows.map((e) => e.studentId));
-          const toInsert = secStudents.filter((s) => !existingIds.has(s.id));
-          if (toInsert.length > 0) {
-            const ins = await tx.labAllocation.createMany({
-              data: toInsert.map((st) => ({
+          // Faculty-driven policy: record authorized FacultySubjectAssignment only.
+          // NEVER automatically copy/overwrite LabAllocation rows using StudentMaster.section!
+          await tx.facultySubjectAssignment
+            .upsert({
+              where: {
+                facultyId_subjectCode_academicYear_year_semester_labSection: {
+                  facultyId: fmId,
+                  subjectCode: subCode,
+                  academicYear: "2026-2027",
+                  year: 3,
+                  semester: 2,
+                  labSection: sec,
+                },
+              },
+              create: {
+                facultyId: fmId,
+                subjectCode: subCode,
+                subjectName: a.subjectName,
                 academicYear: "2026-2027",
                 year: 3,
                 semester: 2,
-                batch: st.batch,
-                section: sec,
-                group: a.group as any,
-                subjectCode: subCode,
-                subjectName: a.subjectName,
-                studentId: st.id,
-                facultyId: fmId,
+                labSection: sec,
+                labGroup: a.group as any,
                 isActive: true,
-              })),
-              skipDuplicates: true,
-            });
-            allocationsCreated += ins.count;
-          }
+              },
+              update: { isActive: true, labGroup: a.group as any, subjectName: a.subjectName },
+            })
+            .catch(() => {});
+          allocationsCreated += 0;
         }
       }
 

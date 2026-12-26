@@ -362,6 +362,23 @@ export async function previewFacultyAllocationMapping(params: {
     if (!official) {
       const parsedDob = item.dob ? normalizeDob(item.dob) : { iso: null, display: null, error: null };
       const hasValidDob = Boolean(parsedDob.iso && parsedDob.display);
+      if (!isHod) {
+        // Faculty cannot create new StudentMaster identities — route unmatched students to HOD!
+        rows.push({
+          rowNumber: idx + 1,
+          registrationNumber: reg,
+          uploadedName: item.name,
+          officialName: null,
+          officialDepartment: null,
+          officialYear: null,
+          officialSemester: null,
+          officialSection: null,
+          officialGroup: null,
+          status: "not_found",
+          reason: "Official student record not found. Contact HOD for student registration before mapping.",
+        });
+        return;
+      }
       const hasName = Boolean(item.name && item.name.trim());
       const notes: string[] = [];
       if (!hasName) notes.push("PROFILE_INCOMPLETE");
@@ -570,6 +587,7 @@ export async function confirmFacultyAllocationMapping(params: {
 
   for (const reg of cleanRegs) {
     if (studentByReg.has(reg)) continue;
+    if (!isHod) continue; // Faculty cannot create unauthorized student identities!
     const ns = newMetaByReg.get(reg);
     const fullName = String(ns?.fullName || "").trim() || reg;
     const hasRealName = Boolean(ns?.fullName && ns.fullName.trim());
@@ -595,7 +613,7 @@ export async function confirmFacultyAllocationMapping(params: {
       let studentsCreated = 0;
       const toCreateMaster = preparedNewStudents.filter((pns) => !studentByReg.has(pns.reg));
       if (toCreateMaster.length > 0) {
-        const secUpper = params.section ? params.section.toUpperCase() : "A1";
+        const secUpper = params.section ? params.section.toUpperCase() : null;
         const grpVal = ((params.group || "A").toUpperCase() === "B" ? "B" : "A") as AllocationGroup;
         const acadYear = params.academicYear || "2026-2027";
         const yr = params.year || 3;

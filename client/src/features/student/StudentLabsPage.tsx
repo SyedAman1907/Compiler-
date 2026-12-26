@@ -191,14 +191,37 @@ export function StudentLabsPage() {
         </Button>
       </div>
 
-      {laboratories.length === 0 ? (
-        <EmptyState
-          icon={FlaskConical}
-          title="No laboratories assigned"
-          description="Your official laboratory allocations have not been configured yet."
-        />
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      {(() => {
+        const allocatedCodes = new Set(laboratories.map((l: any) => String(l.subjectCode).toUpperCase()));
+        const unallocatedLabs = ["ML", "CNS"]
+          .filter((code) => !allocatedCodes.has(code))
+          .map((code) => ({
+            subjectCode: code,
+            subjectName: code === "ML" ? "Machine Learning Lab" : "Cryptography & Network Security Lab",
+          }));
+
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {unallocatedLabs.map((u) => (
+              <div
+                key={`unalloc-${u.subjectCode}`}
+                className="rounded-xl border border-dashed border-[#2D493B]/30 bg-[#FAF7F2] dark:bg-zinc-900 p-5 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-['Quicksand',sans-serif] font-bold text-[#2D493B] dark:text-[#F3EADB]">
+                    <FlaskConical className="h-4 w-4 text-[#FF7F50]" />
+                    <span>{u.subjectCode} — Not Allocated</span>
+                  </div>
+                  <StatusBadge label="Pending Mapping" variant="warning" />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Waiting for the respective faculty to upload and confirm your laboratory allocation.
+                </p>
+                <p className="text-[11px] text-muted-foreground">
+                  You can continue practicing independently in the general compiler workspace.
+                </p>
+              </div>
+            ))}
           {laboratories.map((lab: any) => {
             const rec = (Array.isArray(labRecords) ? labRecords : []).find(
               (r: any) => r.subjectCode === lab.subjectCode
@@ -509,7 +532,8 @@ export function StudentLabsPage() {
             );
           })}
         </div>
-      )}
+        );
+      })()}
 
       {/* Scheduled Sessions */}
       <div className="rounded-xl border border-border bg-card p-5 space-y-4">

@@ -291,16 +291,16 @@ export function HodAllocationsWorkspace() {
         </div>
       </div>
 
-      {/* 8 Dynamic Summary Cards */}
+      {/* Dynamic Summary Cards (Unique students strictly separated from subject allocations!) */}
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
         {[
-          { label: "Unique Students", value: summary?.totalUniqueStudents ?? "—" },
-          { label: "Total Faculty", value: summary?.totalFaculty ?? "—" },
-          { label: "Laboratories", value: summary?.totalLaboratories ?? "—" },
-          { label: "Total Allocations", value: summary?.totalAllocations ?? "—" },
-          { label: "ML Allocations", value: summary?.mlAllocations ?? "—" },
-          { label: "CNS Allocations", value: summary?.cnsAllocations ?? "—" },
-          { label: "Unassigned", value: summary?.unassignedStudents ?? "—" },
+          { label: "Official Students", value: summary?.totalUniqueStudents ?? "—" },
+          { label: "ML Allocated", value: summary?.mlAllocatedStudents ?? summary?.mlAllocations ?? "—" },
+          { label: "ML Unallocated", value: summary?.mlUnallocatedStudents ?? "—" },
+          { label: "CNS Allocated", value: summary?.cnsAllocatedStudents ?? summary?.cnsAllocations ?? "—" },
+          { label: "CNS Unallocated", value: summary?.cnsUnallocatedStudents ?? "—" },
+          { label: "Fully Allocated", value: summary?.fullyAllocatedStudents ?? "—" },
+          { label: "Partially Allocated", value: summary?.partiallyAllocatedStudents ?? "—" },
           { label: "Conflicts", value: summary?.allocationConflicts ?? "—" },
         ].map((card) => (
           <div key={card.label} className="rounded-md border border-border bg-card p-3">
