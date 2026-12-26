@@ -296,22 +296,26 @@ async function _getStudentDashboard(userId: string) {
   const endOfDay = new Date(now);
   endOfDay.setHours(23, 59, 59, 999);
 
-  // Also fetch LabSchedules matching student's section if any exist
-  const schedules = await prisma.labSchedule.findMany({
-    where: {
-      section: {
-        name: studentMaster.section || undefined,
-      },
-    },
-    include: {
-      subject: { select: { name: true, code: true } },
-      faculty: {
-        select: { user: { select: { fullName: true } } },
-      },
-    },
-    orderBy: { scheduledStartAt: "asc" },
-    take: 20,
-  });
+  // Fetch LabSchedules matching the student's subject-specific laboratory sections (never StudentMaster.section!)
+  const allocPairs = studentMaster.allocations
+    .filter((a) => Boolean(a.section))
+    .map((a) => ({
+      subject: { code: { equals: a.subjectCode, mode: "insensitive" as const } },
+      section: { name: { equals: a.section!, mode: "insensitive" as const } },
+    }));
+  const schedules = allocPairs.length
+    ? await prisma.labSchedule.findMany({
+        where: { OR: allocPairs },
+        include: {
+          subject: { select: { name: true, code: true } },
+          faculty: {
+            select: { user: { select: { fullName: true } } },
+          },
+        },
+        orderBy: { scheduledStartAt: "asc" },
+        take: 20,
+      })
+    : [];
 
   const todaySessions = schedules.filter(
     (s) => s.scheduledStartAt >= startOfDay && s.scheduledStartAt <= endOfDay
@@ -1216,7 +1220,7 @@ export async function getHodFacultyGroupStudents(params: {
       fullName: r.student.fullName,
       year: r.student.year,
       semester: r.student.semester,
-      section: r.section || r.student.section,
+      section: r.section || "Not Allocated",
       group: r.group,
       subjectCode: r.subjectCode,
       subjectName: r.subjectName,
@@ -1282,9 +1286,14 @@ export async function getHodStudentWiseAllocations(params: {
         year: s.year,
         semester: s.semester,
         section: s.section,
+        academicSection: s.section,
         group: s.group,
+        mlSection: ml?.section || null,
+        mlGroup: ml?.group || null,
         mlFaculty: ml ? formatFacultyName(ml.faculty?.title, ml.faculty?.fullName) : "Unassigned",
         mlFacultyId: ml?.facultyId || null,
+        cnsSection: cns?.section || null,
+        cnsGroup: cns?.group || null,
         cnsFaculty: cns ? formatFacultyName(cns.faculty?.title, cns.faculty?.fullName) : "Unassigned",
         cnsFacultyId: cns?.facultyId || null,
       };
@@ -1299,8 +1308,10 @@ export async function manageHodAllocation(params: {
   registrationNumber: string;
   subjectCode: "ML" | "CNS";
   facultyId: string;
+  section?: string;
   group?: "A" | "B";
   actorUserId: string;
+  actorRole?: string;
 }) {
   const regNo = params.registrationNumber.trim().toUpperCase();
   const student = await prisma.studentMaster.findUnique({
@@ -1317,6 +1328,7 @@ export async function manageHodAllocation(params: {
     params.subjectCode === "ML"
       ? "Machine Learning Lab"
       : "Cryptography and Network Security Lab";
+  const reqSection = params.section ? params.section.trim().toUpperCase() : undefined;
   const targetGroup = params.group || (student.group as "A" | "B") || "A";
 
   const existing = await prisma.labAllocation.findFirst({
@@ -1327,23 +1339,29 @@ export async function manageHodAllocation(params: {
     },
   });
 
+  let allocationId = existing?.id || null;
   if (existing) {
     await prisma.labAllocation.update({
       where: { id: existing.id },
       data: {
         facultyId: faculty.id,
         group: targetGroup,
+        ...(reqSection ? { section: reqSection, status: "ACTIVE" } : {}),
         subjectName,
+        allocatedBy: params.actorUserId,
       },
     });
   } else {
-    await prisma.labAllocation.create({
+    const created = await prisma.labAllocation.create({
       data: {
         studentId: student.id,
         facultyId: faculty.id,
         subjectCode: params.subjectCode,
         subjectName,
+        section: reqSection || null,
         group: targetGroup,
+        status: reqSection ? "ACTIVE" : "NEEDS_VERIFICATION",
+        allocatedBy: params.actorUserId,
         academicYear: student.academicYear,
         batch: student.batch,
         year: student.year,
@@ -1351,17 +1369,41 @@ export async function manageHodAllocation(params: {
         isActive: true,
       },
     });
+    allocationId = created.id;
   }
+
+  await prisma.allocationAuditLog
+    .create({
+      data: {
+        allocationId,
+        studentMasterId: student.id,
+        registrationNumber: regNo,
+        subjectCode: params.subjectCode,
+        action: existing ? "REASSIGNED" : "CREATED",
+        previousSection: existing?.section || null,
+        newSection: reqSection || existing?.section || null,
+        previousGroup: existing?.group || null,
+        newGroup: targetGroup,
+        previousFacultyId: existing?.facultyId || null,
+        newFacultyId: faculty.id,
+        reason: "HOD manual subject-specific allocation update",
+        actorId: params.actorUserId,
+        actorRole: params.actorRole || "ADMIN",
+      },
+    })
+    .catch(() => {});
 
   await prisma.auditLog.create({
     data: {
       actorId: params.actorUserId,
       action: existing ? "REASSIGN_LAB_ALLOCATION" : "ASSIGN_LAB_ALLOCATION",
       resource: "LabAllocation",
-      resourceId: existing?.id || student.id,
+      resourceId: allocationId || student.id,
       details: {
         registrationNumber: regNo,
         subjectCode: params.subjectCode,
+        previousSection: existing?.section || null,
+        newSection: reqSection || existing?.section || null,
         previousFacultyId: existing?.facultyId || null,
         newFacultyId: faculty.id,
         facultyName: formatFacultyName(faculty.title, faculty.fullName),
@@ -1374,11 +1416,16 @@ export async function manageHodAllocation(params: {
     invalidateCachePrefix("hod:"),
     invalidateCachePrefix("faculty:"),
     invalidateCachePrefix("student:"),
+    invalidateCachePrefix("leaderboard:"),
+    invalidateCachePrefix("placement:"),
   ]);
+  const { triggerPlacementRecalc } = require("./placementSync.service");
+  triggerPlacementRecalc("allocation_changed", { registrationNumber: regNo, subjectCode: params.subjectCode });
 
   return {
     registrationNumber: regNo,
     subjectCode: params.subjectCode,
+    section: reqSection || existing?.section || null,
     facultyName: formatFacultyName(faculty.title, faculty.fullName),
     group: targetGroup,
   };

@@ -63,6 +63,7 @@ export function HodAllocationsWorkspace() {
   const [manageRegNo, setManageRegNo] = useState("");
   const [manageSubject, setManageSubject] = useState<"ML" | "CNS">("ML");
   const [manageFacultyId, setManageFacultyId] = useState("");
+  const [manageSection, setManageSection] = useState("A1");
   const [manageGroup, setManageGroup] = useState<"A" | "B">("A");
   const [savingManage, setSavingManage] = useState(false);
 
@@ -196,14 +197,19 @@ export function HodAllocationsWorkspace() {
         registrationNumber: manageRegNo.trim().toUpperCase(),
         subjectCode: manageSubject,
         facultyId: manageFacultyId,
+        section: manageSection,
         group: manageGroup,
       });
-      toast.success("Allocation updated and logged");
+      toast.success("Subject-specific allocation updated and logged");
       setManageOpen(false);
       setManageRegNo("");
-      await queryClient.invalidateQueries({ queryKey: ["hod-allocations-faculty-summary"] });
-      await queryClient.invalidateQueries({ queryKey: ["hod-allocations-student-wise"] });
-      await queryClient.invalidateQueries({ queryKey: ["hod-allocations-faculty-students"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["hod-allocations-faculty-summary"] }),
+        queryClient.invalidateQueries({ queryKey: ["hod-allocations-student-wise"] }),
+        queryClient.invalidateQueries({ queryKey: ["hod-allocations-faculty-students"] }),
+        queryClient.invalidateQueries({ queryKey: ["placement-leaderboard"] }),
+        queryClient.invalidateQueries({ queryKey: ["student-public-details"] }),
+      ]);
     } catch (err: any) {
       toast.error(err?.response?.data?.message || err?.response?.data?.error || "Failed to update allocation");
     } finally {
@@ -218,9 +224,10 @@ export function HodAllocationsWorkspace() {
       render: (s) => <span className="font-mono text-xs font-semibold">{s.registrationNumber}</span>,
     },
     { key: "name", header: "Student Name", render: (s) => s.fullName },
-    { key: "sec", header: "Section", render: (s) => s.section || "—" },
-    { key: "grp", header: "Group", render: (s) => `Group ${s.group}` },
+    { key: "acadSec", header: "Academic Sec", render: (s) => s.academicSection || s.section || "—" },
+    { key: "mlSec", header: "ML Sec", render: (s) => <span className="font-mono text-xs">{s.mlSection || "Not Allocated"}</span> },
     { key: "ml", header: "ML Faculty", render: (s) => <span className="text-xs font-medium">{s.mlFaculty}</span> },
+    { key: "cnsSec", header: "CNS Sec", render: (s) => <span className="font-mono text-xs">{s.cnsSection || "Not Allocated"}</span> },
     { key: "cns", header: "CNS Faculty", render: (s) => <span className="text-xs font-medium">{s.cnsFaculty}</span> },
     {
       key: "act",
@@ -231,8 +238,10 @@ export function HodAllocationsWorkspace() {
           variant="outline"
           onClick={() => {
             setManageRegNo(s.registrationNumber);
-            setManageGroup((s.group as "A" | "B") || "A");
-            setManageFacultyId(s.mlFacultyId || facultyOptions[0]?.id || "");
+            setManageSubject("CNS");
+            setManageSection(s.cnsSection || s.section || "A1");
+            setManageGroup(((s.cnsGroup || s.group) as "A" | "B") || "A");
+            setManageFacultyId(s.cnsFacultyId || facultyOptions[0]?.id || "");
             setManageOpen(true);
           }}
         >
@@ -642,7 +651,7 @@ export function HodAllocationsWorkspace() {
                 placeholder="e.g. 24091A0514"
               />
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <div>
                 <Label>Laboratory</Label>
                 <select
@@ -652,6 +661,18 @@ export function HodAllocationsWorkspace() {
                 >
                   <option value="ML">ML Lab</option>
                   <option value="CNS">CNS Lab</option>
+                </select>
+              </div>
+              <div>
+                <Label>Lab Section</Label>
+                <select
+                  value={manageSection}
+                  onChange={(e) => setManageSection(e.target.value)}
+                  className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+                >
+                  {["A1", "A2", "A3", "A4", "A5", "A6"].map((sec) => (
+                    <option key={sec} value={sec}>{sec}</option>
+                  ))}
                 </select>
               </div>
               <div>

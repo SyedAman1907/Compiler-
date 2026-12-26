@@ -272,7 +272,7 @@ export async function hodStudentWiseAllocationsHandler(req: AuthRequest, res: Re
 
 export async function manageHodAllocationHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const { registrationNumber, subjectCode, facultyId, group } = req.body || {};
+    const { registrationNumber, subjectCode, facultyId, section, group } = req.body || {};
     if (!registrationNumber || !subjectCode || !facultyId) {
       throw new ApiError("registrationNumber, subjectCode, and facultyId are required", 400);
     }
@@ -280,8 +280,10 @@ export async function manageHodAllocationHandler(req: AuthRequest, res: Response
       registrationNumber: String(registrationNumber),
       subjectCode: String(subjectCode).toUpperCase() as "ML" | "CNS",
       facultyId: String(facultyId),
+      section: section ? String(section).toUpperCase() : undefined,
       group: group ? (String(group).toUpperCase() as "A" | "B") : undefined,
       actorUserId: req.user!.id,
+      actorRole: req.user!.role,
     });
     res.json({ success: true, data });
   } catch (err) {

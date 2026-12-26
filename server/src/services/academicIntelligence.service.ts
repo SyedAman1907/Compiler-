@@ -873,7 +873,7 @@ export async function getStudent360Profile(
         subjectCode: a.subjectCode,
         subjectName: a.subjectName,
         facultyName: a.faculty ? formatFacultyName(a.faculty.title, a.faculty.fullName) : "Not Assigned",
-        section: a.section || studentMaster.section || "-",
+        section: a.section || "Not Allocated",
         group: a.group,
       })),
     },

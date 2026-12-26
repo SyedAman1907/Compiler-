@@ -790,8 +790,8 @@ export async function getStudentPublicDetails(
       allocationId: alloc.id,
       subjectCode: code,
       subjectName: alloc.subjectName || code,
-      section: alloc.section || master?.section || "-",
-      group: alloc.group || master?.group || "-",
+      section: alloc.section || "Not Allocated",
+      group: alloc.group || "Not Allocated",
       facultyId: alloc.facultyId,
       facultyName: alloc.faculty
         ? formatFacultyName(alloc.faculty.title, alloc.faculty.fullName)
