@@ -191,6 +191,25 @@ export function HodDashboardPage() {
             <Progress value={profilePct} className="h-2" />
           </div>
 
+          <div className="grid grid-cols-2 gap-2 pt-2 text-xs">
+            <div className="rounded border border-border bg-muted/20 p-2">
+              <span className="block text-[10px] text-muted-foreground">Profile Pending</span>
+              <strong>{counts.profilePending ?? Math.max(0, counts.totalStudents - counts.profileCompleted)}</strong>
+            </div>
+            <div className="rounded border border-border bg-muted/20 p-2">
+              <span className="block text-[10px] text-muted-foreground">LeetCode Linked</span>
+              <strong>{counts.leetcodeLinked ?? 0}</strong>
+            </div>
+            <div className="rounded border border-border bg-muted/20 p-2">
+              <span className="block text-[10px] text-muted-foreground">Ownership Verified</span>
+              <strong className="text-emerald-700 dark:text-emerald-400">{counts.leetcodeOwnershipVerified ?? 0}</strong>
+            </div>
+            <div className="rounded border border-border bg-muted/20 p-2">
+              <span className="block text-[10px] text-muted-foreground">LeetCode Sync Failed</span>
+              <strong className={(counts.leetcodeSyncFailed ?? 0) > 0 ? "text-red-600" : ""}>{counts.leetcodeSyncFailed ?? 0}</strong>
+            </div>
+          </div>
+
           <div className="pt-3 border-t border-border space-y-2 text-xs">
             <p className="font-semibold uppercase tracking-wider text-muted-foreground text-[11px]">
               Service Status

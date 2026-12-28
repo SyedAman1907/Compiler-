@@ -397,6 +397,7 @@ export async function listLabPrograms(opts: {
 export interface LabTestCaseInput {
   input?: string;
   expectedOutput: string;
+  explanation?: string | null;
   isHidden?: boolean;
   marks: number;
 }
@@ -484,6 +485,7 @@ export async function createLabProgram(input: {
               create: testCases.map((tc, idx) => ({
                 input: String(tc.input ?? ""),
                 expectedOutput: String(tc.expectedOutput ?? ""),
+                explanation: tc.explanation ? String(tc.explanation).trim() || null : null,
                 isHidden: Boolean(tc.isHidden),
                 isSample: !tc.isHidden,
                 orderIndex: idx,
@@ -547,6 +549,7 @@ export async function updateLabProgram(
             questionId: id,
             input: String(tc.input ?? ""),
             expectedOutput: String(tc.expectedOutput ?? ""),
+            explanation: tc.explanation ? String(tc.explanation).trim() || null : null,
             isHidden: Boolean(tc.isHidden),
             isSample: !tc.isHidden,
             orderIndex: idx,

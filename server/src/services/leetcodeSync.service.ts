@@ -19,34 +19,161 @@ const inFlightSyncs = new Map<string, Promise<any>>();
 let syncQueue: Queue | null = null;
 let syncWorker: Worker | null = null;
 
+const BLOCKED_LEETCODE_PATHS = new Set([
+  "problems",
+  "problemset",
+  "contest",
+  "contests",
+  "explore",
+  "discuss",
+  "studyplan",
+  "tag",
+  "submissions",
+  "settings",
+  "profile",
+  "company",
+  "interview",
+  "assessment",
+  "accounts",
+  "login",
+  "signup",
+  "subscribe",
+  "store",
+  "graphql",
+  "api",
+]);
+
 export function parseLeetCodeUsername(input: string): { username: string; profileUrl: string } {
   const raw = (input || "").trim();
   if (!raw) throw new ApiError("LeetCode username or profile URL is required", 400);
 
+  // Reject dangerous schemes or unrelated domains immediately
+  if (/^(javascript|data|vbscript|file):/i.test(raw)) {
+    throw new ApiError("Invalid URL scheme. Enter a valid LeetCode profile URL.", 400);
+  }
+  if (/linkedin\.com|github\.com|codeforces\.com|codechef\.com|hackerrank\.com/i.test(raw)) {
+    throw new ApiError("Please provide a LeetCode profile URL (e.g. https://leetcode.com/u/username/), not another platform.", 400);
+  }
+
   let username = raw;
-  if (/^https?:\/\//i.test(raw) || raw.includes("leetcode.com")) {
+  const looksLikeUrl =
+    /^https?:\/\//i.test(raw) || raw.includes("leetcode.com") || raw.includes("://") || raw.includes("/");
+
+  if (looksLikeUrl) {
     let urlStr = raw;
     if (!/^https?:\/\//i.test(urlStr)) urlStr = `https://${urlStr}`;
     let parsed: URL;
     try {
       parsed = new URL(urlStr);
     } catch {
-      throw new ApiError("Invalid LeetCode profile URL", 400);
+      throw new ApiError("Invalid LeetCode profile URL format.", 400);
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new ApiError("Only HTTP/HTTPS LeetCode profile URLs are allowed.", 400);
     }
     if (!/^(www\.)?leetcode\.com$/i.test(parsed.hostname)) {
-      throw new ApiError("URL must be a valid leetcode.com profile URL", 400);
+      throw new ApiError("URL must be a valid leetcode.com profile URL (e.g. https://leetcode.com/u/username/).", 400);
     }
     const parts = parsed.pathname.split("/").filter(Boolean);
-    username = parts[0] === "u" ? parts[1] || "" : parts[0] || "";
+    if (parts.length === 0) {
+      throw new ApiError("LeetCode URL must include a username (e.g. https://leetcode.com/u/username/).", 400);
+    }
+    const first = parts[0].toLowerCase();
+    if (BLOCKED_LEETCODE_PATHS.has(first)) {
+      throw new ApiError(
+        `Please enter your LeetCode user profile URL (https://leetcode.com/u/username/), not a /${first}/ link.`,
+        400
+      );
+    }
+    if (first === "u") {
+      if (!parts[1] || parts.length > 2) {
+        throw new ApiError("Invalid LeetCode profile URL format. Expected https://leetcode.com/u/username/.", 400);
+      }
+      username = parts[1];
+    } else if (parts.length === 1) {
+      username = parts[0];
+    } else {
+      throw new ApiError("Invalid LeetCode profile URL format. Expected https://leetcode.com/u/username/.", 400);
+    }
   }
 
   username = username.replace(/^@/, "").trim();
+  if (BLOCKED_LEETCODE_PATHS.has(username.toLowerCase())) {
+    throw new ApiError("Invalid LeetCode username.", 400);
+  }
   if (!/^[A-Za-z0-9_-]{2,40}$/.test(username)) {
-    throw new ApiError("Invalid LeetCode username format (2-40 alphanumeric, _ or -)", 400);
+    throw new ApiError("Invalid LeetCode username format (2-40 letters, numbers, _ or -).", 400);
   }
   return {
     username,
     profileUrl: `https://leetcode.com/u/${username}/`,
+  };
+}
+
+export async function validateAndFetchPublicLeetCodeProfile(
+  usernameOrUrl: string,
+  excludeUserId?: string
+): Promise<{
+  username: string;
+  profileUrl: string;
+  exists: boolean;
+  easySolved: number;
+  mediumSolved: number;
+  hardSolved: number;
+  totalSolved: number;
+  contestRating: number | null;
+  contestsAttended: number;
+  globalRanking: number | null;
+  syncedAt: string;
+}> {
+  const { username, profileUrl } = parseLeetCodeUsername(usernameOrUrl);
+
+  // Check uniqueness against other students before hitting external API
+  let excludeStudentProfileId: string | undefined;
+  if (excludeUserId) {
+    const sp = await prisma.studentProfile.findUnique({
+      where: { userId: excludeUserId },
+      select: { id: true },
+    });
+    excludeStudentProfileId = sp?.id;
+  }
+  const existingOwner = await prisma.codingProfile.findFirst({
+    where: {
+      leetcodeUsername: { equals: username, mode: "insensitive" },
+      ...(excludeStudentProfileId ? { studentId: { not: excludeStudentProfileId } } : {}),
+    },
+    select: { id: true },
+  });
+  if (existingOwner) {
+    throw new ApiError("This LeetCode profile is already claimed by another student account.", 409);
+  }
+
+  // Strictly call trusted leetcode.com GraphQL endpoint (SSRF-safe)
+  const stats = await fetchPublicLeetCodeStats(username);
+  if (stats.rateLimited || stats.blocked || stats.error) {
+    if (!stats.exists) {
+      throw new ApiError(`LeetCode profile '${username}' does not exist. Please check your username.`, 404);
+    }
+    throw new ApiError(
+      stats.rateLimited
+        ? "LeetCode is temporarily rate limited. Please wait a moment and retry."
+        : "LeetCode verification service is temporarily unavailable. Please retry in a moment.",
+      503
+    );
+  }
+
+  return {
+    username,
+    profileUrl,
+    exists: true,
+    easySolved: stats.easySolved ?? 0,
+    mediumSolved: stats.mediumSolved ?? 0,
+    hardSolved: stats.hardSolved ?? 0,
+    totalSolved: stats.totalSolved ?? 0,
+    contestRating: stats.contestRating ?? null,
+    contestsAttended: stats.contestsAttended ?? 0,
+    globalRanking: stats.globalRanking ?? null,
+    syncedAt: new Date().toISOString(),
   };
 }
 

@@ -18,6 +18,7 @@ import { toast } from "@/components/ui/sonner";
 interface TestCaseDraft {
   input: string;
   expectedOutput: string;
+  explanation?: string;
   isHidden: boolean;
   marks: string;
 }
@@ -53,8 +54,8 @@ const EMPTY_FORM: ProgramFormState = {
   evaluationMethod: "EXACT",
   evaluationTolerance: "0.01",
   testCases: [
-    { input: "", expectedOutput: "", isHidden: false, marks: "5" },
-    { input: "", expectedOutput: "", isHidden: true, marks: "5" },
+    { input: "", expectedOutput: "", explanation: "", isHidden: false, marks: "5" },
+    { input: "", expectedOutput: "", explanation: "", isHidden: true, marks: "5" },
   ],
 };
 
@@ -108,7 +109,7 @@ export function FacultyQuestionBank() {
       ...prev,
       testCases: [
         ...prev.testCases,
-        { input: "", expectedOutput: "", isHidden, marks: String(Math.max(0, remainingMarks)) },
+        { input: "", expectedOutput: "", explanation: "", isHidden, marks: String(Math.max(0, remainingMarks)) },
       ],
     }));
   }
@@ -173,6 +174,7 @@ export function FacultyQuestionBank() {
         testCases: form.testCases.map((tc) => ({
           input: tc.input,
           expectedOutput: tc.expectedOutput,
+          explanation: tc.explanation?.trim() || null,
           isHidden: tc.isHidden,
           marks: Number(tc.marks) || 0,
         })),
@@ -218,6 +220,7 @@ export function FacultyQuestionBank() {
           ? q.testCases.map((tc: any) => ({
               input: tc.input ?? "",
               expectedOutput: tc.expectedOutput ?? "",
+              explanation: tc.explanation ?? "",
               isHidden: Boolean(tc.isHidden),
               marks: String(tc.marks ?? 0),
             }))
@@ -253,6 +256,7 @@ export function FacultyQuestionBank() {
         testCases: (q.testCases || []).map((tc: any) => ({
           input: tc.input ?? "",
           expectedOutput: tc.expectedOutput ?? "",
+          explanation: tc.explanation ?? "",
           isHidden: Boolean(tc.isHidden),
           marks: Number(tc.marks ?? 0),
         })),
@@ -492,47 +496,67 @@ export function FacultyQuestionBank() {
             {form.testCases.map((tc, idx) => (
               <div
                 key={idx}
-                className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-start rounded border border-border p-2.5 bg-background"
+                className="space-y-2 rounded border border-border p-2.5 bg-background"
               >
-                <div className="sm:col-span-2 flex items-center gap-1.5 pt-1">
-                  <Badge variant={tc.isHidden ? "secondary" : "default"}>
-                    {tc.isHidden ? "Hidden" : "Public"} #{idx + 1}
-                  </Badge>
-                </div>
-                <textarea
-                  placeholder="Input (optional / empty for no stdin)"
-                  rows={2}
-                  value={tc.input}
-                  onChange={(e) => updateTestCase(idx, { input: e.target.value })}
-                  className="sm:col-span-4 rounded border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
-                />
-                <textarea
-                  placeholder="Expected Output *"
-                  rows={2}
-                  value={tc.expectedOutput}
-                  onChange={(e) => updateTestCase(idx, { expectedOutput: e.target.value })}
-                  className="sm:col-span-4 rounded border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
-                />
-                <div className="sm:col-span-2 flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    step="0.25"
-                    min={0}
-                    placeholder="Marks"
-                    value={tc.marks}
-                    onChange={(e) => updateTestCase(idx, { marks: e.target.value })}
-                    className="w-20 rounded border border-input bg-background px-2 py-1.5 text-xs"
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-start">
+                  <div className="sm:col-span-2 space-y-1.5 pt-1">
+                    <Badge variant={tc.isHidden ? "secondary" : "default"}>
+                      {tc.isHidden ? "Hidden" : "Public"} #{idx + 1}
+                    </Badge>
+                    <select
+                      aria-label="Test case visibility"
+                      value={tc.isHidden ? "hidden" : "public"}
+                      onChange={(e) => updateTestCase(idx, { isHidden: e.target.value === "hidden" })}
+                      className="w-full rounded border border-input bg-background px-1.5 py-1 text-[11px]"
+                    >
+                      <option value="public">Public Sample</option>
+                      <option value="hidden">Hidden Eval</option>
+                    </select>
+                  </div>
+                  <textarea
+                    placeholder="Sample / Test Input (multiline supported; empty for no stdin)"
+                    rows={2}
+                    value={tc.input}
+                    onChange={(e) => updateTestCase(idx, { input: e.target.value })}
+                    className="sm:col-span-4 rounded border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
                   />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => removeTestCase(idx)}
-                    aria-label="Remove test case"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </Button>
+                  <textarea
+                    placeholder="Expected Output *"
+                    rows={2}
+                    value={tc.expectedOutput}
+                    onChange={(e) => updateTestCase(idx, { expectedOutput: e.target.value })}
+                    className="sm:col-span-4 rounded border border-input bg-background px-2.5 py-1.5 font-mono text-xs"
+                  />
+                  <div className="sm:col-span-2 flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      step="0.25"
+                      min={0}
+                      placeholder="Marks"
+                      value={tc.marks}
+                      onChange={(e) => updateTestCase(idx, { marks: e.target.value })}
+                      className="w-20 rounded border border-input bg-background px-2 py-1.5 text-xs"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      onClick={() => removeTestCase(idx)}
+                      aria-label="Remove test case"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
                 </div>
+                {!tc.isHidden && (
+                  <input
+                    type="text"
+                    placeholder="Sample Explanation (optional — visible to students)"
+                    value={tc.explanation || ""}
+                    onChange={(e) => updateTestCase(idx, { explanation: e.target.value })}
+                    className="w-full rounded border border-input bg-background px-2.5 py-1.5 text-xs"
+                  />
+                )}
               </div>
             ))}
           </div>

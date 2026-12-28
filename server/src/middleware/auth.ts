@@ -100,3 +100,33 @@ export async function ensureNotSuspended(
   }
   next();
 }
+
+export async function ensureOnboardingComplete(
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  if (!req.user || req.user.role !== "STUDENT") {
+    return next();
+  }
+  const user = await prisma.user.findUnique({
+    where: { id: req.user.id },
+    select: { registrationNumber: true },
+  });
+  if (!user?.registrationNumber) {
+    return next();
+  }
+  const master = await prisma.studentMaster.findUnique({
+    where: { registrationNumber: user.registrationNumber },
+    select: { profileCompleted: true },
+  });
+  if (master && !master.profileCompleted) {
+    res.status(403).json({
+      success: false,
+      code: "ONBOARDING_REQUIRED",
+      error: "Please complete your one-time student profile (Email, Mobile +91, and LeetCode profile) before accessing the portal.",
+    });
+    return;
+  }
+  next();
+}

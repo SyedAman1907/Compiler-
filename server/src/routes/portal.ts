@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { listLabPrograms } from "../services/labProgramLibrary.service";
-import { authenticate, requireAuth, authorize, ensureNotSuspended } from "../middleware/auth";
+import { authenticate, requireAuth, authorize, ensureNotSuspended, ensureOnboardingComplete } from "../middleware/auth";
 import {
   studentDashboardHandler,
   studentActivityHeatmapHandler,
@@ -96,11 +96,11 @@ const router = Router();
 
 router.use(authenticate, requireAuth, ensureNotSuspended);
 
-// Student portal
-router.get("/student/dashboard", authorize("STUDENT"), studentDashboardHandler);
-router.get("/student/activity-heatmap", authorize("STUDENT"), studentActivityHeatmapHandler);
-router.get("/student/ml-rote-question", authorize("STUDENT"), getMlRoteQuestionHandler);
-router.get("/student/lab-programs", authorize("STUDENT"), async (req: any, res, next) => {
+// Student portal (enforce one-time onboarding server-side; profile/validation/logout remain allowed!)
+router.get("/student/dashboard", authorize("STUDENT"), ensureOnboardingComplete, studentDashboardHandler);
+router.get("/student/activity-heatmap", authorize("STUDENT"), ensureOnboardingComplete, studentActivityHeatmapHandler);
+router.get("/student/ml-rote-question", authorize("STUDENT"), ensureOnboardingComplete, getMlRoteQuestionHandler);
+router.get("/student/lab-programs", authorize("STUDENT"), ensureOnboardingComplete, async (req: any, res, next) => {
   try {
     const { prisma } = require("../lib/prisma");
     const subjectCode = req.query.subjectCode ? String(req.query.subjectCode).trim().toUpperCase() : undefined;
@@ -131,7 +131,7 @@ router.get("/student/lab-programs", authorize("STUDENT"), async (req: any, res, 
     next(err);
   }
 });
-router.get("/student/lab-sequence", authorize("STUDENT"), async (req: any, res, next) => {
+router.get("/student/lab-sequence", authorize("STUDENT"), ensureOnboardingComplete, async (req: any, res, next) => {
   try {
     const { getStudentLabSequence } = require("../services/labSequence.service");
     const data = await getStudentLabSequence(req.user!.id, {
@@ -143,7 +143,7 @@ router.get("/student/lab-sequence", authorize("STUDENT"), async (req: any, res, 
     next(err);
   }
 });
-router.get("/student/academics", authorize("STUDENT"), studentAcademicsHandler);
+router.get("/student/academics", authorize("STUDENT"), ensureOnboardingComplete, studentAcademicsHandler);
 
 // Faculty portal
 router.get("/faculty/dashboard", authorize("FACULTY"), facultyDashboardHandler);

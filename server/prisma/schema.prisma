@@ -563,6 +563,7 @@ model TestCase {
   questionId     String?  @db.Uuid
   input          String   @db.Text
   expectedOutput String   @db.Text
+  explanation    String?  @db.Text
   isHidden       Boolean  @default(false)
   isSample       Boolean  @default(false)
   orderIndex     Int      @default(0)

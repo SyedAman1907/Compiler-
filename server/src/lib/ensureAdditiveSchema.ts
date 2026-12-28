@@ -730,6 +730,7 @@ export async function ensureAdditiveSchema(): Promise<void> {
     )`,
     `CREATE INDEX IF NOT EXISTS "SqlQueryHistory_userId_createdAt_idx" ON "SqlQueryHistory"("userId", "createdAt")`,
     `CREATE INDEX IF NOT EXISTS "SqlQueryHistory_userId_workspaceKey_idx" ON "SqlQueryHistory"("userId", "workspaceKey")`,
+    `ALTER TABLE "TestCase" ADD COLUMN IF NOT EXISTS "explanation" TEXT`,
   ];
 
   for (const sql of statements) {

@@ -107,6 +107,7 @@ export async function getProblemForStudent(req: Request, res: Response, next: Ne
         id: tc.id,
         input: tc.input ?? "",
         expectedOutput: tc.expectedOutput ?? "",
+        explanation: tc.explanation ?? null,
         marks: Number(tc.marks) || tc.scoreWeight,
         isSample: tc.isSample,
       }));

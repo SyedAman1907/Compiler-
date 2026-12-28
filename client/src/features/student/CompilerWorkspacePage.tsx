@@ -1456,13 +1456,80 @@ export function CompilerWorkspacePage() {
                     </div>
                   )}
                   {Array.isArray(problem.testCases) && problem.testCases.length > 0 && (
-                    <div className="space-y-1.5">
-                      <p className="font-semibold">Public Sample Test Cases</p>
+                    <div className="space-y-2.5">
+                      <p className="font-semibold text-[#2D493B] dark:text-[#F3EADB]">
+                        Sample Test Cases ({problem.testCases.length})
+                      </p>
                       {problem.testCases.map((tc: any, idx: number) => (
-                        <div key={tc.id || idx} className="rounded border p-2 font-mono text-[11px] space-y-1" style={{ borderColor: palette.border, backgroundColor: palette.surface }}>
-                          <div><span className="font-sans font-semibold">Input:</span> {tc.input || "(none)"}</div>
+                        <div
+                          key={tc.id || idx}
+                          className="rounded-md border p-2.5 text-[11px] space-y-2"
+                          style={{ borderColor: palette.border, backgroundColor: palette.surface }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[#2D493B] dark:text-[#F3EADB]">
+                              Sample Test Case {idx + 1}
+                              {typeof tc.marks === "number" && tc.marks > 0 ? (
+                                <span className="ml-1.5 font-normal" style={{ color: palette.muted }}>
+                                  ({tc.marks} {tc.marks === 1 ? "mark" : "marks"})
+                                </span>
+                              ) : null}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={
+                                !compilerStatus.canExecute ||
+                                !isBrowserFullscreen ||
+                                isUnauthorizedLabAccess ||
+                                running ||
+                                submitting ||
+                                isSuspended
+                              }
+                              onClick={() => {
+                                const sampleIn = String(tc.input ?? "");
+                                setBatchStdin(sampleIn);
+                                void handleRun(sampleIn);
+                              }}
+                              className="inline-flex items-center gap-1 rounded bg-[#FF7F50] px-2 py-1 text-[10px] font-semibold text-white hover:opacity-90 disabled:opacity-45"
+                              title="Run your current code against this public sample input (does not award marks)"
+                            >
+                              <Play className="h-2.5 w-2.5" />
+                              Run Sample
+                            </button>
+                          </div>
+                          <div>
+                            <div className="font-semibold text-[10px] uppercase tracking-wider mb-0.5" style={{ color: palette.muted }}>
+                              Sample Input
+                            </div>
+                            <pre
+                              className="whitespace-pre-wrap break-words rounded border px-2 py-1.5 font-mono text-[11px]"
+                              style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+                            >
+                              {tc.input !== undefined && String(tc.input).length > 0 ? String(tc.input) : "(no input)"}
+                            </pre>
+                          </div>
                           {tc.expectedOutput !== undefined && (
-                            <div><span className="font-sans font-semibold">Expected Output:</span> {tc.expectedOutput}</div>
+                            <div>
+                              <div className="font-semibold text-[10px] uppercase tracking-wider mb-0.5" style={{ color: palette.muted }}>
+                                Sample Output
+                              </div>
+                              <pre
+                                className="whitespace-pre-wrap break-words rounded border px-2 py-1.5 font-mono text-[11px]"
+                                style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
+                              >
+                                {String(tc.expectedOutput)}
+                              </pre>
+                            </div>
+                          )}
+                          {tc.explanation && (
+                            <div>
+                              <div className="font-semibold text-[10px] uppercase tracking-wider mb-0.5" style={{ color: palette.muted }}>
+                                Explanation
+                              </div>
+                              <p className="whitespace-pre-wrap leading-relaxed" style={{ color: palette.muted }}>
+                                {String(tc.explanation)}
+                              </p>
+                            </div>
                           )}
                         </div>
                       ))}
