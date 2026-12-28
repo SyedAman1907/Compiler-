@@ -649,7 +649,9 @@ export async function confirmFacultyAllocationMapping(params: {
       fullName,
       dobHash,
       dobConfigured: Boolean(dobHash),
-      profileCompleted: Boolean(hasRealName && dobHash),
+      // Never mark onboarding complete merely because name/DOB were imported.
+      // Students must complete Email, +91 Mobile, and LeetCode URL on first login.
+      profileCompleted: false,
       email: ns?.email ? String(ns.email).trim() : undefined,
       mobileNumber: ns?.mobileNumber ? String(ns.mobileNumber).trim() : undefined,
     });
