@@ -14,6 +14,7 @@ import fs from "fs";
 import { env } from "./config/env";
 import { prisma } from "./lib/prisma";
 import { logger } from "./lib/logger";
+import { recordHttpMetric } from "./lib/metrics";
 import { getCircuitBreaker, getAllBreakerStates } from "./lib/circuitBreaker";
 import { errorHandler, notFound } from "./middleware/error";
 import { rateLimiter } from "./middleware/rateLimit";
@@ -110,6 +111,16 @@ export function createApp(): AppWithIO {
 
   app.set("trust proxy", 1);
   app.set("io", io);
+
+  // Rolling in-memory request latency & error telemetry (bounded ring buffer, zero PII)
+  app.use((req, res, next) => {
+    const start = performance.now();
+    res.on("finish", () => {
+      if (req.path === "/health" || req.path === "/ready" || req.path === "/api/ready") return;
+      recordHttpMetric(performance.now() - start, res.statusCode);
+    });
+    next();
+  });
 
   // ---- Middleware ----
   app.use(

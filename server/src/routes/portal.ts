@@ -554,6 +554,125 @@ router.delete(
 );
 
 router.get(
+  "/hod/system-health",
+  authorize("ADMIN", "SUPER_ADMIN"),
+  async (_req, res, next) => {
+    try {
+      const { readFileSync, existsSync } = require("fs");
+      const { join } = require("path");
+      const { prisma } = require("../lib/prisma");
+      const { getMetricsSnapshot } = require("../lib/metrics");
+      const { getCacheHealth } = require("../lib/cache");
+      const { getAllBreakerStates } = require("../lib/circuitBreaker");
+      const { getSubmissionQueue } = require("../queues/connection");
+
+      // Build/deployed commit
+      let deployedCommit = "unknown";
+      try {
+        const bp = join(__dirname, "..", "..", "dist", "build-info.json");
+        if (existsSync(bp)) {
+          const parsed = JSON.parse(readFileSync(bp, "utf8"));
+          if (parsed?.commit) deployedCommit = parsed.commit;
+        }
+      } catch {}
+      if (deployedCommit === "unknown") {
+        deployedCommit =
+          process.env.RAILWAY_GIT_COMMIT ||
+          process.env.RAILWAY_GIT_COMMIT_SHA ||
+          process.env.GIT_COMMIT ||
+          "unknown";
+      }
+
+      // Live DB latency ping
+      let dbStatus: "connected" | "disconnected" = "disconnected";
+      let dbLatencyMs: number | null = null;
+      try {
+        const t0 = performance.now();
+        await prisma.$queryRaw`SELECT 1`;
+        dbLatencyMs = Math.round((performance.now() - t0) * 100) / 100;
+        dbStatus = "connected";
+      } catch {}
+
+      // Active sessions & last backup
+      const [activeSessions, lastBackup] = await Promise.all([
+        dbStatus === "connected"
+          ? prisma.refreshToken
+              .count({ where: { revokedAt: null, expiresAt: { gt: new Date() } } })
+              .catch(() => null)
+          : Promise.resolve(null),
+        dbStatus === "connected"
+          ? prisma.auditLog
+              .findFirst({
+                where: {
+                  action: {
+                    in: ["ACADEMIC_BACKUP_CREATED", "LAB_ALLOCATIONS_BACKUP_CREATED"],
+                  },
+                },
+                orderBy: { createdAt: "desc" },
+                select: { id: true, action: true, createdAt: true },
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
+      ]);
+
+      // Queue stats (null when Redis unavailable — never fake zeroes)
+      let queueStats: {
+        status: string;
+        waiting: number | null;
+        active: number | null;
+        failed: number | null;
+        delayed: number | null;
+      } = { status: "unavailable", waiting: null, active: null, failed: null, delayed: null };
+      try {
+        const q = await getSubmissionQueue();
+        if (q) {
+          const counts = await q.getJobCounts("waiting", "active", "failed", "delayed");
+          queueStats = {
+            status: "connected",
+            waiting: counts.waiting ?? 0,
+            active: counts.active ?? 0,
+            failed: counts.failed ?? 0,
+            delayed: counts.delayed ?? 0,
+          };
+        }
+      } catch {}
+
+      res.json({
+        success: true,
+        data: {
+          service: "rgmcse-compiler-api",
+          status: dbStatus === "connected" ? "healthy" : "degraded",
+          timestamp: new Date().toISOString(),
+          deployedCommit,
+          metrics: getMetricsSnapshot(),
+          database: {
+            status: dbStatus,
+            latencyMs: dbLatencyMs,
+            connectionLimitPerReplica: Math.max(5, Number(process.env.DB_CONNECTION_LIMIT || 10) || 10),
+            statementTimeoutMs: Math.max(5000, Number(process.env.DB_STATEMENT_TIMEOUT_MS || 15000) || 15000),
+          },
+          cache: getCacheHealth(),
+          queue: queueStats,
+          compiler: {
+            provider: process.env.COMPILER_PROVIDER || "docker",
+            e2bConfigured: Boolean(process.env.E2B_API_KEY),
+            workerConcurrency: parseInt(process.env.COMPILER_WORKER_CONCURRENCY || "2", 10),
+            maxConcurrentSandboxes: parseInt(process.env.E2B_MAX_CONCURRENT_SANDBOXES || "10", 10),
+            circuitBreakers: getAllBreakerStates(),
+          },
+          activeAuthenticatedSessions: activeSessions,
+          lastSuccessfulBackup: lastBackup
+            ? { id: lastBackup.id, action: lastBackup.action, createdAt: lastBackup.createdAt }
+            : null,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
   "/hod/allocations/reset-preview",
   authorize("ADMIN", "SUPER_ADMIN"),
   async (_req, res, next) => {

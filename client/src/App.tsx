@@ -284,6 +284,9 @@ const AdminFeedback = lazyWithRetry(() =>
 const AdminSettings = lazyWithRetry(() =>
   import("@/pages/admin/AdminSettings").then((m) => ({ default: m.AdminSettings }))
 );
+const AdminSystemHealth = lazyWithRetry(() =>
+  import("@/pages/admin/AdminSystemHealth").then((m) => ({ default: m.AdminSystemHealth }))
+);
 const AdminBattleManagementPage = lazyWithRetry(() =>
   import("@/pages/admin/AdminBattleManagement").then((m) => ({ default: m.AdminBattleManagementPage }))
 );
@@ -414,6 +417,7 @@ const router = createBrowserRouter([
               { path: "/admin/reports", element: <HodReportsPage /> },
               { path: "/admin/audit-logs", element: <HodAuditLogsPage /> },
               { path: "/admin/settings", element: <AdminSettings /> },
+              { path: "/admin/system-health", element: <AdminSystemHealth /> },
             ],
           },
 

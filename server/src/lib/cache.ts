@@ -55,6 +55,17 @@ function memSet(key: string, value: string, ttlSeconds: number): void {
   memCache.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
 }
 
+export function getCacheHealth() {
+  const r = getRedis();
+  return {
+    redisConfigured: Boolean(process.env.REDIS_URL),
+    redisStatus: r ? r.status : "not_configured",
+    l1Entries: memCache.size,
+    maxL1Entries: MAX_MEM_ENTRIES,
+    inflightKeys: inflight.size,
+  };
+}
+
 export async function cacheAside<T>(
   key: string,
   ttlSeconds: number,

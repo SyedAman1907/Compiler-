@@ -231,6 +231,7 @@ const ADMIN_NAV: NavGroup[] = [
       { label: "Violations", href: "/admin/violations", icon: ShieldAlert },
       { label: "Moderation", href: "/admin/moderation", icon: ShieldCheck },
       { label: "Audit Logs", href: "/admin/audit-logs", icon: FileText },
+      { label: "System Health", href: "/admin/system-health", icon: Activity },
       { label: "Notifications", href: "/notifications", icon: Bell },
     ],
   },
