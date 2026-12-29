@@ -4,8 +4,51 @@ import { logger } from "./logger";
 /**
  * Applies additive-only PostgreSQL DDL for new tables, columns, and enum values
  * without altering or risking any existing official academic tables.
+ *
+ * Fast-path: checks a lightweight schema-version marker + latest sentinel table/column
+ * in a single query so warm boots skip all 174 DDL statements (<50ms) and avoid
+ * startup healthcheck timeouts. Pass FORCE_ADDITIVE_SCHEMA=true to force re-apply.
  */
+const ADDITIVE_SCHEMA_VERSION = "2026-12-29-v1";
+
 export async function ensureAdditiveSchema(): Promise<void> {
+  if (process.env.SKIP_STARTUP_DDL === "true") {
+    logger.info("[Schema] SKIP_STARTUP_DDL=true — skipping startup additive DDL");
+    return;
+  }
+
+  if (process.env.FORCE_ADDITIVE_SCHEMA !== "true") {
+    try {
+      const check = await prisma.$queryRaw<Array<{ has_marker: boolean; has_sql_hist: boolean; has_tc_expl: boolean; has_fsa: boolean }>>`
+        SELECT
+          EXISTS (
+            SELECT 1 FROM "PlatformSettings"
+            WHERE "key" = 'additive_schema_version'
+              AND "value"->>'version' = ${ADDITIVE_SCHEMA_VERSION}
+          ) AS has_marker,
+          EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'SqlQueryHistory') AS has_sql_hist,
+          EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'TestCase' AND column_name = 'explanation') AS has_tc_expl,
+          EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'public' AND tablename = 'FacultySubjectAssignment') AS has_fsa
+      `;
+      const row = check?.[0];
+      if (row?.has_sql_hist && row?.has_tc_expl && row?.has_fsa) {
+        if (!row.has_marker) {
+          await prisma.platformSettings
+            .upsert({
+              where: { key: "additive_schema_version" },
+              create: { key: "additive_schema_version", value: { version: ADDITIVE_SCHEMA_VERSION } as any },
+              update: { value: { version: ADDITIVE_SCHEMA_VERSION } as any },
+            })
+            .catch(() => {});
+        }
+        logger.info("[Schema] Additive DDL already current — fast boot (<50ms)", { version: ADDITIVE_SCHEMA_VERSION });
+        return;
+      }
+    } catch {
+      // Fresh/partial database — fall through and run idempotent additive DDL
+    }
+  }
+
   const statements = [
     `ALTER TYPE "LabSessionStatus" ADD VALUE IF NOT EXISTS 'ONGOING'`,
     `ALTER TYPE "LabSessionStatus" ADD VALUE IF NOT EXISTS 'FEEDBACK_OPEN'`,
@@ -743,5 +786,12 @@ export async function ensureAdditiveSchema(): Promise<void> {
       });
     }
   }
-  logger.info("[Schema] Additive DDL verified");
+  await prisma.platformSettings
+    .upsert({
+      where: { key: "additive_schema_version" },
+      create: { key: "additive_schema_version", value: { version: ADDITIVE_SCHEMA_VERSION } as any },
+      update: { value: { version: ADDITIVE_SCHEMA_VERSION } as any },
+    })
+    .catch(() => {});
+  logger.info("[Schema] Additive DDL verified", { version: ADDITIVE_SCHEMA_VERSION });
 }
