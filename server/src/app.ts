@@ -355,9 +355,9 @@ importRoutes.forEach(({ method, path, handler }) => {
   (app as any)[method](`/api/hod/import${path}`, ...middlewares);
 });
 
-// Student profile
+// Student profile (includes /profile and /profile/validate-leetcode)
 profileRoutes.forEach(({ method, path, handler }) => {
-  if (path === "/profile") {
+  if (path.startsWith("/profile")) {
     (app as any)[method](`/api/student${path}`, ...handler);
   }
 });
@@ -403,7 +403,7 @@ forumRoutes.forEach(({ method, path, handler }) => {
     app.get(/\.(js|mjs|css|map|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|json)$/i, (_req, res) => {
       res.status(404).type("text/plain").send("Asset not found");
     });
-    app.get(/^\/(?!api\/|api-docs|socket\.io|health|ready|assets\/).*/, (_req, res) => {
+    app.get(/^\/(?!api\/|api-docs|socket\.io|health|ready|version|assets\/).*/, (_req, res) => {
       res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
       res.setHeader("Pragma", "no-cache");
       res.sendFile(path.join(clientDist, "index.html"));
