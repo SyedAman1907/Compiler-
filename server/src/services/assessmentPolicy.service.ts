@@ -42,6 +42,34 @@ export interface AssessmentPolicy {
 const recentViolationWindow = new Map<string, number>();
 const seenViolationEventIds = new Map<string, number>();
 
+const LEASE_TTL_SECONDS = 45;
+const LEASE_STALE_MS = LEASE_TTL_SECONDS * 1000;
+
+const NON_VIOLATION_EVENTS = new Set([
+  "CONCURRENT_SESSION",
+  "MULTIPLE_TABS",
+  "MULTIPLE_SESSIONS",
+  "NETWORK_INTERRUPTION",
+  "SOCKET_RECONNECT",
+  "HEARTBEAT_RENEWAL",
+  "BACKEND_RESTART",
+  "COMPONENT_REMOUNT",
+  "RUN",
+  "SUBMIT",
+  "RUNTIME_INPUT",
+  "LANGUAGE_SWITCH",
+  "QUESTION_SWITCH",
+  "SCOREBOARD_VIEW",
+  "INTERNAL_NAVIGATION",
+]);
+
+const FOCUS_INCIDENT_TYPES = new Set([
+  "TAB_SWITCH",
+  "WINDOW_BLUR",
+  "WINDOW_FOCUS_LOST",
+  "FULLSCREEN_EXIT",
+]);
+
 const SUSPENSION_DURATION_HOURS = 24;
 
 type DbViolationType =
@@ -749,104 +777,141 @@ export async function assertAssessmentNotLocked(userId: string): Promise<void> {
   }
 }
 
-export async function acquireAssessmentLease(userId: string, tabId?: string, takeover = false) {
+function extractTabPrefix(token?: string | null): string | null {
+  if (!token) return null;
+  const idx = token.lastIndexOf("-");
+  if (idx <= 0) return null;
+  return token.slice(0, idx);
+}
+
+function isSameSessionLease(
+  existingToken: string | null | undefined,
+  tabId: string | undefined,
+  currentLeaseToken: string | undefined
+): boolean {
+  if (!existingToken) return true;
+  if (currentLeaseToken && existingToken === currentLeaseToken) return true;
+  if (tabId && existingToken.startsWith(`${tabId}-`)) return true;
+  if (tabId && extractTabPrefix(existingToken) === tabId) return true;
+  return false;
+}
+
+export async function acquireAssessmentLease(
+  userId: string,
+  tabId?: string,
+  takeover = false,
+  currentLeaseToken?: string
+) {
   const policy = await getActiveAssessmentPolicy(userId);
-  const token = `${tabId || "tab"}-${crypto.randomUUID().slice(0, 8)}`;
+  const cleanTab = String(tabId || "tab").trim().slice(0, 64) || "tab";
+  const newToken = `${cleanTab}-${crypto.randomUUID().slice(0, 8)}`;
   if (!policy.sessionId || policy.mode === "PRACTICE") {
-    return { leaseToken: token, conflictDetected: false, policy };
+    return {
+      leaseToken: currentLeaseToken && currentLeaseToken.startsWith(`${cleanTab}-`) ? currentLeaseToken : newToken,
+      conflictDetected: false,
+      rejected: false,
+      policy,
+    };
   }
 
   const now = new Date();
-  const staleCutoff = new Date(Date.now() - 25_000);
-  let conflictDetected = false;
+  const staleCutoff = new Date(Date.now() - LEASE_STALE_MS);
+
+  // Atomic check-and-renew / reject-without-overwriting helper.
+  // CRITICAL: Never overwrite the legitimate active tab's lease on a non-takeover conflict,
+  // and NEVER award anti-cheating strikes for lease conflicts or reconnects.
+  const evaluateLease = (existingToken: string | null | undefined, lastHeartbeatAt: Date | null | undefined) => {
+    const isFresh = Boolean(existingToken && lastHeartbeatAt && lastHeartbeatAt > staleCutoff);
+    const sameSession = isSameSessionLease(existingToken, cleanTab, currentLeaseToken);
+    if (!isFresh || sameSession || takeover) {
+      const tokenToUse = sameSession && existingToken ? existingToken : newToken;
+      return { conflictDetected: false, rejected: false, tokenToUse };
+    }
+    return { conflictDetected: true, rejected: true, tokenToUse: null };
+  };
 
   if (policy.mode === "LAB") {
     const existing = await prisma.labParticipant.findUnique({
       where: { id: policy.sessionId },
       select: { activeAttemptToken: true, lastHeartbeatAt: true },
     });
-    if (
-      !takeover &&
-      existing?.activeAttemptToken &&
-      existing.lastHeartbeatAt &&
-      existing.lastHeartbeatAt > staleCutoff &&
-      tabId &&
-      !existing.activeAttemptToken.startsWith(`${tabId}-`)
-    ) {
-      conflictDetected = true;
+    const decision = evaluateLease(existing?.activeAttemptToken, existing?.lastHeartbeatAt);
+    if (decision.rejected) {
+      return { leaseToken: null, conflictDetected: true, rejected: true, policy };
     }
     await prisma.labParticipant.update({
       where: { id: policy.sessionId },
       data: {
-        activeAttemptToken: token,
+        activeAttemptToken: decision.tokenToUse,
         lastHeartbeatAt: now,
         lastActivityAt: now,
         isOnline: true,
       },
     });
-  } else if (policy.mode === "CONTEST") {
+    return { leaseToken: decision.tokenToUse, conflictDetected: false, rejected: false, policy };
+  }
+
+  if (policy.mode === "CONTEST") {
     const existingReg = await prisma.contestRegistration.findUnique({
       where: { id: policy.sessionId },
       select: { activeAttemptToken: true, lastHeartbeatAt: true },
     });
     if (existingReg) {
-      if (
-        !takeover &&
-        existingReg.activeAttemptToken &&
-        existingReg.lastHeartbeatAt &&
-        existingReg.lastHeartbeatAt > staleCutoff &&
-        tabId &&
-        !existingReg.activeAttemptToken.startsWith(`${tabId}-`)
-      ) {
-        conflictDetected = true;
+      const decision = evaluateLease(existingReg.activeAttemptToken, existingReg.lastHeartbeatAt);
+      if (decision.rejected) {
+        return { leaseToken: null, conflictDetected: true, rejected: true, policy };
       }
       await prisma.contestRegistration.update({
         where: { id: policy.sessionId },
-        data: { activeAttemptToken: token, lastHeartbeatAt: now },
+        data: { activeAttemptToken: decision.tokenToUse, lastHeartbeatAt: now },
       });
-    } else {
-      const existingBattle = await prisma.battleParticipant.findUnique({
-        where: { id: policy.sessionId },
-        select: { activeAttemptToken: true, lastHeartbeatAt: true },
-      });
-      if (existingBattle) {
-        if (
-          !takeover &&
-          existingBattle.activeAttemptToken &&
-          existingBattle.lastHeartbeatAt &&
-          existingBattle.lastHeartbeatAt > staleCutoff &&
-          tabId &&
-          !existingBattle.activeAttemptToken.startsWith(`${tabId}-`)
-        ) {
-          conflictDetected = true;
-        }
-        await prisma.battleParticipant.update({
-          where: { id: policy.sessionId },
-          data: { activeAttemptToken: token, lastHeartbeatAt: now },
-        });
+      return { leaseToken: decision.tokenToUse, conflictDetected: false, rejected: false, policy };
+    }
+
+    const existingBattle = await prisma.battleParticipant.findUnique({
+      where: { id: policy.sessionId },
+      select: { activeAttemptToken: true, lastHeartbeatAt: true },
+    });
+    if (existingBattle) {
+      const decision = evaluateLease(existingBattle.activeAttemptToken, existingBattle.lastHeartbeatAt);
+      if (decision.rejected) {
+        return { leaseToken: null, conflictDetected: true, rejected: true, policy };
       }
+      await prisma.battleParticipant.update({
+        where: { id: policy.sessionId },
+        data: { activeAttemptToken: decision.tokenToUse, lastHeartbeatAt: now },
+      });
+      return { leaseToken: decision.tokenToUse, conflictDetected: false, rejected: false, policy };
     }
   }
 
-  return { leaseToken: token, conflictDetected, policy };
+  return { leaseToken: newToken, conflictDetected: false, rejected: false, policy };
 }
 
 export async function heartbeatAssessmentLease(
   userId: string,
   leaseToken?: string,
-  _activity?: "CODING" | "EXECUTING" | "IDLE"
+  _activity?: "CODING" | "EXECUTING" | "IDLE",
+  tabId?: string
 ) {
   const policy = await getActiveAssessmentPolicy(userId);
   if (!policy.sessionId || policy.mode === "PRACTICE") {
-    return { valid: true, policy };
+    return { valid: true, displaced: false, policy };
   }
   const now = new Date();
+  const cleanTab = tabId ? String(tabId).trim().slice(0, 64) : undefined;
+
+  const checkMatches = (existingToken: string | null | undefined) => {
+    if (!existingToken) return true;
+    return isSameSessionLease(existingToken, cleanTab, leaseToken);
+  };
+
   if (policy.mode === "LAB") {
     const part = await prisma.labParticipant.findUnique({
       where: { id: policy.sessionId },
       select: { activeAttemptToken: true },
     });
-    if (leaseToken && part?.activeAttemptToken && part.activeAttemptToken !== leaseToken) {
+    if (!checkMatches(part?.activeAttemptToken)) {
       return { valid: false, displaced: true, policy };
     }
     await prisma.labParticipant.update({
@@ -859,7 +924,7 @@ export async function heartbeatAssessmentLease(
       select: { activeAttemptToken: true },
     });
     if (reg) {
-      if (leaseToken && reg.activeAttemptToken && reg.activeAttemptToken !== leaseToken) {
+      if (!checkMatches(reg.activeAttemptToken)) {
         return { valid: false, displaced: true, policy };
       }
       await prisma.contestRegistration.update({
@@ -872,7 +937,7 @@ export async function heartbeatAssessmentLease(
         select: { activeAttemptToken: true },
       });
       if (bp) {
-        if (leaseToken && bp.activeAttemptToken && bp.activeAttemptToken !== leaseToken) {
+        if (!checkMatches(bp.activeAttemptToken)) {
           return { valid: false, displaced: true, policy };
         }
         await prisma.battleParticipant.update({
@@ -962,12 +1027,25 @@ export async function recordAssessmentViolation(
     };
   }
 
-  // Idempotency by unique client incident eventId + 400ms same-type burst guard
+  // Never generate anti-cheating strikes for reconnects, session lease renewals,
+  // concurrent tab detection, network blips, or normal IDE/navigation interactions.
   const normalized = normalizeViolationType(input.type);
+  if (NON_VIOLATION_EVENTS.has(normalized.label)) {
+    return {
+      deduplicated: true,
+      violationCount: policy.violationCount,
+      maxViolations: policy.maxViolations,
+      isSuspended: policy.isSuspended,
+      action: "IGNORED_NON_VIOLATION",
+    };
+  }
+
+  // Idempotency by unique client incident eventId + cross-type focus incident dedup (1500ms)
   const fullDescription = input.description
     ? `[${normalized.label}] ${input.description}`
     : `[${normalized.label}] Policy violation detected`;
   const dedupeKey = `${userId}:${policy.sessionId}:${normalized.label}`;
+  const focusGroupKey = `${userId}:${policy.sessionId}:FOCUS_INCIDENT`;
   if (input.eventId && seenViolationEventIds.has(input.eventId)) {
     return {
       deduplicated: true,
@@ -978,7 +1056,7 @@ export async function recordAssessmentViolation(
     };
   }
   const lastAt = recentViolationWindow.get(dedupeKey);
-  if (lastAt && Date.now() - lastAt < 400) {
+  if (lastAt && Date.now() - lastAt < 800) {
     return {
       deduplicated: true,
       violationCount: policy.violationCount,
@@ -986,6 +1064,19 @@ export async function recordAssessmentViolation(
       isSuspended: policy.isSuspended,
       action: policy.isSuspended ? "SUSPENDED" : "IGNORED_DUPLICATE",
     };
+  }
+  if (FOCUS_INCIDENT_TYPES.has(normalized.label)) {
+    const lastFocusAt = recentViolationWindow.get(focusGroupKey);
+    if (lastFocusAt && Date.now() - lastFocusAt < 1500) {
+      return {
+        deduplicated: true,
+        violationCount: policy.violationCount,
+        maxViolations: policy.maxViolations,
+        isSuspended: policy.isSuspended,
+        action: policy.isSuspended ? "SUSPENDED" : "IGNORED_DUPLICATE",
+      };
+    }
+    recentViolationWindow.set(focusGroupKey, Date.now());
   }
   recentViolationWindow.set(dedupeKey, Date.now());
   if (input.eventId) {

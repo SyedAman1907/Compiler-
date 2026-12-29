@@ -59,6 +59,23 @@ function getTabId(): string {
   }
 }
 
+function getStoredLeaseToken(sessionId: string | null): string | null {
+  if (!sessionId) return null;
+  try {
+    return sessionStorage.getItem(`rgmcse_lease_token:${sessionId}`);
+  } catch {
+    return null;
+  }
+}
+
+function setStoredLeaseToken(sessionId: string | null, token: string | null) {
+  if (!sessionId) return;
+  try {
+    if (token) sessionStorage.setItem(`rgmcse_lease_token:${sessionId}`, token);
+    else sessionStorage.removeItem(`rgmcse_lease_token:${sessionId}`);
+  } catch {}
+}
+
 function resolveViolationUrl(): string {
   const base = String(api.defaults.baseURL || "/api").replace(/\/+$/, "");
   return `${base}/portal/assessment/violation`;
@@ -222,16 +239,11 @@ export function useAssessmentGuard({
         problemId: probRef.current || undefined,
       };
 
-      // Optimistic immediate UI counter update (reconciled immediately by server)
+      // Optimistic immediate UI warning (never permanently lock before server confirms)
       const optimisticCount = Math.min(maxV, violationCountRef.current + 1);
-      const optimisticLock = optimisticCount >= maxV;
       setViolationCount(optimisticCount);
       violationCountRef.current = optimisticCount;
-      if (optimisticLock) {
-        setIsSuspended(true);
-        isSuspendedRef.current = true;
-      }
-      setViolationBanner(buildBanner(optimisticCount, maxV, optimisticLock));
+      setViolationBanner(buildBanner(optimisticCount, maxV, false));
 
       if (!navigator.onLine) {
         queuePendingViolation(payload);
@@ -241,7 +253,7 @@ export function useAssessmentGuard({
       try {
         const d = await sendViolationPayload(payload);
         if (d) {
-          const serverVc = Number(d.violationCount ?? optimisticCount);
+          const serverVc = Number(d.violationCount ?? violationCountRef.current);
           const serverMax = Number(d.maxViolations || maxV);
           const serverLocked = Boolean(d.isSuspended) || serverVc >= serverMax;
           setViolationCount(serverVc);
@@ -288,60 +300,76 @@ export function useAssessmentGuard({
     };
   }, [token, user?.id, syncPolicyFromServer]);
 
-  const acquireLease = useCallback(
-    async (forceTakeover = false) => {
-      const p = policyRef.current;
-      if (!p?.antiCheatingEnabled || !p.sessionId || p.mode === "PRACTICE") return;
-      try {
-        const res = await api.post("/portal/assessment/lease", {
-          tabId: getTabId(),
-          takeover: forceTakeover,
-        });
-        const d = res.data?.data;
-        leaseTokenRef.current = d?.leaseToken || null;
-        if (forceTakeover) {
-          setLeaseConflict(false);
-        } else if (d?.conflictDetected) {
-          setLeaseConflict(true);
-          void reportViolation(
-            "CONCURRENT_SESSION",
-            "Simultaneous authenticated coding session detected"
-          );
-        }
-      } catch {}
-    },
-    [reportViolation]
-  );
+  const acquireLease = useCallback(async (forceTakeover = false) => {
+    const p = policyRef.current;
+    if (!p?.antiCheatingEnabled || !p.sessionId || p.mode === "PRACTICE") return;
+    const tabId = getTabId();
+    const existingToken = leaseTokenRef.current || getStoredLeaseToken(p.sessionId);
+    try {
+      const res = await api.post("/portal/assessment/lease", {
+        tabId,
+        leaseToken: existingToken || undefined,
+        takeover: forceTakeover,
+      });
+      const d = res.data?.data;
+      if (d?.rejected || d?.conflictDetected) {
+        // NEVER award anti-cheating strikes for a concurrent tab or reconnect!
+        // Keep the original session untouched and let the user explicitly recover if desired.
+        setLeaseConflict(true);
+        return;
+      }
+      const nextToken = d?.leaseToken || existingToken || null;
+      leaseTokenRef.current = nextToken;
+      setStoredLeaseToken(p.sessionId, nextToken);
+      setLeaseConflict(false);
+    } catch {
+      // Transient network error or backend restart must never create a violation or lock
+    }
+  }, []);
 
   const takeOverLease = useCallback(async () => {
     await acquireLease(true);
   }, [acquireLease]);
 
-  // Lease acquisition + heartbeat for multi-tab / multi-device protection
+  // Stable lease acquisition + heartbeat keyed strictly by (enabled, sessionId, mode).
+  // Survives React remounts, StrictMode, socket reconnects, and periodic policy refetches.
+  const activeSessionId = policy?.antiCheatingEnabled && policy.mode !== "PRACTICE" ? policy.sessionId : null;
+  const activeMode = policy?.mode || null;
   useEffect(() => {
-    if (!policy?.antiCheatingEnabled || !policy.sessionId || policy.mode === "PRACTICE") return;
+    if (!activeSessionId || !activeMode || activeMode === "PRACTICE") return;
+    leaseTokenRef.current = getStoredLeaseToken(activeSessionId);
     void acquireLease(false);
 
     const hb = window.setInterval(() => {
-      if (!leaseTokenRef.current || !navigator.onLine) return;
+      if (!navigator.onLine) return;
+      const tabId = getTabId();
+      const token = leaseTokenRef.current || getStoredLeaseToken(activeSessionId);
+      if (!token) {
+        void acquireLease(false);
+        return;
+      }
       api
         .post("/portal/assessment/heartbeat", {
-          leaseToken: leaseTokenRef.current,
+          leaseToken: token,
+          tabId,
           activity: execRef.current ? "EXECUTING" : "CODING",
         })
         .then((res) => {
           if (res.data?.data?.displaced) {
             setLeaseConflict(true);
-            setViolationBanner("Another browser tab or device took over this assessment session.");
+          } else {
+            setLeaseConflict(false);
           }
         })
-        .catch(() => {});
+        .catch(() => {
+          // Transient heartbeat error must never generate a violation or banner
+        });
     }, 15_000);
 
     return () => {
       window.clearInterval(hb);
     };
-  }, [policy?.antiCheatingEnabled, policy?.sessionId, policy?.mode, acquireLease]);
+  }, [activeSessionId, activeMode, acquireLease]);
 
   // Immediate incident-based tab switch, fullscreen exit, window blur, and retry listeners
   useEffect(() => {

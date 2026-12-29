@@ -624,7 +624,8 @@ export async function acquireAssessmentLeaseHandler(req: AuthRequest, res: Respo
     const data = await acquireAssessmentLease(
       req.user!.id,
       req.body?.tabId,
-      Boolean(req.body?.takeover)
+      Boolean(req.body?.takeover),
+      req.body?.leaseToken
     );
     res.json({ success: true, data });
   } catch (err) {
@@ -634,7 +635,12 @@ export async function acquireAssessmentLeaseHandler(req: AuthRequest, res: Respo
 
 export async function heartbeatAssessmentLeaseHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const data = await heartbeatAssessmentLease(req.user!.id, req.body?.leaseToken, req.body?.activity);
+    const data = await heartbeatAssessmentLease(
+      req.user!.id,
+      req.body?.leaseToken,
+      req.body?.activity,
+      req.body?.tabId
+    );
     res.json({ success: true, data });
   } catch (err) {
     next(err);

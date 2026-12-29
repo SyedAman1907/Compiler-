@@ -260,6 +260,8 @@ export function BattleWorkspace() {
     maxViolations,
     isSuspended,
     violationBanner,
+    leaseConflict,
+    takeOverLease,
     reportClipboardViolation,
   } = useAssessmentGuard({
     policy: isLive ? policyQuery.data || null : null,
@@ -1010,7 +1012,18 @@ export function BattleWorkspace() {
         </div>
       </div>
 
-      {/* Violation / Fullscreen Guard Banners */}
+      {/* Violation / Fullscreen / Non-Punitive Lease Recovery Banners */}
+      {leaseConflict && !isSuspended && (
+        <div className="shrink-0 bg-blue-500/15 border-b border-blue-500/30 px-4 py-2 text-xs text-blue-900 dark:text-blue-200 flex items-center justify-between gap-2">
+          <span className="font-medium">
+            This assessment session is currently active in another tab or browser. No violation was recorded.
+          </span>
+          <Button size="sm" variant="outline" className="h-7 text-xs shrink-0" onClick={() => void takeOverLease()}>
+            Resume in this tab
+          </Button>
+        </div>
+      )}
+
       {violationBanner && (
         <div className="shrink-0 bg-destructive/15 border-b border-destructive/30 px-4 py-2 text-xs text-destructive font-medium flex items-center gap-2">
           <ShieldAlert className="h-4 w-4 shrink-0" />
