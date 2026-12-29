@@ -307,7 +307,7 @@ export async function ensureAdditiveSchema(): Promise<void> {
       "problemId" UUID NOT NULL,
       "language" TEXT NOT NULL,
       "code" TEXT NOT NULL,
-      "status" TEXT NOT NULL DEFAULT 'QUEUED',
+      "status" "BattleSubmissionStatus" NOT NULL DEFAULT 'QUEUED',
       "score" INTEGER NOT NULL DEFAULT 0,
       "passedTestCases" INTEGER NOT NULL DEFAULT 0,
       "totalTestCases" INTEGER NOT NULL DEFAULT 0,
