@@ -71,6 +71,8 @@ export async function addSubmissionJob(data: {
   problemId: string;
   userId: string;
   contestId?: string;
+  battleId?: string;
+  battleSubmissionId?: string;
 }) {
   const queue = await getSubmissionQueue();
   if (!queue) {

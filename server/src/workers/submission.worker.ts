@@ -17,13 +17,15 @@ export function startSubmissionWorker() {
     const worker = new Worker(
       submissionQueueName,
       async (job) => {
-        const { submissionId, code, language, problemId, userId, contestId } = job.data as {
+        const { submissionId, code, language, problemId, userId, contestId, battleId, battleSubmissionId } = job.data as {
           submissionId: string;
           code: string;
           language: string;
           problemId: string;
           userId: string;
           contestId?: string;
+          battleId?: string;
+          battleSubmissionId?: string;
         };
 
         logger.info("[Worker] Processing submission", {
@@ -31,6 +33,7 @@ export function startSubmissionWorker() {
           problemId,
           userId,
           contestId,
+          battleId,
         });
 
         // Circuit-break around the external sandbox execution call
@@ -42,6 +45,8 @@ export function startSubmissionWorker() {
             problemId,
             userId,
             contestId,
+            battleId,
+            battleSubmissionId,
           });
         });
       },
@@ -79,6 +84,8 @@ async function processSubmissionJob(data: {
   problemId: string;
   userId: string;
   contestId?: string;
+  battleId?: string;
+  battleSubmissionId?: string;
 }) {
   await processSubmissionAsync(
     data.submissionId,
@@ -87,5 +94,7 @@ async function processSubmissionJob(data: {
     data.problemId,
     data.userId,
     data.contestId,
+    data.battleId,
+    data.battleSubmissionId,
   );
 }

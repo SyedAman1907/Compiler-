@@ -1,4 +1,4 @@
-import { Prisma, SubmissionStatus, Language, BattleStatus } from "@prisma/client";
+import { Prisma, SubmissionStatus, BattleSubmissionStatus, Language, BattleStatus } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { logger } from "../lib/logger";
 import { ApiError } from "../middleware/error";
@@ -50,6 +50,8 @@ export async function enqueueSubmissionProcessing(data: {
   problemId: string;
   userId: string;
   contestId?: string;
+  battleId?: string;
+  battleSubmissionId?: string;
 }) {
   const job = await addSubmissionJob(data);
   if (job) {
@@ -65,8 +67,30 @@ export async function enqueueSubmissionProcessing(data: {
     data.problemId,
     data.userId,
     data.contestId,
+    data.battleId,
+    data.battleSubmissionId,
   );
   return { queued: false, jobId: null };
+}
+
+function toBattleSubmissionStatus(status: SubmissionStatus): BattleSubmissionStatus {
+  switch (status) {
+    case SubmissionStatus.ACCEPTED:
+      return BattleSubmissionStatus.ACCEPTED;
+    case SubmissionStatus.WRONG_ANSWER:
+      return BattleSubmissionStatus.WRONG_ANSWER;
+    case SubmissionStatus.COMPILATION_ERROR:
+      return BattleSubmissionStatus.COMPILATION_ERROR;
+    case SubmissionStatus.RUNTIME_ERROR:
+    case SubmissionStatus.MEMORY_LIMIT_EXCEEDED:
+      return BattleSubmissionStatus.RUNTIME_ERROR;
+    case SubmissionStatus.TIME_LIMIT_EXCEEDED:
+      return BattleSubmissionStatus.TIME_LIMIT_EXCEEDED;
+    case SubmissionStatus.SYSTEM_ERROR:
+      return BattleSubmissionStatus.SYSTEM_ERROR;
+    default:
+      return BattleSubmissionStatus.QUEUED;
+  }
 }
 
 function normalizeOutput(s: string | null | undefined): string {
@@ -217,7 +241,9 @@ export async function processSubmissionAsync(
   language: Language,
   problemId: string,
   userId: string,
-  contestId: string | undefined
+  contestId: string | undefined,
+  battleId?: string,
+  battleSubmissionId?: string,
 ) {
   const provider = getExecutionProvider();
 
@@ -379,8 +405,8 @@ export async function processSubmissionAsync(
       });
     }
 
-    // Auto-create lab record entry for accepted submissions in lab allocations
-    if (finalStatus === SubmissionStatus.ACCEPTED) {
+    // Auto-create lab record entry for accepted non-battle submissions in lab allocations
+    if (finalStatus === SubmissionStatus.ACCEPTED && !battleId) {
       void autoCreateLabRecordEntry({
         submissionId,
         userId,
@@ -416,70 +442,114 @@ export async function processSubmissionAsync(
       })),
     });
 
-    // Update leaderboard if contest submission and accepted
-    if (contestId && finalStatus === SubmissionStatus.ACCEPTED) {
-      // Check whether contestId refers to a battle or a real contest
-      const battle = await prisma.codingBattle.findUnique({
+    // Determine whether this submission belongs to a CodingBattle (preferred explicit battleId, or legacy contestId fallback)
+    const effectiveBattleId = battleId || undefined;
+    let battle: { id: string; status: BattleStatus; startedAt: Date | null } | null = null;
+    if (effectiveBattleId) {
+      battle = await prisma.codingBattle.findUnique({
+        where: { id: effectiveBattleId },
+        select: { id: true, status: true, startedAt: true },
+      });
+    } else if (contestId) {
+      battle = await prisma.codingBattle.findUnique({
         where: { id: contestId },
-        select: { id: true, status: true },
+        select: { id: true, status: true, startedAt: true },
+      });
+    }
+
+    if (battle) {
+      const targetBattleId = battle.id;
+      const mappedBattleStatus = toBattleSubmissionStatus(finalStatus);
+      const participant = await prisma.battleParticipant.findUnique({
+        where: { battleId_userId: { battleId: targetBattleId, userId } },
+        select: { id: true, score: true, problemsSolved: true, totalPenalty: true, team: true },
       });
 
-      if (battle) {
-        // Battle submission: update participant score + problems solved
-        const participant = await prisma.battleParticipant.findUnique({
-          where: { battleId_userId: { battleId: contestId, userId } },
-          select: { id: true, score: true, problemsSolved: true },
+      if (battleSubmissionId) {
+        await prisma.battleSubmission
+          .update({
+            where: { id: battleSubmissionId },
+            data: {
+              status: mappedBattleStatus,
+              score: finalStatus === SubmissionStatus.ACCEPTED ? score : 0,
+              passedTestCases: passed,
+              totalTestCases: testCases.length,
+              executionTime: Math.round(maxTime),
+            },
+          })
+          .catch((e) => {
+            logger.warn("[Battle] Failed updating BattleSubmission", {
+              battleSubmissionId,
+              error: e instanceof Error ? e.message : String(e),
+            });
+          });
+      }
+
+      let isFirstSolve = false;
+      if (participant && battle.status === BattleStatus.STARTED && finalStatus === SubmissionStatus.ACCEPTED) {
+        const priorAcceptedBattleSub = await prisma.battleSubmission.count({
+          where: {
+            battleId: targetBattleId,
+            participantId: participant.id,
+            problemId,
+            status: BattleSubmissionStatus.ACCEPTED,
+            ...(battleSubmissionId ? { id: { not: battleSubmissionId } } : {}),
+          },
         });
-        if (participant && battle.status === BattleStatus.STARTED) {
-          const priorAccepted = await prisma.submission.count({
-            where: {
-              contestId,
-              userId,
-              id: { not: submissionId },
-              OR: [{ problemId }, { questionId: problemId }],
-              status: SubmissionStatus.ACCEPTED,
+        isFirstSolve = priorAcceptedBattleSub === 0;
+        if (isFirstSolve) {
+          const solvePenaltyMs = battle.startedAt
+            ? Math.max(Math.round(maxTime), Date.now() - new Date(battle.startedAt).getTime())
+            : Math.round(maxTime);
+          await prisma.battleParticipant.update({
+            where: { id: participant.id },
+            data: {
+              score: { increment: score },
+              problemsSolved: { increment: 1 },
+              totalPenalty: { increment: Math.round(solvePenaltyMs) },
             },
           });
-          const isFirstSolve = priorAccepted === 0;
-          if (isFirstSolve) {
-            await prisma.battleParticipant.update({
-              where: { id: participant.id },
-              data: {
-                score: { increment: score },
-                problemsSolved: { increment: 1 },
-                totalPenalty: { increment: Math.round(maxTime) },
-              },
-            });
-          }
         }
-        if (io) {
-          io.to(`battle:${contestId}`).emit("battle:progress", {
-            battleId: contestId,
-            userId,
-            score,
-            problemsSolved: 1,
-            timestamp: new Date().toISOString(),
-          });
-          io.to(`battle:${contestId}`).emit("battle:updated", {
-            battleId: contestId,
-            action: "scored",
-            userId,
-            timestamp: new Date().toISOString(),
-          });
-        }
-      } else {
-        // Real contest submission: update contest leaderboard
-        await updateLeaderboardEntry(contestId, userId, problemId, score);
-        // Broadcast leaderboard update to all contest participants
-        if (io) {
-          io.to(`contest:${contestId}`).emit("leaderboard:update", {
-            contestId,
-            userId,
-            problemId,
-            score,
-            timestamp: new Date().toISOString(),
-          });
-        }
+      }
+
+      if (io) {
+        io.to(`battle:${targetBattleId}`).emit("battle:progress", {
+          battleId: targetBattleId,
+          userId,
+          participantId: participant?.id || null,
+          problemId,
+          status: finalStatus,
+          score: finalStatus === SubmissionStatus.ACCEPTED && isFirstSolve ? score : 0,
+          passedTestCases: passed,
+          totalTestCases: testCases.length,
+          problemsSolved: isFirstSolve ? 1 : 0,
+          timestamp: new Date().toISOString(),
+        });
+        io.to(`battle:${targetBattleId}`).emit("battle:scoreboard", {
+          battleId: targetBattleId,
+          userId,
+          status: finalStatus,
+          timestamp: new Date().toISOString(),
+        });
+        io.to(`battle:${targetBattleId}`).emit("battle:updated", {
+          battleId: targetBattleId,
+          action: finalStatus === SubmissionStatus.ACCEPTED ? "scored" : "submitted",
+          userId,
+          status: finalStatus,
+          timestamp: new Date().toISOString(),
+        });
+      }
+    } else if (contestId && finalStatus === SubmissionStatus.ACCEPTED) {
+      // Real contest submission: update contest leaderboard
+      await updateLeaderboardEntry(contestId, userId, problemId, score);
+      if (io) {
+        io.to(`contest:${contestId}`).emit("leaderboard:update", {
+          contestId,
+          userId,
+          problemId,
+          score,
+          timestamp: new Date().toISOString(),
+        });
       }
     }
 
@@ -487,6 +557,9 @@ export async function processSubmissionAsync(
     if (io) {
       io.to(`submission:${submissionId}`).emit("submission:result", {
         submissionId,
+        battleSubmissionId: battleSubmissionId || null,
+        battleId: battle?.id || null,
+        problemId,
         status: finalStatus,
         score,
         obtainedMarks,
@@ -496,7 +569,7 @@ export async function processSubmissionAsync(
         memoryUsed: maxMemory,
         provider: provider.name,
       });
-      if (contestId) {
+      if (contestId && !battle) {
         io.to(`contest:${contestId}`).emit("leaderboard:update", { contestId, userId });
       }
     }
@@ -506,13 +579,33 @@ export async function processSubmissionAsync(
       where: { id: submissionId },
       data: { status: SubmissionStatus.SYSTEM_ERROR, processedAt: new Date() },
     });
+    if (battleSubmissionId) {
+      await prisma.battleSubmission
+        .update({
+          where: { id: battleSubmissionId },
+          data: { status: BattleSubmissionStatus.SYSTEM_ERROR },
+        })
+        .catch(() => {});
+    }
     if (io) {
       io.to(`submission:${submissionId}`).emit("submission:result", {
         submissionId,
+        battleSubmissionId: battleSubmissionId || null,
+        battleId: battleId || null,
+        problemId,
         status: SubmissionStatus.SYSTEM_ERROR,
         error: err instanceof Error ? err.message : "Processing failed",
         provider: provider.name,
       });
+      if (battleId) {
+        io.to(`battle:${battleId}`).emit("battle:updated", {
+          battleId,
+          action: "submitted",
+          userId,
+          status: SubmissionStatus.SYSTEM_ERROR,
+          timestamp: new Date().toISOString(),
+        });
+      }
     }
   }
 }
@@ -757,45 +850,47 @@ export async function processAcceptedSubmission(params: {
       });
     }
 
-    // 4. Update or create PracticeProgress
-    const existingPractice = await tx.practiceProgress.findUnique({
-      where: { studentId_problemId: { studentId: studentProfileId, problemId } },
-    });
+    // 4. Update or create PracticeProgress (only when Problem row exists to respect FK)
+    if (problemExists) {
+      const existingPractice = await tx.practiceProgress.findUnique({
+        where: { studentId_problemId: { studentId: studentProfileId, problemId } },
+      });
 
-    if (existingPractice) {
-      if (existingPractice.status !== "COMPLETED") {
-        await tx.practiceProgress.update({
-          where: { id: existingPractice.id },
-          data: {
-            status: "COMPLETED",
-            bestScore: Math.max(existingPractice.bestScore, Math.round(obtainedMarks)),
-            submissionCount: { increment: 1 },
-            lastAttemptedAt: new Date(),
-          },
-        });
+      if (existingPractice) {
+        if (existingPractice.status !== "COMPLETED") {
+          await tx.practiceProgress.update({
+            where: { id: existingPractice.id },
+            data: {
+              status: "COMPLETED",
+              bestScore: Math.max(existingPractice.bestScore, Math.round(obtainedMarks)),
+              submissionCount: { increment: 1 },
+              lastAttemptedAt: new Date(),
+            },
+          });
+        } else {
+          await tx.practiceProgress.update({
+            where: { id: existingPractice.id },
+            data: {
+              bestScore: Math.max(existingPractice.bestScore, Math.round(obtainedMarks)),
+              submissionCount: { increment: 1 },
+              lastAttemptedAt: new Date(),
+            },
+          });
+        }
       } else {
-        await tx.practiceProgress.update({
-          where: { id: existingPractice.id },
+        await tx.practiceProgress.create({
           data: {
-            bestScore: Math.max(existingPractice.bestScore, Math.round(obtainedMarks)),
-            submissionCount: { increment: 1 },
+            studentId: studentProfileId,
+            problemId,
+            topic: "Practice",
+            difficulty: "MEDIUM",
+            status: "COMPLETED",
+            bestScore: Math.round(obtainedMarks),
+            submissionCount: 1,
             lastAttemptedAt: new Date(),
           },
         });
       }
-    } else {
-      await tx.practiceProgress.create({
-        data: {
-          studentId: studentProfileId,
-          problemId,
-          topic: "Practice",
-          difficulty: "MEDIUM",
-          status: "COMPLETED",
-          bestScore: Math.round(obtainedMarks),
-          submissionCount: 1,
-          lastAttemptedAt: new Date(),
-        },
-      });
     }
 
     // 5. Update LabScore (best score per problem per lab schedule)

@@ -46,9 +46,22 @@ export const errorHandler = (
     }
     if (err.code === "P2003") {
       // Foreign key constraint violation
+      console.error(
+        `[400] Prisma P2003 on ${_req.method} ${_req.originalUrl}: field=${String((err.meta as any)?.field_name || "unknown")} model=${String((err.meta as any)?.modelName || "unknown")}`
+      );
       res.status(400).json({
         success: false,
         error: "Invalid reference: related record not found",
+      });
+      return;
+    }
+    if (err.code === "P2025") {
+      console.error(
+        `[404] Prisma P2025 on ${_req.method} ${_req.originalUrl}: cause=${String((err.meta as any)?.cause || err.message)}`
+      );
+      res.status(404).json({
+        success: false,
+        error: "Requested record not found",
       });
       return;
     }
@@ -68,8 +81,7 @@ export const errorHandler = (
       err.code === "P2021" ||
       err.code === "P2022" ||
       err.code === "P2023" ||
-      err.code === "P2024" ||
-      err.code === "P2025"
+      err.code === "P2024"
     ) {
       res.status(503).json({
         success: false,

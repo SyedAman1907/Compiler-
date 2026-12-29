@@ -152,25 +152,36 @@ export function BattleWorkspace() {
     return () => setProtectedBattleActive(false);
   }, [isLive, setProtectedBattleActive]);
 
-  // Socket.IO room sync for lobby, scoreboard, and scoring events
+  const submitSockCleanupRef = useRef<(() => void) | null>(null);
+
+  // Socket.IO room sync for lobby, scoreboard, scoring events, and reconnect recovery
   useEffect(() => {
     if (!battleId || !accessToken) return;
     const sock = getSocket(accessToken);
-    sock.emit("join:battle", battleId);
+    const joinRoom = () => sock.emit("join:battle", battleId);
+    joinRoom();
     const onUpdate = (ev: any) => {
       if (ev?.battleId && ev.battleId !== battleId) return;
       void queryClient.invalidateQueries({ queryKey: ["battle", battleId] });
       void queryClient.invalidateQueries({ queryKey: ["battle-questions", battleId] });
       void queryClient.invalidateQueries({ queryKey: ["battle-scoreboard", battleId] });
     };
+    sock.on("connect", joinRoom);
     sock.on("battle:updated", onUpdate);
     sock.on("battle:started", onUpdate);
     sock.on("battle:progress", onUpdate);
+    sock.on("battle:scoreboard", onUpdate);
+    sock.on("battle:completed", onUpdate);
     return () => {
+      sock.off("connect", joinRoom);
       sock.off("battle:updated", onUpdate);
       sock.off("battle:started", onUpdate);
       sock.off("battle:progress", onUpdate);
+      sock.off("battle:scoreboard", onUpdate);
+      sock.off("battle:completed", onUpdate);
       sock.emit("leave:battle", battleId);
+      submitSockCleanupRef.current?.();
+      submitSockCleanupRef.current = null;
     };
   }, [battleId, accessToken, queryClient]);
 
@@ -495,23 +506,65 @@ export function BattleWorkspace() {
 
   const submitMutation = useMutation({
     mutationFn: async () => {
+      if (!currentQuestion) {
+        throw new Error("No battle question selected");
+      }
       const res = await api.post("/battles/submit", {
         battleId,
-        problemId: currentQuestion?.questionId || currentQuestion?.id || "",
+        participantId: myParticipant?.id,
+        battleQuestionId: currentQuestion.id,
+        problemId: currentQuestion.questionId || currentQuestion.id,
         language: toBackendLanguage(language),
         code,
       });
       return res.data.data;
     },
-    onSuccess: () => {
+    onSuccess: (data: any) => {
       setSubmitting(false);
       toast.success("Solution submitted for hidden test evaluation");
       setOutput((prev) => prev + (prev ? "\n" : "") + "Submission queued for judging...\n");
-      queryClient.invalidateQueries({ queryKey: ["battle-scoreboard", battleId] });
+      void queryClient.invalidateQueries({ queryKey: ["battle-scoreboard", battleId] });
+      const subId = data?.submissionId;
+      if (subId && accessToken) {
+        submitSockCleanupRef.current?.();
+        const sock = getSocket(accessToken);
+        const onResult = (ev: any) => {
+          if (ev?.submissionId !== subId) return;
+          const verdict = String(ev?.status || "UNKNOWN");
+          const passed = ev?.passedTestCases ?? 0;
+          const total = ev?.totalTestCases ?? 0;
+          const pts = ev?.score ?? 0;
+          setOutput(
+            (prev) =>
+              prev +
+              `[Verdict: ${verdict} | Tests: ${passed}/${total} | Score: ${pts} pts | Time: ${ev?.executionTime ?? 0}ms]\n`
+          );
+          if (verdict === "ACCEPTED") {
+            toast.success(`Accepted! ${passed}/${total} tests passed (+${pts} pts)`);
+            const nextUnsolved = questions.find(
+              (q: any) => q.id !== currentQuestion?.id && !q.isCompleted
+            );
+            if (nextUnsolved) {
+              setSelectedQuestionId(nextUnsolved.id);
+            }
+          } else {
+            toast.error(`Submission verdict: ${verdict} (${passed}/${total} passed)`);
+          }
+          void queryClient.invalidateQueries({ queryKey: ["battle-questions", battleId] });
+          void queryClient.invalidateQueries({ queryKey: ["battle-scoreboard", battleId] });
+          sock.off("submission:result", onResult);
+          submitSockCleanupRef.current = null;
+        };
+        sock.emit("join:submission", subId);
+        sock.on("submission:result", onResult);
+        submitSockCleanupRef.current = () => {
+          sock.off("submission:result", onResult);
+        };
+      }
     },
     onError: (err: any) => {
       setSubmitting(false);
-      const msg = err?.response?.data?.error || "Submission failed";
+      const msg = err?.response?.data?.error || err?.message || "Submission failed";
       toast.error(msg);
       setOutput((prev) => prev + (prev ? "\n" : "") + `Error: ${msg}\n`);
     },
@@ -1253,40 +1306,65 @@ function ScoreboardTable({
         <p className="px-3 py-3 text-xs text-muted-foreground">No participants yet.</p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full text-[11px]">
+          <table className="w-full min-w-[540px] text-[11px]">
             <thead>
-              <tr className="border-b border-border text-left text-muted-foreground">
-                <th className="px-2 py-1.5 font-medium">S.No</th>
+              <tr className="border-b border-border text-left text-muted-foreground whitespace-nowrap">
+                <th className="px-2 py-1.5 font-medium">Rank</th>
                 <th className="px-2 py-1.5 font-medium">Player</th>
                 <th className="px-2 py-1.5 font-medium">Reg No</th>
                 <th className="px-2 py-1.5 font-medium">Team</th>
                 <th className="px-2 py-1.5 font-medium text-right">Score</th>
                 <th className="px-2 py-1.5 font-medium text-right">Solved</th>
                 <th className="px-2 py-1.5 font-medium text-right">Time</th>
-                <th className="px-2 py-1.5 font-medium text-right">Rank</th>
+                <th className="px-2 py-1.5 font-medium">Status</th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((p: any, i: number) => (
-                <tr
-                  key={p.userId || i}
-                  className={`border-b border-border/50 ${p.userId === viewerId ? "bg-accent/40 font-semibold" : ""}`}
-                >
-                  <td className="px-2 py-1.5 font-mono">{i + 1}</td>
-                  <td className="px-2 py-1.5 truncate max-w-[110px]">
-                    {p.fullName || p.user?.fullName || "Unknown"}
-                    {p.isWinner && <Trophy className="inline ml-1 h-3 w-3 text-yellow-500" />}
-                  </td>
-                  <td className="px-2 py-1.5 font-mono text-muted-foreground">
-                    {p.registrationNumber || p.user?.registrationNumber || "-"}
-                  </td>
-                  <td className="px-2 py-1.5 font-mono">{p.team || "A"}</td>
-                  <td className="px-2 py-1.5 text-right font-mono">{p.score ?? 0}</td>
-                  <td className="px-2 py-1.5 text-right font-mono">{p.problemsSolved ?? 0}</td>
-                  <td className="px-2 py-1.5 text-right font-mono">{p.totalPenalty ?? 0}ms</td>
-                  <td className="px-2 py-1.5 text-right font-mono">#{p.rank ?? i + 1}</td>
-                </tr>
-              ))}
+              {rows.map((p: any, i: number) => {
+                const statusLabel = String(p.lastSubmissionStatus || "NO_SUBMISSION").replace(/_/g, " ");
+                const isAcc = p.lastSubmissionStatus === "ACCEPTED";
+                const isFail =
+                  p.lastSubmissionStatus &&
+                  ["WRONG_ANSWER", "COMPILATION_ERROR", "RUNTIME_ERROR", "TIME_LIMIT_EXCEEDED", "SYSTEM_ERROR"].includes(
+                    p.lastSubmissionStatus
+                  );
+                return (
+                  <tr
+                    key={p.userId || i}
+                    className={`border-b border-border/50 whitespace-nowrap ${
+                      p.userId === viewerId ? "bg-accent/40 font-semibold" : ""
+                    }`}
+                  >
+                    <td className="px-2 py-1.5 font-mono">#{p.rank ?? i + 1}</td>
+                    <td className="px-2 py-1.5 max-w-[140px] truncate" title={p.fullName || p.user?.fullName || "Unknown"}>
+                      {p.fullName || p.user?.fullName || "Unknown"}
+                      {p.isWinner && <Trophy className="inline ml-1 h-3 w-3 text-yellow-500" />}
+                    </td>
+                    <td className="px-2 py-1.5 font-mono text-muted-foreground">
+                      {p.registrationNumber || p.user?.registrationNumber || "-"}
+                    </td>
+                    <td className="px-2 py-1.5 font-mono">{p.team || "A"}</td>
+                    <td className="px-2 py-1.5 text-right font-mono">{p.score ?? 0}</td>
+                    <td className="px-2 py-1.5 text-right font-mono">{p.problemsSolved ?? 0}</td>
+                    <td className="px-2 py-1.5 text-right font-mono">
+                      {p.totalPenalty ? `${(p.totalPenalty / 1000).toFixed(1)}s` : "0s"}
+                    </td>
+                    <td className="px-2 py-1.5">
+                      <span
+                        className={`text-[10px] font-medium ${
+                          isAcc
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : isFail
+                            ? "text-destructive"
+                            : "text-muted-foreground"
+                        }`}
+                      >
+                        {statusLabel}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

@@ -379,6 +379,19 @@ export async function startBattle(battleId: string, actorUserId: string) {
     }
 
     const participantUserIds = battle.participants.map((p) => p.userId);
+    const teamACount = battle.participants.filter((p) => (p.team || "A") === "A").length;
+    const teamBCount = battle.participants.filter((p) => p.team === "B").length;
+    if (teamACount === 0 || teamBCount === 0) {
+      throw new ApiError("Both Team Alpha and Team Bravo must have at least one participant before starting", 400);
+    }
+
+    const validUsersCount = await tx.user.count({
+      where: { id: { in: participantUserIds }, deletedAt: null },
+    });
+    if (validUsersCount !== participantUserIds.length) {
+      throw new ApiError("One or more participant accounts could not be verified", 400);
+    }
+
     const questions =
       battle.battleQuestions.length === 0
         ? await selectQuestionsForCompetition({
@@ -388,6 +401,10 @@ export async function startBattle(battleId: string, actorUserId: string) {
             participantUserIds,
           })
         : [];
+
+    if (battle.battleQuestions.length === 0 && questions.length === 0) {
+      throw new ApiError("No eligible battle questions are available to start this battle", 400);
+    }
 
     const now = new Date();
     const totalMs = (battle.timeLimitMinutes || 30) * 60_000;
@@ -399,8 +416,10 @@ export async function startBattle(battleId: string, actorUserId: string) {
           battleId,
           questionId: q.id,
           orderIndex: idx,
+          marks: Math.round(Number(q.maxMarks ?? 10)) || 10,
           difficulty: q.difficulty || "MEDIUM",
           durationMinutes: Math.max(1, Math.floor(perQuestionMs / 60_000)),
+          status: idx === 0 ? "ACTIVE" : "PENDING",
           startedAt: new Date(now.getTime() + idx * perQuestionMs),
         })),
       });
@@ -452,7 +471,20 @@ export async function getBattleQuestions(battleId: string, userId: string) {
   }
 
   const now = Date.now();
-  const team = battle.participants[0]?.team || "A";
+  const myParticipant = battle.participants[0];
+  const team = myParticipant?.team || "A";
+  const mySolvedIds = new Set<string>();
+  if (myParticipant?.id) {
+    const acceptedSubs = await prisma.battleSubmission.findMany({
+      where: {
+        battleId,
+        participantId: myParticipant.id,
+        status: "ACCEPTED",
+      },
+      select: { problemId: true },
+    });
+    for (const s of acceptedSubs) mySolvedIds.add(s.problemId);
+  }
   // Deterministic team-specific order so opposing teams receive identical question sets in different order
   const ordered =
     team === "B" && battle.battleQuestions.length > 1
@@ -472,12 +504,13 @@ export async function getBattleQuestions(battleId: string, userId: string) {
       outputFormat: bq.question.outputFormat,
       constraints: bq.question.constraints,
       difficulty: bq.question.difficulty,
-      battlePoints: Number(bq.question.maxMarks ?? 10),
+      battlePoints: bq.marks > 0 ? bq.marks : Number(bq.question.maxMarks ?? 10),
       supportedLanguages: bq.question.supportedLanguages,
       examples: bq.question.testCases,
       startsAt: bq.startedAt,
       endsAt: new Date(endMs).toISOString(),
       isCurrent: now >= startMs && now <= endMs,
+      isCompleted: mySolvedIds.has(bq.questionId),
     };
   });
 
@@ -493,16 +526,42 @@ export async function getBattleScoreboard(battleId: string) {
     where: { id: battleId },
     include: {
       participants: {
-        include: { user: { select: { id: true, fullName: true, registrationNumber: true } } },
-        orderBy: [{ score: "desc" }, { totalPenalty: "asc" }],
+        include: {
+          user: { select: { id: true, fullName: true, registrationNumber: true } },
+          submissions: {
+            orderBy: { submittedAt: "desc" },
+            select: { status: true, submittedAt: true, score: true, passedTestCases: true, totalTestCases: true },
+            take: 10,
+          },
+        },
+        orderBy: [{ score: "desc" }, { problemsSolved: "desc" }, { totalPenalty: "asc" }, { joinedAt: "asc" }],
       },
     },
   });
   if (!battle) throw new ApiError("Battle not found", 404);
-  const ranked = battle.participants.map((p, idx) => ({
-    ...p,
-    rank: idx + 1,
-  }));
+  const ranked = battle.participants.map((p, idx) => {
+    const latestSub = p.submissions?.[0] || null;
+    return {
+      id: p.id,
+      participantId: p.id,
+      battleId: p.battleId,
+      userId: p.userId,
+      fullName: p.user?.fullName || "Participant",
+      registrationNumber: p.user?.registrationNumber || "-",
+      user: p.user,
+      team: p.team || "A",
+      score: p.score ?? 0,
+      problemsSolved: p.problemsSolved ?? 0,
+      totalPenalty: p.totalPenalty ?? 0,
+      isWinner: p.isWinner,
+      isReady: p.isReady,
+      isSuspended: p.isSuspended ?? false,
+      violationCount: p.violationCount ?? 0,
+      lastSubmissionStatus: latestSub?.status || "NO_SUBMISSION",
+      lastSubmittedAt: latestSub?.submittedAt || null,
+      rank: idx + 1,
+    };
+  });
   const teamAScore = ranked.filter((p) => p.team === "A").reduce((s, p) => s + p.score, 0);
   const teamBScore = ranked.filter((p) => p.team === "B").reduce((s, p) => s + p.score, 0);
   return {
@@ -562,10 +621,14 @@ export async function submitBattleSolution(
   problemId: string,
   language: string,
   code: string,
+  refs?: { battleQuestionId?: string; participantId?: string },
 ) {
   const battle = await prisma.codingBattle.findUnique({
     where: { id: battleId },
-    include: { participants: true },
+    include: {
+      participants: { where: { userId } },
+      battleQuestions: true,
+    },
   });
   if (!battle) throw new ApiError("Battle not found", 404);
   if (battle.status !== BattleStatus.STARTED) {
@@ -579,39 +642,96 @@ export async function submitBattleSolution(
     }
   }
 
-  const participant = await prisma.battleParticipant.findUnique({
-    where: { battleId_userId: { battleId, userId } },
-  });
+  const participant = battle.participants[0];
   if (!participant) throw new ApiError("Not a participant in this battle", 403);
+  if (refs?.participantId && refs.participantId !== participant.id) {
+    throw new ApiError("Participant reference does not match authenticated user", 403);
+  }
   if (participant.isSuspended) {
     throw new ApiError("Execution is locked pending anti-cheating violation review.", 403);
   }
   await assertAssessmentNotLocked(userId);
 
-  const submission = await prisma.submission.create({
-    data: {
-      userId,
-      questionId: problemId,
-      language: language as any,
-      code,
-      status: "QUEUED",
-      score: 0,
-      totalTestCases: 0,
-      passedTestCases: 0,
-      contestId: battleId,
-    },
+  // Resolve and strictly validate the battle question / target Question or Problem record
+  const matchedBattleQuestion = battle.battleQuestions.find((bq) =>
+    refs?.battleQuestionId
+      ? bq.id === refs.battleQuestionId
+      : bq.questionId === problemId || bq.id === problemId
+  );
+  if (battle.battleQuestions.length > 0 && !matchedBattleQuestion) {
+    throw new ApiError("Question does not belong to this active battle", 400);
+  }
+  const resolvedTargetId = matchedBattleQuestion ? matchedBattleQuestion.questionId : problemId;
+
+  const [questionRow, problemRow] = await Promise.all([
+    prisma.question.findUnique({ where: { id: resolvedTargetId }, select: { id: true } }),
+    prisma.problem.findUnique({ where: { id: resolvedTargetId }, select: { id: true } }),
+  ]);
+  if (!questionRow && !problemRow) {
+    throw new ApiError("Battle question record not found", 404);
+  }
+
+  // Create Submission (linked via _CodingBattleToSubmission M:N, NEVER contestId!)
+  // and BattleSubmission atomically inside a transaction.
+  const { submission, battleSubmission } = await prisma.$transaction(async (tx) => {
+    const createdSub = await tx.submission.create({
+      data: {
+        userId,
+        questionId: questionRow ? questionRow.id : null,
+        problemId: problemRow ? problemRow.id : null,
+        contestId: null,
+        language: language as any,
+        code,
+        status: "QUEUED",
+        score: 0,
+        totalTestCases: 0,
+        passedTestCases: 0,
+        battles: { connect: { id: battleId } },
+      },
+    });
+
+    const createdBattleSub = await tx.battleSubmission.create({
+      data: {
+        battleId,
+        participantId: participant.id,
+        problemId: resolvedTargetId,
+        language: String(language),
+        code,
+        status: "QUEUED",
+        score: 0,
+        passedTestCases: 0,
+        totalTestCases: 0,
+      },
+    });
+
+    return { submission: createdSub, battleSubmission: createdBattleSub };
+  });
+
+  emitBattleUpdate(battleId, "battle:updated", {
+    action: "submitted",
+    userId,
+    participantId: participant.id,
+    status: "QUEUED",
   });
 
   await enqueueSubmissionProcessing({
     submissionId: submission.id,
     code,
     language: language as any,
-    problemId,
+    problemId: resolvedTargetId,
     userId,
-    contestId: battleId,
+    battleId,
+    battleSubmissionId: battleSubmission.id,
   });
 
-  return { submissionId: submission.id, status: "QUEUED" };
+  return {
+    submissionId: submission.id,
+    battleSubmissionId: battleSubmission.id,
+    participantId: participant.id,
+    problemId: resolvedTargetId,
+    battleQuestionId: matchedBattleQuestion?.id || null,
+    status: "QUEUED",
+  };
 }
 
 export async function completeBattle(battleId: string, results: { userId: string; score: number; problemsSolved: number; penalty: number }[]) {
@@ -839,6 +959,31 @@ export async function finalizeBattleIdempotent(battleId: string) {
       data: { winnerId },
     });
 
+    const existingResult = await tx.battleResult.findFirst({
+      where: { battleId },
+      select: { id: true },
+    });
+    if (!existingResult) {
+      const scoreA = teamA.reduce((s, p) => s + (p.score || 0), 0);
+      const scoreB = teamB.reduce((s, p) => s + (p.score || 0), 0);
+      const solvedA = teamA.reduce((s, p) => s + (p.problemsSolved || 0), 0);
+      const solvedB = teamB.reduce((s, p) => s + (p.problemsSolved || 0), 0);
+      const durationMs = battle.startedAt ? Math.max(0, now.getTime() - new Date(battle.startedAt).getTime()) : null;
+      await tx.battleResult.create({
+        data: {
+          battleId,
+          winnerId,
+          isDraw: !winnerId && !winningTeam,
+          participantAScore: scoreA,
+          participantBScore: scoreB,
+          participantAProblemsSolved: solvedA,
+          participantBProblemsSolved: solvedB,
+          battleDurationMs: durationMs,
+          completedAt: now,
+        },
+      });
+    }
+
     if (battle.type === BattleType.DUEL_1V1 && participants.length === 2 && winnerId) {
       const playerAScore = winnerId === participants[0].userId ? 1 : 0;
       await updateRatingAfterBattle(battleId, participants[0].userId, participants[1].userId, playerAScore, tx);
@@ -899,31 +1044,40 @@ export async function getBattleDetails(battleId: string, viewerUserId: string, v
     battle.creatorId === viewerUserId ||
     battle.participants.some((p) => p.userId === viewerUserId);
 
-  const rawSubmissions = await prisma.submission.findMany({
+  const rawBattleSubs = await prisma.battleSubmission.findMany({
     where: {
-      contestId: battleId,
-      ...(isPrivileged ? {} : { userId: viewerUserId }),
+      battleId,
+      ...(isPrivileged ? {} : { participant: { userId: viewerUserId } }),
     },
     orderBy: { submittedAt: "desc" },
-    take: 40,
-    select: {
-      id: true,
-      userId: true,
-      questionId: true,
-      language: true,
-      status: true,
-      score: true,
-      passedTestCases: true,
-      totalTestCases: true,
-      executionTime: true,
-      submittedAt: true,
-      question: { select: { id: true, title: true, difficulty: true } },
+    take: 50,
+    include: {
+      participant: { select: { userId: true, team: true } },
     },
   });
-  const mySubmissions = rawSubmissions.map((s) => ({
-    ...s,
+  const qIds = [...new Set(rawBattleSubs.map((s) => s.problemId))];
+  const qRows = qIds.length
+    ? await prisma.question.findMany({
+        where: { id: { in: qIds } },
+        select: { id: true, title: true, difficulty: true },
+      })
+    : [];
+  const qMap = new Map(qRows.map((q) => [q.id, q]));
+  const mySubmissions = rawBattleSubs.map((s) => ({
+    id: s.id,
+    userId: s.participant?.userId || viewerUserId,
+    questionId: s.problemId,
+    problemId: s.problemId,
+    language: s.language,
+    status: s.status,
+    score: s.score,
+    passedTestCases: s.passedTestCases,
+    totalTestCases: s.totalTestCases,
+    executionTime: s.executionTime,
     executionTimeMs: s.executionTime,
+    submittedAt: s.submittedAt,
     createdAt: s.submittedAt,
+    question: qMap.get(s.problemId) || null,
   }));
 
   const teamA = battle.participants.filter((p) => (p.team || "A") === "A");

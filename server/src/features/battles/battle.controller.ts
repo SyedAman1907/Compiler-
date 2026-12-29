@@ -29,8 +29,10 @@ const joinTeamSchema = z.object({
   preferredTeam: z.enum(["A", "B"]).optional(),
 });
 const submitSolutionSchema = z.object({
-  battleId: z.string(),
-  problemId: z.string(),
+  battleId: z.string().uuid(),
+  problemId: z.string().uuid(),
+  battleQuestionId: z.string().uuid().optional(),
+  participantId: z.string().uuid().optional(),
   language: normalizedExecutionLanguageSchema,
   code: z.string().min(1),
   stdin: z.string().optional(),
@@ -143,6 +145,10 @@ export async function submitBattleSolution(req: Request, res: Response, next: Ne
       data.problemId,
       data.language,
       data.code,
+      {
+        battleQuestionId: data.battleQuestionId,
+        participantId: data.participantId,
+      },
     );
     res.status(202).json({ success: true, data: result });
   } catch (err) {
