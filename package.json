@@ -15,6 +15,7 @@
     "build:client": "npm run --prefix client build",
     "build": "npm run build:clean",
     "build:clean": "node scripts/clean-build.js",
+    "start": "npm run start:server",
     "db:generate": "npm run --prefix server prisma:generate",
     "db:migrate": "npm run --prefix server prisma:migrate",
     "db:seed": "npm run --prefix server prisma:seed",
