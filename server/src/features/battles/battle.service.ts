@@ -755,7 +755,31 @@ export async function completeBattle(battleId: string, results: { userId: string
       data: { status: BattleStatus.COMPLETED, endedAt: new Date(), winnerId },
     });
 
+    const existingResult = await tx.battleResult.findFirst({
+      where: { battleId },
+      select: { id: true },
+    });
+    if (!existingResult) {
+      await tx.battleResult.create({
+        data: {
+          battleId,
+          winnerId,
+          isDraw: !winnerId,
+          participantAScore: results[0]?.score ?? 0,
+          participantBScore: results[1]?.score ?? 0,
+          participantAProblemsSolved: results[0]?.problemsSolved ?? 0,
+          participantBProblemsSolved: results[1]?.problemsSolved ?? 0,
+          battleDurationMs: battle.startedAt ? Math.max(0, Date.now() - new Date(battle.startedAt).getTime()) : null,
+          completedAt: new Date(),
+        },
+      });
+    }
+
     if (results.length === 2 && winnerId) {
+      await tx.battleParticipant.updateMany({
+        where: { battleId, userId: winnerId },
+        data: { isWinner: true },
+      });
       const playerAScore = winnerId === results[0].userId ? 1 : 0;
       await updateRatingAfterBattle(battleId, results[0].userId, results[1].userId, playerAScore, tx);
     }

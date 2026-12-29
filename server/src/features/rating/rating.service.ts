@@ -64,8 +64,7 @@ export async function updateRatingAfterBattle(
   playerAScore: number,
   tx?: any,
 ): Promise<{ ratingA: UserRating; ratingB: UserRating; historyA: RatingHistory; historyB: RatingHistory }> {
-  const db = tx || prisma;
-  return db.$transaction(async (t: any) => {
+  const run = async (t: any) => {
     const ratingA = await t.userRating.upsert({
       where: { userId: playerAUserId },
       create: {
@@ -155,7 +154,8 @@ export async function updateRatingAfterBattle(
     });
 
     return { ratingA: updatedA, ratingB: updatedB, historyA, historyB };
-  });
+  };
+  return tx ? run(tx) : prisma.$transaction(run);
 }
 
 export async function getRatingHistory(

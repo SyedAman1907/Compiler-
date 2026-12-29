@@ -989,28 +989,8 @@ export async function processAcceptedSubmission(params: {
       });
     }
 
-    // 8. Update academic (non-contest) leaderboard
-    if (!contestId) {
-      await tx.leaderboardEntry.upsert({
-        where: { contestId_userId: { contestId: "academic", userId } },
-        create: {
-          contestId: "academic",
-          userId,
-          rank: 0,
-          totalScore: isFirstAccept ? Math.round(obtainedMarks) : 0,
-          problemsSolved: isFirstAccept ? 1 : 0,
-          submissionCount: 1,
-          penaltyTime: 0,
-          lastAcceptedAt: new Date(),
-        },
-        update: {
-          totalScore: isFirstAccept ? { increment: Math.round(obtainedMarks) } : {},
-          problemsSolved: isFirstAccept ? { increment: 1 } : undefined,
-          submissionCount: { increment: 1 },
-          lastAcceptedAt: new Date(),
-        },
-      });
-    }
+    // 8. Academic/unified leaderboards aggregate live from StudentMaster, Submission, and SolvedProblem.
+    // (LeaderboardEntry.contestId has a UUID FK referencing Contest.id, so non-contest "academic" sentinel must not be written here.)
 
     return { isFirstAccept, studentProfileId };
   });
