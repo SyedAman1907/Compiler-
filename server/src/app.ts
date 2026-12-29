@@ -137,28 +137,37 @@ export function createApp(): AppWithIO {
     })
   );
   app.use(compression());
-  // Allow the configured CORS_ORIGIN plus any http://localhost:* origin
-  // (Vite dev server may pick a different port if 5173 is occupied).
-  const corsOrigin = (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-    if (!origin) return callback(null, true);
-    const railwayOrigin = process.env.RAILWAY_PUBLIC_DOMAIN
-      ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
-      : null;
-    const allowed =
-      (env.CORS_ORIGIN && origin === env.CORS_ORIGIN) ||
-      (env.CLIENT_URL && origin === env.CLIENT_URL) ||
-      (railwayOrigin && origin === railwayOrigin);
-    const localhostMatch = /^http:\/\/localhost:\d+$/.test(origin);
-    if (allowed || localhostMatch) {
-      return callback(null, true);
-    }
-    return callback(new Error(`Not allowed by CORS: ${origin}`));
-  };
-
+  // Allow configured origins, RAILWAY_PUBLIC_DOMAIN, localhost dev ports, and ALWAYS same-origin requests
+  // (so renaming a Railway domain can never block module scripts/stylesheets with HTTP 500 CORS errors).
   app.use(
-    cors({
-      origin: corsOrigin,
-      credentials: true,
+    cors((req, callback) => {
+      const origin = req.headers.origin;
+      if (!origin) return callback(null, { origin: true, credentials: true });
+
+      const forwardedHost = String(req.headers["x-forwarded-host"] || req.headers.host || "")
+        .split(",")[0]
+        .trim()
+        .toLowerCase();
+      let originHost = "";
+      try {
+        originHost = new URL(origin).host.toLowerCase();
+      } catch {}
+
+      const railwayOrigin = process.env.RAILWAY_PUBLIC_DOMAIN
+        ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
+        : null;
+      const isSameOrigin = Boolean(forwardedHost && originHost && forwardedHost === originHost);
+      const isExplicitlyAllowed =
+        (env.CORS_ORIGIN && origin === env.CORS_ORIGIN) ||
+        (env.CLIENT_URL && origin === env.CLIENT_URL) ||
+        (railwayOrigin && origin === railwayOrigin) ||
+        /^http:\/\/localhost:\d+$/.test(origin);
+
+      if (isSameOrigin || isExplicitlyAllowed) {
+        return callback(null, { origin: true, credentials: true });
+      }
+      // Never throw 500 on static assets / unexpected origins — deny CORS headers cleanly instead.
+      return callback(null, { origin: false });
     })
   );
   app.use(express.json({ limit: "2mb" }));
