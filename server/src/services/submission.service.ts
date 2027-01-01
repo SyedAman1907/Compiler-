@@ -97,18 +97,50 @@ function normalizeOutput(s: string | null | undefined): string {
   return (s || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
 }
 
+function canonicalJson(val: any): string {
+  if (val === null || typeof val !== "object") return JSON.stringify(val);
+  if (Array.isArray(val)) return `[${val.map(canonicalJson).join(",")}]`;
+  const keys = Object.keys(val).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(val[k])}`).join(",")}}`;
+}
+
 function compareOutputs(
   actualRaw: string,
   expectedRaw: string,
   evaluationMethod = "EXACT",
   tolerance = 0.01
 ): boolean {
+  const mode = String(evaluationMethod || "EXACT").toUpperCase();
   const actual = normalizeOutput(actualRaw);
   const expected = normalizeOutput(expectedRaw);
   if (actual === expected) return true;
-  if (evaluationMethod === "EXACT") return false;
+  if (mode === "EXACT" || mode === "STRICT" || mode === "PROMPT_AWARE") return false;
 
-  // Numerical / ML tolerance comparison: compare tokens line-by-line, allowing float tolerance
+  if (mode === "WHITESPACE_NORMALIZED") {
+    const normWs = (s: string) => s.replace(/\s+/g, " ").trim();
+    return normWs(actual) === normWs(expected);
+  }
+
+  if (mode === "UNORDERED") {
+    const sortLines = (s: string) =>
+      s
+        .split("\n")
+        .map((l) => l.replace(/\s+/g, " ").trim())
+        .filter(Boolean)
+        .sort()
+        .join("\n");
+    return sortLines(actual) === sortLines(expected);
+  }
+
+  if (mode === "STRUCTURED") {
+    try {
+      return canonicalJson(JSON.parse(actual)) === canonicalJson(JSON.parse(expected));
+    } catch {
+      return false;
+    }
+  }
+
+  // NUMERIC_TOLERANCE / ML_METRIC: compare numeric tokens with tolerance while requiring matching non-numeric structure
   const numRe = /-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi;
   const actualNums = (actual.match(numRe) || []).map(Number);
   const expectedNums = (expected.match(numRe) || []).map(Number);
@@ -303,6 +335,7 @@ export async function processSubmissionAsync(
         stdin: tc.input,
         timeoutMs: Math.min(target.maxTimeLimit || 5000, 15000),
         memoryLimitMb: target.maxMemoryLimit || 256,
+        evaluationMethod,
       });
 
       let status: SubmissionStatus = execRes.status;

@@ -120,7 +120,7 @@ function normalizeViolationType(raw?: string): { dbType: DbViolationType; label:
 
 function getDefaultMaxViolations(): number {
   const v = Number(env.MAX_ASSESSMENT_VIOLATIONS);
-  return Number.isFinite(v) && v >= 1 && v <= 5 ? v : 3;
+  return Number.isFinite(v) && v >= 1 && v <= 10 ? v : 5;
 }
 
 async function getAssessmentThresholds() {
@@ -128,11 +128,16 @@ async function getAssessmentThresholds() {
     .findUnique({ where: { key: "assessment_policy_config" } })
     .catch(() => null);
   const val = (row?.value as Record<string, any> | null) || {};
-  const savedMax = Number(val.maxLabViolations || val.maxViolations || 0);
-  const maxViolations = Number.isFinite(savedMax) && savedMax >= 1 && savedMax <= 5 ? savedMax : getDefaultMaxViolations();
+  const savedLab = Number(val.maxLabViolations || val.maxViolations || 0);
+  const savedContest = Number(val.maxContestViolations || val.maxViolations || 0);
+  const defaultMax = getDefaultMaxViolations();
+  const maxLabViolations = Number.isFinite(savedLab) && savedLab >= 1 && savedLab <= 10 ? savedLab : defaultMax;
+  const maxContestViolations = Number.isFinite(savedContest) && savedContest >= 1 && savedContest <= 10 ? savedContest : defaultMax;
+  const byScope = (val.byScope as Record<string, number> | undefined) || {};
   return {
-    maxLabViolations: maxViolations,
-    maxContestViolations: maxViolations,
+    maxLabViolations,
+    maxContestViolations,
+    byScope,
     gracePeriodMs: Math.max(1000, Math.min(300000, Number(val.gracePeriodMs || 3000))),
   };
 }
@@ -223,7 +228,7 @@ export async function updateHodAntiCheatingPolicy(
   );
 
   const clampMax = (v: number, current: number): number =>
-    Number.isFinite(v) ? Math.max(1, Math.min(5, v)) : current;
+    Number.isFinite(v) ? Math.max(1, Math.min(10, v)) : current;
   const nextMaxLab = clampMax(input.maxLabViolations ?? current.maxLabViolations, current.maxLabViolations);
   const nextMaxContest = clampMax(input.maxContestViolations ?? current.maxContestViolations, current.maxContestViolations);
 
@@ -391,7 +396,7 @@ async function broadcastNewViolation(
 
     if (targetFacultyUserIds.size > 0) {
       const title = `Violation Review Required: ${registrationNumber || "Student"}`;
-      const content = `${studentName || registrationNumber || "A student"} reached 3/3 violations (${type || "TAB_SWITCH"}). Review pending.`;
+      const content = `${studentName || registrationNumber || "A student"} reached ${policy.maxViolations}/${policy.maxViolations} violations (${type || "TAB_SWITCH"}). Review pending.`;
       await prisma.notification
         .createMany({
           data: Array.from(targetFacultyUserIds).map((uid) => ({
@@ -500,6 +505,8 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       0,
       Math.floor((activeLabPart.labSchedule.scheduledEndAt.getTime() - now.getTime()) / 1000)
     );
+    const labSubjectCode = String(activeLabPart.labSchedule.subject?.code || "").toUpperCase();
+    const scopedMax = Number(thresholds.byScope?.[labSubjectCode] || thresholds.maxLabViolations || 5);
     const base: AssessmentPolicy = {
       mode: "LAB",
       sessionId: activeLabPart.id,
@@ -507,7 +514,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       title: activeLabPart.labSchedule.subject?.name || activeLabPart.labSchedule.title,
       registrationNumber: user.registrationNumber || activeLabPart.registrationNumber,
       antiCheatingEnabled: true,
-      maxViolations: thresholds.maxLabViolations,
+      maxViolations: Number.isFinite(scopedMax) && scopedMax >= 1 ? scopedMax : 5,
       requireFullscreen: true,
       allowClipboard: false,
       showWatermark: true,
@@ -605,6 +612,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       : now.getTime();
     const endMs = startMs + (activeBattlePart.battle.timeLimitMinutes || 30) * 60_000;
     const remainingSeconds = Math.max(0, Math.floor((endMs - now.getTime()) / 1000));
+    const battleMax = Number(thresholds.byScope?.BATTLE || thresholds.maxContestViolations || 5);
     const base: AssessmentPolicy = {
       mode: "CONTEST",
       sessionId: activeBattlePart.id,
@@ -612,7 +620,7 @@ export async function getActiveAssessmentPolicy(userId: string): Promise<Assessm
       title: activeBattlePart.battle.title,
       registrationNumber: user.registrationNumber || null,
       antiCheatingEnabled: true,
-      maxViolations: thresholds.maxContestViolations,
+      maxViolations: Number.isFinite(battleMax) && battleMax >= 1 ? battleMax : 5,
       requireFullscreen: true,
       allowClipboard: false,
       showWatermark: true,

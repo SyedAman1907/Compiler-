@@ -454,7 +454,7 @@ export function useAssessmentGuard({
 
   return {
     violationCount,
-    maxViolations: policy?.maxViolations || 3,
+    maxViolations: policy?.maxViolations || 5,
     isSuspended,
     violationBanner,
     leaseConflict,

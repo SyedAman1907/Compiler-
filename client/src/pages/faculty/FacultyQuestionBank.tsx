@@ -426,9 +426,13 @@ export function FacultyQuestionBank() {
                   onChange={(e) => setForm({ ...form, evaluationMethod: e.target.value })}
                   className="w-full rounded border border-input bg-background px-2.5 py-1.5 text-xs"
                 >
-                  <option value="EXACT">Exact Output Match</option>
+                  <option value="EXACT">Strict Exact Output Match</option>
+                  <option value="PROMPT_AWARE">Educational Prompt-Aware (Python input prompts)</option>
+                  <option value="WHITESPACE_NORMALIZED">Whitespace-Normalized Match</option>
                   <option value="NUMERIC_TOLERANCE">Numeric / Array Tolerance</option>
                   <option value="ML_METRIC">ML Model Metric Tolerance</option>
+                  <option value="UNORDERED">Unordered Output Comparison</option>
+                  <option value="STRUCTURED">Structured JSON Comparison</option>
                 </select>
               </div>
               <div>
@@ -439,7 +443,7 @@ export function FacultyQuestionBank() {
                   min={0}
                   value={form.evaluationTolerance}
                   onChange={(e) => setForm({ ...form, evaluationTolerance: e.target.value })}
-                  disabled={form.evaluationMethod === "EXACT"}
+                  disabled={!["NUMERIC_TOLERANCE", "ML_METRIC"].includes(form.evaluationMethod)}
                   className="w-full rounded border border-input bg-background px-2.5 py-1.5 text-xs"
                 />
               </div>

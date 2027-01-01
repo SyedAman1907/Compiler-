@@ -62,17 +62,20 @@ function formatClock(totalSeconds: number): string {
   return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
 }
 
-function useCountdown(targetMs: number | null | undefined): number {
-  const [remaining, setRemaining] = useState(() =>
-    targetMs ? Math.max(0, Math.floor((targetMs - Date.now()) / 1000)) : 0
-  );
+function useCountdown(targetMs: number | null | undefined, serverOffsetMs = 0): number {
+  const calc = () =>
+    targetMs ? Math.max(0, Math.floor((targetMs - (Date.now() + serverOffsetMs)) / 1000)) : 0;
+  const [remaining, setRemaining] = useState(calc);
   useEffect(() => {
-    if (!targetMs) return;
-    const tick = () => setRemaining(Math.max(0, Math.floor((targetMs - Date.now()) / 1000)));
+    if (!targetMs) {
+      setRemaining(0);
+      return;
+    }
+    const tick = () => setRemaining(calc());
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [targetMs]);
+  }, [targetMs, serverOffsetMs]);
   return remaining;
 }
 
@@ -616,12 +619,38 @@ export function BattleWorkspace() {
   const isFull = participants.length >= maxParticipants;
   const allReady = isFull && participants.every((p) => p.isReady);
   const notReadyNames = participants.filter((p) => !p.isReady).map((p) => p.user?.fullName || "Unknown");
-  const battleSecondsRemaining = useCountdown(
-    isLive ? new Date(battle?.startedAt || Date.now()).getTime() + (battle?.timeLimitMinutes || 30) * 60000 : null
-  );
+  const serverOffsetMs = useMemo(() => {
+    const srv = questionsQuery.data?.serverTime || battle?.serverTime;
+    if (!srv) return 0;
+    const parsed = Date.parse(srv);
+    return Number.isFinite(parsed) ? parsed - Date.now() : 0;
+  }, [questionsQuery.data?.serverTime, battle?.serverTime]);
+  const battleEndsAtMs = useMemo(() => {
+    const raw = questionsQuery.data?.battleEndsAt || battle?.battleEndsAt;
+    if (raw) {
+      const parsed = Date.parse(raw);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    if (isLive && battle?.startedAt) {
+      return new Date(battle.startedAt).getTime() + (battle.timeLimitMinutes || 30) * 60000;
+    }
+    return null;
+  }, [questionsQuery.data?.battleEndsAt, battle?.battleEndsAt, isLive, battle?.startedAt, battle?.timeLimitMinutes]);
+  const battleSecondsRemaining = useCountdown(isLive ? battleEndsAtMs : null, serverOffsetMs);
   const questionSecondsRemaining = useCountdown(
-    currentQuestion?.endsAt ? new Date(currentQuestion.endsAt).getTime() : null
+    currentQuestion?.endsAt ? new Date(currentQuestion.endsAt).getTime() : null,
+    serverOffsetMs
   );
+
+  // Auto-advance to the next question when the current question's server deadline expires (preserving drafts)
+  useEffect(() => {
+    if (!isLive || !currentQuestion || questionSecondsRemaining > 0 || questions.length <= 1) return;
+    const nowServer = Date.now() + serverOffsetMs;
+    const nextActive = questions.find((q: any) => q.id !== currentQuestion.id && Date.parse(q.endsAt || "") > nowServer);
+    if (nextActive) {
+      setSelectedQuestionId(nextActive.id);
+    }
+  }, [isLive, currentQuestion, questionSecondsRemaining, questions, serverOffsetMs]);
 
   if (!user) return <div className="p-4">Authentication required</div>;
   if (battleQuery.isLoading) {

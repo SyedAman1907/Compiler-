@@ -6,6 +6,7 @@ export interface ExecutionRequest {
   stdin?: string;
   timeoutMs?: number;
   memoryLimitMb?: number;
+  evaluationMethod?: string;
 }
 
 export interface ExecutionArtifact {

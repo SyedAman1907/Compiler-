@@ -289,9 +289,31 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
       }
 
       let cmd = runCmd;
+      // Educational prompt-aware evaluation (Submit mode ONLY; interactive Run is untouched!):
+      // Suppresses ONLY the prompt argument passed to Python's built-in input(prompt),
+      // while leaving all actual print() output and genuine EOF/runtime errors untouched.
+      // Hardcoded programs like print(5) still fail on hidden test cases.
+      if (
+        req.language === Language.PYTHON &&
+        String(req.evaluationMethod || "").toUpperCase() === "PROMPT_AWARE"
+      ) {
+        const wrapper = [
+          "import builtins, runpy, sys",
+          "def _rgmcse_input(prompt=''):",
+          "    line = sys.stdin.readline()",
+          "    if line == '':",
+          "        raise EOFError('EOF when reading a line')",
+          "    return line.rstrip('\\r\\n')",
+          "builtins.input = _rgmcse_input",
+          "runpy.run_path('/home/user/main.py', run_name='__main__')",
+          "",
+        ].join("\n");
+        await sandbox.files.write("/home/user/__rgmcse_eval.py", wrapper);
+        cmd = "python3 -u __rgmcse_eval.py";
+      }
       if (req.stdin) {
         await sandbox.files.write("/home/user/__stdin.txt", req.stdin);
-        cmd = `${runCmd} < /home/user/__stdin.txt`;
+        cmd = `${cmd} < /home/user/__stdin.txt`;
       }
       const runRes = await runCommandSafe(sandbox, cmd, {
         cwd: "/home/user",

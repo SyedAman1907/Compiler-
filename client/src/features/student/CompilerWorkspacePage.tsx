@@ -1116,12 +1116,12 @@ export function CompilerWorkspacePage() {
               e.stopPropagation();
               setNavDrawerOpen((o) => !o);
             }}
-            className="inline-flex items-center gap-1 rounded border px-2 py-1 text-xs hover:border-[#FF7F50]"
+            className="inline-flex h-10 w-10 min-h-[40px] min-w-[40px] items-center justify-center rounded-md border hover:border-[#FF7F50] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF7F50]"
             style={{ borderColor: palette.border, backgroundColor: palette.editorBg }}
             aria-label="Open navigation menu"
             title="Navigation Menu"
           >
-            <Menu className="h-3.5 w-3.5" />
+            <Menu className="h-6 w-6" />
           </button>
           <button
             type="button"
@@ -1899,14 +1899,29 @@ export function CompilerWorkspacePage() {
                               {execResult.maxMarks ?? problem?.maxMarks ?? problem?.marks ?? 100}
                             </div>
                             <div>
-                              <span className="font-semibold">Faculty Review: </span>
-                              <span style={{ color: execResult.facultyReviewStatus === "APPROVED" ? palette.success : execResult.facultyReviewStatus === "REJECTED" ? palette.error : palette.accent }}>
-                                {execResult.facultyReviewStatus === "APPROVED"
-                                  ? "Approved"
-                                  : execResult.facultyReviewStatus === "REJECTED"
-                                  ? "Rejected"
-                                  : "Pending Faculty Review"}
+                              <span className="font-semibold">Program Status: </span>
+                              <span style={{ color: execResult.status === "ACCEPTED" ? palette.success : palette.accent }}>
+                                {execResult.status === "ACCEPTED" ? "Completed" : "Submitted"}
                               </span>
+                            </div>
+                            <div>
+                              <span className="font-semibold">Faculty Marks: </span>
+                              <span style={{ color: execResult.facultyMarksStatus === "PUBLISHED" ? palette.success : palette.muted }}>
+                                {execResult.facultyMarksStatus === "PUBLISHED"
+                                  ? `${execResult.facultyAwardedMarks ?? 0}`
+                                  : "Not Assigned"}
+                              </span>
+                            </div>
+                            <div className="w-full mt-1">
+                              <div className="h-1.5 w-full rounded-full overflow-hidden bg-zinc-200 dark:bg-zinc-800">
+                                <div
+                                  className="h-full transition-all"
+                                  style={{
+                                    width: `${(execResult.totalTestCases ?? 0) > 0 ? Math.round(((execResult.passedTestCases ?? 0) / (execResult.totalTestCases ?? 1)) * 100) : 0}%`,
+                                    backgroundColor: execResult.status === "ACCEPTED" ? palette.success : palette.error,
+                                  }}
+                                />
+                              </div>
                             </div>
                           </>
                         )}
@@ -2124,12 +2139,10 @@ export function CompilerWorkspacePage() {
                       {labProgramsList.map((lp: any) => {
                         const isActive = lp.id === problemId;
                         const statusLabel =
-                          lp.status === "APPROVED"
-                            ? "Approved"
+                          lp.status === "APPROVED" || lp.status === "PENDING_FACULTY_REVIEW" || lp.status === "COMPLETED"
+                            ? "Completed"
                             : lp.status === "REJECTED"
-                            ? "Rejected"
-                            : lp.status === "PENDING_FACULTY_REVIEW"
-                            ? "Pending Faculty Review"
+                            ? "Needs Revision"
                             : lp.status === "SUBMITTED"
                             ? "Submitted"
                             : lp.status === "IN_PROGRESS"

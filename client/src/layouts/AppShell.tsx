@@ -600,7 +600,7 @@ export function AppShell() {
             onClick={() => setMobileOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 w-64 max-w-[80vw] h-full border-r border-border bg-card shadow-lg">
+          <aside className="relative z-10 w-72 max-w-[85vw] h-full border-r border-border bg-card shadow-xl overflow-y-auto">
             {renderSidebarContent(true)}
           </aside>
         </div>
@@ -619,11 +619,12 @@ export function AppShell() {
                 type="button"
                 variant="ghost"
                 size="icon"
-                className="md:hidden h-9 w-9"
+                className="md:hidden h-11 w-11 min-h-[44px] min-w-[44px] rounded-lg hover:bg-secondary focus-visible:ring-2 focus-visible:ring-primary"
                 onClick={() => setMobileOpen(true)}
                 aria-label="Open navigation menu"
+                title="Open navigation menu"
               >
-                <Menu className="h-4 w-4" />
+                <Menu className="h-7 w-7" />
               </Button>
               <div className="min-w-0 truncate">
                 <Breadcrumb items={breadcrumbs} />

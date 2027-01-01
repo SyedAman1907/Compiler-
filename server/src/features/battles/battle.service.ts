@@ -518,7 +518,7 @@ export async function getBattleQuestions(battleId: string, userId: string) {
     ? new Date(new Date(battle.startedAt).getTime() + (battle.timeLimitMinutes || 30) * 60_000).toISOString()
     : null;
 
-  return { questions, battleEndsAt };
+  return { questions, battleEndsAt, serverTime: new Date().toISOString() };
 }
 
 export async function getBattleScoreboard(battleId: string) {
@@ -570,6 +570,7 @@ export async function getBattleScoreboard(battleId: string) {
     teamAScore,
     teamBScore,
     participants: ranked,
+    serverTime: new Date().toISOString(),
   };
 }
 
@@ -851,7 +852,11 @@ export async function getBattle(battleId: string) {
     },
   });
   if (!battle) throw new ApiError("Battle not found", 404);
-  return battle;
+  const serverTime = new Date().toISOString();
+  const battleEndsAt = battle.startedAt
+    ? new Date(new Date(battle.startedAt).getTime() + (battle.timeLimitMinutes || 30) * 60_000).toISOString()
+    : null;
+  return { ...battle, serverTime, battleEndsAt };
 }
 
 export async function createMatchmakingQueue(data: {

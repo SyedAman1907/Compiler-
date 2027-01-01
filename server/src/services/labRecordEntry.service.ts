@@ -156,10 +156,13 @@ export async function autoCreateLabRecordEntry(params: {
     stdout: params.stdout,
     stderr: params.stderr,
     submissionId,
+    compilerScore: obtainedMarks,
+    marksStatus: "NOT_ASSIGNED", // Faculty assigns official marks at end of session/day
+    programStatus: "COMPLETED",
   };
 
   if (existingEntry && existingEntry.status === LabRecordEntryStatus.DRAFT) {
-    // Update the draft with the latest accepted submission
+    // Auto-complete immediately upon ACCEPTED submission (no blocking faculty approval step).
     const updated = await prisma.labRecordEntry.update({
       where: { id: existingEntry.id },
       data: {
@@ -169,19 +172,22 @@ export async function autoCreateLabRecordEntry(params: {
         sampleInput: null,
         actualOutput: params.stdout ?? null,
         testCaseResults,
-        result: "PASSED",
-        programmingMarks: Math.round(obtainedMarks),
+        result: "COMPLETED",
+        status: LabRecordEntryStatus.SUBMITTED,
+        entryApprovalStatus: LabRecordEntryApprovalStatus.APPROVED,
+        submittedAt: new Date(),
         updatedAt: new Date(),
       },
     });
-    logger.info("[LabRecordEntry] Draft entry updated from accepted submission", {
+    await updateLabRecordCounters(labRecord.id);
+    logger.info("[LabRecordEntry] Auto-completed entry from accepted submission", {
       entryId: updated.id,
       submissionId,
     });
     return updated;
   }
 
-  // Create a new DRAFT entry
+  // Create a new auto-completed entry (marks remain NOT_ASSIGNED until faculty allocates/publishes)
   const entry = await prisma.labRecordEntry.create({
     data: {
       laboratoryRecordId: labRecord.id,
@@ -196,12 +202,13 @@ export async function autoCreateLabRecordEntry(params: {
       sampleInput: null,
       actualOutput: params.stdout ?? null,
       testCaseResults,
-      result: "PASSED",
-      programmingMarks: Math.round(obtainedMarks),
+      result: "COMPLETED",
+      programmingMarks: 0,
       vivaMarks: 0,
       facultyRemarks: null,
-      status: LabRecordEntryStatus.DRAFT,
-      entryApprovalStatus: LabRecordEntryApprovalStatus.PENDING,
+      status: LabRecordEntryStatus.SUBMITTED,
+      entryApprovalStatus: LabRecordEntryApprovalStatus.APPROVED,
+      submittedAt: new Date(),
       version: 1,
     },
   });
@@ -234,7 +241,10 @@ async function updateLabRecordCounters(laboratoryRecordId: string) {
 
   const totalPrograms = entries.length;
   const completedPrograms = entries.filter(
-    (e) => e.status === LabRecordEntryStatus.APPROVED || e.status === LabRecordEntryStatus.LOCKED
+    (e) =>
+      e.status === LabRecordEntryStatus.SUBMITTED ||
+      e.status === LabRecordEntryStatus.APPROVED ||
+      e.status === LabRecordEntryStatus.LOCKED
   ).length;
   const pendingPrograms = Math.max(0, totalPrograms - completedPrograms);
   const failedPrograms = entries.filter((e) => e.status === LabRecordEntryStatus.DRAFT).length;
