@@ -5,8 +5,10 @@ import { logger } from "../../lib/logger";
 
 const MAX_RETURNED_ROWS = 500;
 const QUERY_TIMEOUT_MS = 8_000;
-const MAX_WORKSPACES = 15;
-const WORKSPACE_TTL_MS = 10 * 60_000;
+const INIT_TIMEOUT_MS = 12_000;
+const MAX_WORKSPACES = Math.max(1, Math.min(15, Number(process.env.SQL_MAX_WORKSPACES || 4)));
+const WORKSPACE_TTL_MS = 3 * 60_000;
+const RSS_SOFT_LIMIT_BYTES = 420 * 1024 * 1024;
 
 interface SqlWorkspaceEntry {
   key: string;
@@ -44,7 +46,8 @@ async function evictIfNeeded() {
       await entry.db.close().catch(() => {});
     }
   }
-  while (workspaces.size >= MAX_WORKSPACES) {
+  const rss = typeof process.memoryUsage === "function" ? process.memoryUsage().rss : 0;
+  while (workspaces.size >= MAX_WORKSPACES || (rss > RSS_SOFT_LIMIT_BYTES && workspaces.size >= 1)) {
     const oldestKey = Array.from(workspaces.entries())
       .filter(([, e]) => !e.running)
       .sort((a, b) => a[1].lastUsedAt - b[1].lastUsedAt)[0]?.[0];
@@ -71,8 +74,19 @@ async function getOrCreateWorkspace(userId: string, workspaceKey?: string): Prom
     return existing;
   }
   await evictIfNeeded();
-  const db = new PGlite();
-  await db.waitReady;
+  let db: PGlite;
+  try {
+    db = new PGlite();
+    await withTimeout(db.waitReady, INIT_TIMEOUT_MS);
+  } catch (err: any) {
+    logger.warn("[SQL] Isolated PGlite initialization failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    throw new ApiError(
+      "SQL sandbox is temporarily busy or initializing. Please retry in a few seconds.",
+      503
+    );
+  }
   const entry: SqlWorkspaceEntry = {
     key,
     userId,

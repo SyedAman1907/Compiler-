@@ -156,9 +156,12 @@ export async function facultyStudentsHandler(req: AuthRequest, res: Response, ne
   }
 }
 
-export async function hodDashboardHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+export async function hodDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const data = await getHodDashboard();
+    const year = req.query.year ? Number(req.query.year) : undefined;
+    const semester = req.query.semester ? Number(req.query.semester) : undefined;
+    const academicYear = req.query.academicYear ? String(req.query.academicYear).trim() : undefined;
+    const data = await getHodDashboard({ year, semester, academicYear });
     res.json({ success: true, data });
   } catch (err) {
     next(err);

@@ -15,9 +15,14 @@ export function FacultyMarks() {
   const [marks, setMarks] = useState<any[]>([]);
   const [roster, setRoster] = useState<any[]>([]);
   const [search, setSearch] = useState("");
+  const [yearFilter, setYearFilter] = useState("ALL");
+  const [semFilter, setSemFilter] = useState("ALL");
+  const [sectionFilter, setSectionFilter] = useState("ALL");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editScore, setEditScore] = useState<string>("");
   const [savingId, setSavingId] = useState<string | null>(null);
+  const [draftScores, setDraftScores] = useState<Record<string, string>>({});
+  const [bulkSaving, setBulkSaving] = useState(false);
 
   async function loadData() {
     setLoading(true);
@@ -100,23 +105,34 @@ export function FacultyMarks() {
           editable: true,
           registrationNumber: m.registrationNumber || "-",
           studentName: m.studentName,
+          year: m.year ?? null,
+          semester: m.semester ?? null,
+          section: m.section || "-",
           sessionTitle: m.sessionTitle || "Lab",
           marksObtained: m.marksObtained,
           maxMarks: m.maxMarks || 100,
-          evalStatus: m.marksObtained !== null && m.marksObtained !== undefined ? "Evaluated" : "Not graded",
+          evalStatus: m.marksObtained !== null && m.marksObtained !== undefined ? "Published" : "Not Assigned",
         }))
       : roster.map((s) => ({
           id: s.id || s.registrationNumber,
           editable: false,
           registrationNumber: s.registrationNumber,
           studentName: s.fullName,
+          year: s.year ?? null,
+          semester: s.semester ?? null,
+          section: s.labSection || s.section || "-",
           sessionTitle: `${s.subjectCode || "LAB"} (Group ${s.group || "-"})`,
           marksObtained: null,
           maxMarks: 100,
-          evalStatus: "Not attempted",
+          evalStatus: "Not Assigned",
         }));
 
+  const uniqueSections = Array.from(new Set(displayRows.map((r) => r.section).filter((v) => v && v !== "-"))).sort();
+
   const filtered = displayRows.filter((r) => {
+    if (yearFilter !== "ALL" && String(r.year ?? "") !== yearFilter) return false;
+    if (semFilter !== "ALL" && String(r.semester ?? "") !== semFilter) return false;
+    if (sectionFilter !== "ALL" && r.section !== sectionFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -125,25 +141,101 @@ export function FacultyMarks() {
     );
   });
 
+  async function handleBulkPublish() {
+    const entries = Object.entries(draftScores).filter(([, v]) => v.trim() !== "");
+    if (entries.length === 0) {
+      toast.error("Enter marks in one or more rows first.");
+      return;
+    }
+    setBulkSaving(true);
+    let ok = 0;
+    let fail = 0;
+    for (const [id, raw] of entries) {
+      const row = filtered.find((r) => r.id === id && r.editable);
+      if (!row) continue;
+      const val = Number(raw);
+      if (!Number.isFinite(val) || val < 0 || val > row.maxMarks) {
+        fail++;
+        continue;
+      }
+      try {
+        await api.patch(`/faculty/marks/${id}`, { marksObtained: val, reason: "End-of-day bulk marks publication" });
+        ok++;
+      } catch {
+        fail++;
+      }
+    }
+    setBulkSaving(false);
+    setDraftScores({});
+    if (ok > 0) toast.success(`Published marks for ${ok} record(s)`);
+    if (fail > 0) toast.error(`${fail} row(s) failed validation or save`);
+    await loadData();
+  }
+
   return (
     <PageShell
-      title="Marks Calculation"
-      subtitle="View assigned student marks, edit evaluations with audit logging, or export mark sheets"
+      title="Marks Allocation"
+      subtitle="Allocate and publish official faculty marks separately from automated program completion (unassigned marks stay Not Assigned)"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <div className="relative w-64">
-          <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search reg no or student..."
-            className="w-full rounded border border-input bg-background px-3 py-2 pl-9 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
-          />
+      <div className="flex flex-wrap items-center justify-between gap-2.5 mb-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-56">
+            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search reg no or student..."
+              className="w-full rounded border border-input bg-background px-3 py-2 pl-9 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+            />
+          </div>
+          <select
+            aria-label="Filter by year"
+            value={yearFilter}
+            onChange={(e) => setYearFilter(e.target.value)}
+            className="h-9 rounded border border-input bg-background px-2.5 text-xs"
+          >
+            <option value="ALL">All Years</option>
+            <option value="1">I Year</option>
+            <option value="2">II Year</option>
+            <option value="3">III Year</option>
+            <option value="4">IV Year</option>
+          </select>
+          <select
+            aria-label="Filter by semester"
+            value={semFilter}
+            onChange={(e) => setSemFilter(e.target.value)}
+            className="h-9 rounded border border-input bg-background px-2.5 text-xs"
+          >
+            <option value="ALL">All Semesters</option>
+            <option value="1">Sem I</option>
+            <option value="2">Sem II</option>
+          </select>
+          <select
+            aria-label="Filter by section"
+            value={sectionFilter}
+            onChange={(e) => setSectionFilter(e.target.value)}
+            className="h-9 rounded border border-input bg-background px-2.5 text-xs"
+          >
+            <option value="ALL">All Sections</option>
+            {uniqueSections.map((sec) => (
+              <option key={sec} value={sec}>
+                {sec}
+              </option>
+            ))}
+          </select>
         </div>
-        <Button size="sm" variant="outline" onClick={exportCsv} disabled={filtered.length === 0}>
-          <Download className="h-3.5 w-3.5 mr-1.5" /> Export CSV
-        </Button>
+        <div className="flex items-center gap-2">
+          {Object.values(draftScores).some((v) => v.trim() !== "") && (
+            <Button size="sm" onClick={() => void handleBulkPublish()} disabled={bulkSaving}>
+              {bulkSaving ? <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" /> : <Save className="h-3.5 w-3.5 mr-1.5" />}
+              Publish Selected
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={exportCsv} disabled={filtered.length === 0}>
+            <Download className="h-3.5 w-3.5 mr-1.5" /> Export CSV
+          </Button>
+        </div>
       </div>
 
       {loading ? (
@@ -182,10 +274,20 @@ export function FacultyMarks() {
                         value={editScore}
                         onChange={(e) => setEditScore(e.target.value)}
                       />
+                    ) : m.editable ? (
+                      <Input
+                        type="number"
+                        min={0}
+                        max={m.maxMarks}
+                        placeholder="Not Assigned"
+                        className="h-8 w-28 text-xs"
+                        value={draftScores[m.id] ?? (m.marksObtained !== null && m.marksObtained !== undefined ? String(m.marksObtained) : "")}
+                        onChange={(e) => setDraftScores((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                      />
                     ) : m.marksObtained !== null && m.marksObtained !== undefined ? (
                       m.marksObtained
                     ) : (
-                      <span className="text-muted-foreground text-xs">—</span>
+                      <span className="text-muted-foreground text-xs">Not Assigned</span>
                     )}
                   </TableCell>
                   <TableCell className="text-xs text-muted-foreground">{m.maxMarks}</TableCell>

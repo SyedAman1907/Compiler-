@@ -101,8 +101,8 @@ function buildSourceAndCommand(language: Language, code: string): {
       const className = match?.[1] || "Main";
       return {
         filename: `${className}.java`,
-        compileCmd: `javac ${className}.java`,
-        runCmd: `java ${className}`,
+        compileCmd: `PATH="/opt/java/openjdk/bin:$PATH" javac ${className}.java`,
+        runCmd: `PATH="/opt/java/openjdk/bin:$PATH" java ${className}`,
       };
     }
     case Language.JAVASCRIPT:
@@ -126,8 +126,8 @@ async function loadE2bSandboxClass(): Promise<any> {
 
 function resolveE2bTemplate(language: Language, isMlHint = false): string {
   const base = (process.env.E2B_TEMPLATE || "base").trim();
-  if (language === Language.JAVA && process.env.E2B_JAVA_TEMPLATE?.trim()) {
-    return process.env.E2B_JAVA_TEMPLATE.trim();
+  if (language === Language.JAVA) {
+    return (process.env.E2B_JAVA_TEMPLATE || "rgmcse-java21").trim();
   }
   if (isMlHint && process.env.E2B_ML_TEMPLATE?.trim()) {
     return process.env.E2B_ML_TEMPLATE.trim();

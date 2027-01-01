@@ -641,11 +641,29 @@ export async function getFacultyStudents(
 // HOD / ADMIN PORTAL
 // =============================================================================
 
-export async function getHodDashboard() {
-  return cacheAside("hod:dashboard", 30, () => _getHodDashboard());
+export async function getHodDashboard(filters?: { year?: number; semester?: number; academicYear?: string }) {
+  const y = filters?.year && Number.isFinite(filters.year) ? filters.year : undefined;
+  const s = filters?.semester && Number.isFinite(filters.semester) ? filters.semester : undefined;
+  const ay = filters?.academicYear?.trim() || undefined;
+  const cacheKey = `hod:dashboard:${y || "all"}:${s || "all"}:${ay || "all"}`;
+  return cacheAside(cacheKey, 30, () => _getHodDashboard({ year: y, semester: s, academicYear: ay }));
 }
 
-async function _getHodDashboard() {
+async function _getHodDashboard(filters?: { year?: number; semester?: number; academicYear?: string }) {
+  const stuWhere: any = { isActive: true };
+  const allocWhere: any = { isActive: true };
+  if (filters?.year) {
+    stuWhere.year = filters.year;
+    allocWhere.year = filters.year;
+  }
+  if (filters?.semester) {
+    stuWhere.semester = filters.semester;
+    allocWhere.semester = filters.semester;
+  }
+  if (filters?.academicYear) {
+    stuWhere.academicYear = filters.academicYear;
+    allocWhere.academicYear = filters.academicYear;
+  }
   const [
     totalStudents,
     dobConfigured,
@@ -666,18 +684,18 @@ async function _getHodDashboard() {
     totalContests,
     recentAuditLogs,
   ] = await Promise.all([
-    prisma.studentMaster.count({ where: { isActive: true } }),
-    prisma.studentMaster.count({ where: { isActive: true, dobConfigured: true } }),
-    prisma.studentMaster.count({ where: { isActive: true, profileCompleted: true } }),
+    prisma.studentMaster.count({ where: stuWhere }),
+    prisma.studentMaster.count({ where: { ...stuWhere, dobConfigured: true } }),
+    prisma.studentMaster.count({ where: { ...stuWhere, profileCompleted: true } }),
     prisma.codingProfile.count({ where: { leetcodeUsername: { not: null } } }),
     prisma.codingProfile.count({ where: { verified: true } }),
     prisma.codingProfile.count({ where: { lastSyncStatus: { in: ["FAILED", "RATE_LIMITED", "BLOCKED"] } } }),
-    prisma.studentMaster.groupBy({ by: ["group"], where: { isActive: true }, _count: true }),
+    prisma.studentMaster.groupBy({ by: ["group"], where: stuWhere, _count: true }),
     prisma.facultyMaster.count({ where: { isActive: true } }),
-    prisma.labAllocation.count({ where: { isActive: true } }),
+    prisma.labAllocation.count({ where: allocWhere }),
     prisma.labAllocation.groupBy({
       by: ["subjectCode", "subjectName"],
-      where: { isActive: true },
+      where: allocWhere,
       _count: true,
     }),
     prisma.labSchedule.count(),

@@ -11,16 +11,41 @@ import { Code } from "lucide-react";
 export function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [stats, setStats] = useState<any>(null);
+  const [yearFilter, setYearFilter] = useState<string>("ALL");
 
   useEffect(() => {
-    api.get("/admin/dashboard")
-      .then((res) => setStats(res.data.data || {}))
+    setLoading(true);
+    const qs = yearFilter !== "ALL" ? `?year=${yearFilter}` : "";
+    api.get(`/portal/hod/dashboard${qs}`)
+      .then((res) => setStats(res.data?.data?.counts || res.data?.data || {}))
       .catch(() => setStats({}))
       .finally(() => setLoading(false));
-  }, []);
+  }, [yearFilter]);
 
   return (
-    <PageShell title="Admin Dashboard" subtitle="Institutional overview and compiler management">
+    <PageShell title="Admin Dashboard" subtitle="Institutional overview, year-wise cohort counts, and compiler management">
+      <div className="flex flex-wrap items-center gap-1.5 mb-4">
+        {[
+          { v: "ALL", label: "All Years" },
+          { v: "1", label: "First Year" },
+          { v: "2", label: "Second Year" },
+          { v: "3", label: "Third Year" },
+          { v: "4", label: "Fourth Year" },
+        ].map((item) => (
+          <button
+            key={item.v}
+            type="button"
+            onClick={() => setYearFilter(item.v)}
+            className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+              yearFilter === item.v
+                ? "border-[#2D493B] bg-[#2D493B] text-[#F3EADB]"
+                : "border-border bg-card text-foreground hover:bg-secondary/60"
+            }`}
+          >
+            {item.label}
+          </button>
+        ))}
+      </div>
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
@@ -71,12 +96,12 @@ export function AdminDashboard() {
           <CardContent>
             <div className="space-y-3">
               <div className="flex items-center justify-between py-2 border-b border-border">
-                <span className="text-sm text-muted-foreground">Piston Engine</span>
+                <span className="text-sm text-muted-foreground">E2B Interactive PTY Engine</span>
                 <Badge variant="success">Operational</Badge>
               </div>
               <div className="flex items-center justify-between py-2 border-b border-border">
                 <span className="text-sm text-muted-foreground">Supported Languages</span>
-                <Badge variant="secondary">10</Badge>
+                <Badge variant="secondary">7</Badge>
               </div>
               <div className="flex items-center justify-between py-2">
                 <span className="text-sm text-muted-foreground">Queued Executions</span>
