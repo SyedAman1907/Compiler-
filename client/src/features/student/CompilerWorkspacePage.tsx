@@ -36,6 +36,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { useCompilerStatus } from "./compiler/useCompilerStatus";
 import { WorkspaceNotificationBell } from "./compiler/WorkspaceNotificationBell";
+import { TestCasePanel } from "./compiler/TestCasePanel";
 import { getSocket } from "@/services/socket";
 
 const CodeEditorPane = lazy(() =>
@@ -176,7 +177,7 @@ export function CompilerWorkspacePage() {
   const [leftCollapsed, setLeftCollapsed] = useState<boolean>(Boolean(initialPrefs.leftCollapsed));
   const [consoleHeightPx, setConsoleHeightPx] = useState<number>(Number(initialPrefs.consoleHeightPx) || 240);
   const [consoleCollapsed, setConsoleCollapsed] = useState<boolean>(Boolean(initialPrefs.consoleCollapsed));
-  const [activeTab, setActiveTab] = useState<ConsoleTab>(initialPrefs.activeTab || "console");
+  const [activeTab, setActiveTab] = useState<ConsoleTab>(initialPrefs.activeTab || "testcases");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [savedAt, setSavedAt] = useState<string | null>(null);
@@ -1281,7 +1282,7 @@ export function CompilerWorkspacePage() {
           <button
             type="button"
             onClick={() => void handleRun()}
-            disabled={!compilerStatus.canExecute || !isBrowserFullscreen || isUnauthorizedLabAccess || running || submitting || isSuspended || leaseConflict || violationCount >= maxViolations}
+            disabled={!compilerStatus.canExecute || !isBrowserFullscreen || isUnauthorizedLabAccess || running || submitting || isSuspended || violationCount >= maxViolations}
             className="inline-flex items-center gap-1 rounded bg-[#FF6D24] px-3 py-1 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
             title="Run Interactive Console (Ctrl+Enter)"
           >
@@ -1317,7 +1318,7 @@ export function CompilerWorkspacePage() {
             <button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={!compilerStatus.canExecute || !isBrowserFullscreen || isUnauthorizedLabAccess || running || submitting || isSuspended || leaseConflict || violationCount >= maxViolations}
+              disabled={!compilerStatus.canExecute || !isBrowserFullscreen || isUnauthorizedLabAccess || running || submitting || isSuspended || violationCount >= maxViolations}
               className="inline-flex items-center gap-1 rounded px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
               style={{ backgroundColor: palette.success }}
             >
@@ -1652,9 +1653,9 @@ export function CompilerWorkspacePage() {
               <div className="flex flex-wrap items-center gap-1 text-xs">
                 {(
                   [
-                    { id: "console", label: "Console" },
+                    { id: "testcases", label: "Test Cases" },
                     { id: "results", label: "Test Results" },
-                    { id: "problems", label: "Problems" },
+                    { id: "console", label: "Interactive Console" },
                     { id: "history", label: "Execution History" },
                     { id: "graphs", label: `Graphs${artifacts.length ? ` (${artifacts.length})` : ""}` },
                   ] as { id: ConsoleTab; label: string }[]
@@ -1737,6 +1738,30 @@ export function CompilerWorkspacePage() {
 
             {!consoleCollapsed && (
               <div className="flex-1 overflow-y-auto p-3 text-xs">
+                {activeTab === "testcases" && (
+                  <TestCasePanel
+                    storageScope={`${user?.id || "anon"}:${problemId || "free"}`}
+                    publicCases={Array.isArray(problem?.testCases) ? problem.testCases : []}
+                    code={code}
+                    language={language}
+                    disabled={
+                      !compilerStatus.canExecute ||
+                      !isBrowserFullscreen ||
+                      isUnauthorizedLabAccess ||
+                      running ||
+                      submitting ||
+                      isSuspended ||
+                      violationCount >= maxViolations
+                    }
+                    onRunInteractive={() => {
+                      setActiveTab("console");
+                      setConsoleCollapsed(false);
+                      void handleRun();
+                    }}
+                    palette={palette}
+                  />
+                )}
+
                 {activeTab === "console" && (
                   <div className="flex h-full flex-col justify-between gap-2">
                     <div className="flex-1 min-h-[150px] overflow-hidden">

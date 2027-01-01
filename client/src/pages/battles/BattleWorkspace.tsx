@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { StudentDetailsDrawer } from "@/components/StudentDetailsDrawer";
 import { CodeEditorPane } from "@/features/student/compiler/CodeEditorPane";
+import { TestCasePanel } from "@/features/student/compiler/TestCasePanel";
 import { MarkdownContent } from "@/components/MarkdownContent";
 import { useAssessmentGuard, type AssessmentPolicyData } from "@/hooks/useAssessmentGuard";
 import { toBackendLanguage, toMonacoLanguage } from "@/lib/compilerLanguages";
@@ -99,6 +100,7 @@ export function BattleWorkspace() {
   const [running, setRunning] = useState(false);
   const [output, setOutput] = useState<string>("");
   const [stdinLine, setStdinLine] = useState("");
+  const [bottomTab, setBottomTab] = useState<"testcases" | "console">("testcases");
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
     typeof document !== "undefined" ? Boolean(document.fullscreenElement) : false
   );
@@ -1233,90 +1235,128 @@ export function BattleWorkspace() {
             />
           </div>
 
-          {/* Bottom Split: Console & Scoreboard */}
-          <div className="h-56 shrink-0 border-t border-border grid grid-cols-1 md:grid-cols-2 min-h-0">
-            <div className="border-r border-border flex flex-col min-h-0 bg-[#0F0F12]">
-              <div className="shrink-0 px-3 py-1 border-b border-border/40 text-[11px] font-semibold text-zinc-300 flex items-center justify-between">
-                <span>Interactive Console (E2B)</span>
-                {running && <span className="text-emerald-400">Running</span>}
+          {/* Bottom Split: Test Cases / Interactive Console & Live Scoreboard */}
+          <div className="h-64 shrink-0 border-t border-border grid grid-cols-1 md:grid-cols-2 min-h-0">
+            <div className="border-r border-border flex flex-col min-h-0 bg-card">
+              <div className="shrink-0 px-2 border-b border-border flex items-center justify-between gap-2 bg-muted/20">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setBottomTab("testcases")}
+                    className={`border-b-2 px-2.5 py-1.5 text-[11px] font-medium transition ${
+                      bottomTab === "testcases" ? "border-[#FF7F50] text-foreground" : "border-transparent text-muted-foreground"
+                    }`}
+                  >
+                    Test Cases
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBottomTab("console")}
+                    className={`border-b-2 px-2.5 py-1.5 text-[11px] font-medium transition ${
+                      bottomTab === "console" ? "border-[#FF7F50] text-foreground" : "border-transparent text-muted-foreground"
+                    }`}
+                  >
+                    Interactive Console (E2B)
+                  </button>
+                </div>
+                {running && <span className="text-[10px] font-semibold text-emerald-500">Running</span>}
               </div>
-              <div className="flex-1 min-h-0 p-1">
-                <Suspense fallback={<div className="p-2 text-xs text-zinc-400">Loading console...</div>}>
-                  <InteractiveTerminal
-                    outputText={output}
-                    interactiveActive={running}
-                    themeMode="dark"
-                    onSendData={(chunk) => {
-                      if (!running) return;
-                      const data = String(chunk);
-                      if (data === "\x04") {
-                        xtermLineBufferRef.current = "";
-                        void sendStdinToSession("");
-                        return;
-                      }
-                      setOutput((prev) => prev + data);
-                      xtermLineBufferRef.current += data;
-                      if (data.includes("\n") || data.includes("\r")) {
-                        const line = xtermLineBufferRef.current.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-                        xtermLineBufferRef.current = "";
-                        void sendStdinToSession(line);
-                      }
+
+              {bottomTab === "testcases" ? (
+                <div className="flex-1 min-h-0 overflow-y-auto p-2.5">
+                  <TestCasePanel
+                    storageScope={`battle:${battleId}:${user.id}:${currentQuestion?.questionId || currentQuestion?.id || "none"}`}
+                    publicCases={Array.isArray(currentQuestion?.examples) ? currentQuestion.examples : []}
+                    code={code}
+                    language={language}
+                    disabled={executionLocked || running || submitting}
+                    onRunInteractive={() => {
+                      setBottomTab("console");
+                      void handleRunInteractive();
                     }}
                   />
-                </Suspense>
-              </div>
-              {running && (
-                <form
-                  className="shrink-0 flex items-center gap-1 border-t border-zinc-800 px-2 py-1"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void sendStdinToSession(stdinLine + "\n");
-                    setOutput((prev) => prev + stdinLine + "\n");
-                    setStdinLine("");
-                  }}
-                >
-                  <input
-                    value={stdinLine}
-                    onChange={(e) => setStdinLine(e.target.value)}
-                    onPaste={(e) => {
-                      e.preventDefault();
-                      reportClipboardViolation("PASTE_ATTEMPT", "Blocked paste into battle console input");
-                    }}
-                    onCopy={(e) => {
-                      e.preventDefault();
-                      reportClipboardViolation("COPY_ATTEMPT", "Blocked copy from battle console input");
-                    }}
-                    onCut={(e) => {
-                      e.preventDefault();
-                      reportClipboardViolation("CUT_ATTEMPT", "Blocked cut from battle console input");
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      reportClipboardViolation("DRAG_DROP_ATTEMPT", "Blocked drop into battle console input");
-                    }}
-                    onBeforeInput={(e: any) => {
-                      const match = matchBlockedBeforeInputType(String(e?.nativeEvent?.inputType || ""));
-                      if (match) {
+                </div>
+              ) : (
+                <div className="flex-1 flex flex-col min-h-0 bg-[#0F0F12]">
+                  <div className="flex-1 min-h-0 p-1">
+                    <Suspense fallback={<div className="p-2 text-xs text-zinc-400">Loading console...</div>}>
+                      <InteractiveTerminal
+                        outputText={output}
+                        interactiveActive={running}
+                        themeMode="dark"
+                        onSendData={(chunk) => {
+                          if (!running) return;
+                          const data = String(chunk);
+                          if (data === "\x04") {
+                            xtermLineBufferRef.current = "";
+                            void sendStdinToSession("");
+                            return;
+                          }
+                          setOutput((prev) => prev + data);
+                          xtermLineBufferRef.current += data;
+                          if (data.includes("\n") || data.includes("\r")) {
+                            const line = xtermLineBufferRef.current.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+                            xtermLineBufferRef.current = "";
+                            void sendStdinToSession(line);
+                          }
+                        }}
+                      />
+                    </Suspense>
+                  </div>
+                  {running && (
+                    <form
+                      className="shrink-0 flex items-center gap-1 border-t border-zinc-800 px-2 py-1"
+                      onSubmit={(e) => {
                         e.preventDefault();
-                        reportClipboardViolation(match.type, match.description);
-                      }
-                    }}
-                    onKeyDown={(e) => {
-                      const match = matchBlockedClipboardShortcut(e);
-                      if (match) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        reportClipboardViolation(match.type, match.description);
-                      }
-                    }}
-                    onContextMenu={(e) => e.preventDefault()}
-                    placeholder="Type runtime input and press Enter..."
-                    className="flex-1 bg-transparent text-xs text-zinc-100 outline-none font-mono"
-                  />
-                  <Button type="submit" size="sm" variant="secondary" className="h-6 text-[11px]">
-                    Send
-                  </Button>
-                </form>
+                        void sendStdinToSession(stdinLine + "\n");
+                        setOutput((prev) => prev + stdinLine + "\n");
+                        setStdinLine("");
+                      }}
+                    >
+                      <input
+                        value={stdinLine}
+                        onChange={(e) => setStdinLine(e.target.value)}
+                        onPaste={(e) => {
+                          e.preventDefault();
+                          reportClipboardViolation("PASTE_ATTEMPT", "Blocked paste into battle console input");
+                        }}
+                        onCopy={(e) => {
+                          e.preventDefault();
+                          reportClipboardViolation("COPY_ATTEMPT", "Blocked copy from battle console input");
+                        }}
+                        onCut={(e) => {
+                          e.preventDefault();
+                          reportClipboardViolation("CUT_ATTEMPT", "Blocked cut from battle console input");
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          reportClipboardViolation("DRAG_DROP_ATTEMPT", "Blocked drop into battle console input");
+                        }}
+                        onBeforeInput={(e: any) => {
+                          const match = matchBlockedBeforeInputType(String(e?.nativeEvent?.inputType || ""));
+                          if (match) {
+                            e.preventDefault();
+                            reportClipboardViolation(match.type, match.description);
+                          }
+                        }}
+                        onKeyDown={(e) => {
+                          const match = matchBlockedClipboardShortcut(e);
+                          if (match) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            reportClipboardViolation(match.type, match.description);
+                          }
+                        }}
+                        onContextMenu={(e) => e.preventDefault()}
+                        placeholder="Type runtime input and press Enter..."
+                        className="flex-1 bg-transparent text-xs text-zinc-100 outline-none font-mono"
+                      />
+                      <Button type="submit" size="sm" variant="secondary" className="h-6 text-[11px]">
+                        Send
+                      </Button>
+                    </form>
+                  )}
+                </div>
               )}
             </div>
 
