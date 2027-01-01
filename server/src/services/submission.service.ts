@@ -519,6 +519,8 @@ export async function processSubmissionAsync(
       }
 
       let isFirstSolve = false;
+      let participantJustCompleted = false;
+      let completedTimeMs = 0;
       if (participant && battle.status === BattleStatus.STARTED && finalStatus === SubmissionStatus.ACCEPTED) {
         const priorAcceptedBattleSub = await prisma.battleSubmission.count({
           where: {
@@ -543,6 +545,51 @@ export async function processSubmissionAsync(
             },
           });
         }
+
+        // Automatic participant finalization when ALL required battle questions are accepted!
+        const [totalBattleQuestions, solvedRows] = await Promise.all([
+          prisma.battleQuestion.count({ where: { battleId: targetBattleId } }),
+          prisma.battleSubmission.findMany({
+            where: {
+              battleId: targetBattleId,
+              participantId: participant.id,
+              status: BattleSubmissionStatus.ACCEPTED,
+            },
+            distinct: ["problemId"],
+            select: { problemId: true },
+          }),
+        ]);
+
+        if (totalBattleQuestions > 0 && solvedRows.length >= totalBattleQuestions) {
+          const completedAt = new Date();
+          completedTimeMs = battle.startedAt
+            ? Math.max(0, completedAt.getTime() - new Date(battle.startedAt).getTime())
+            : 0;
+          const marked = await prisma.battleParticipant.updateMany({
+            where: { id: participant.id, autoSubmittedAt: null },
+            data: { autoSubmittedAt: completedAt },
+          });
+          participantJustCompleted = marked.count > 0;
+
+          if (io && participantJustCompleted) {
+            io.to(`battle:${targetBattleId}`).emit("battle:participant_completed", {
+              battleId: targetBattleId,
+              userId,
+              participantId: participant.id,
+              completedAt: completedAt.toISOString(),
+              timeTakenMs: completedTimeMs,
+            });
+          }
+
+          // Only finalize the entire battle once ALL participants have completed!
+          const remainingActive = await prisma.battleParticipant.count({
+            where: { battleId: targetBattleId, autoSubmittedAt: null },
+          });
+          if (remainingActive === 0) {
+            const { finalizeBattleIdempotent } = require("../features/battles/battle.service");
+            await finalizeBattleIdempotent(targetBattleId).catch(() => {});
+          }
+        }
       }
 
       if (io) {
@@ -556,6 +603,8 @@ export async function processSubmissionAsync(
           passedTestCases: passed,
           totalTestCases: testCases.length,
           problemsSolved: isFirstSolve ? 1 : 0,
+          participantCompleted: participantJustCompleted,
+          timeTakenMs: participantJustCompleted ? completedTimeMs : undefined,
           timestamp: new Date().toISOString(),
         });
         io.to(`battle:${targetBattleId}`).emit("battle:scoreboard", {
@@ -575,6 +624,31 @@ export async function processSubmissionAsync(
     } else if (contestId && finalStatus === SubmissionStatus.ACCEPTED) {
       // Real contest submission: update contest leaderboard
       await updateLeaderboardEntry(contestId, userId, problemId, score);
+
+      // Independent contest participant completion (never ends the contest for others!)
+      const [totalContestQs, solvedContestRows] = await Promise.all([
+        prisma.contestProblem.count({ where: { contestId } }),
+        prisma.submission.findMany({
+          where: { contestId, userId, status: SubmissionStatus.ACCEPTED },
+          distinct: ["problemId"],
+          select: { problemId: true },
+        }),
+      ]);
+      if (totalContestQs > 0 && solvedContestRows.length >= totalContestQs) {
+        const doneAt = new Date();
+        const markedContest = await prisma.contestRegistration.updateMany({
+          where: { contestId, userId, autoSubmittedAt: null },
+          data: { autoSubmittedAt: doneAt },
+        });
+        if (io && markedContest.count > 0) {
+          io.to(`contest:${contestId}`).emit("contest:participant_completed", {
+            contestId,
+            userId,
+            completedAt: doneAt.toISOString(),
+          });
+        }
+      }
+
       if (io) {
         io.to(`contest:${contestId}`).emit("leaderboard:update", {
           contestId,

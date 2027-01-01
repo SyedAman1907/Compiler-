@@ -177,6 +177,7 @@ export function BattleWorkspace() {
     sock.on("battle:progress", onUpdate);
     sock.on("battle:scoreboard", onUpdate);
     sock.on("battle:completed", onUpdate);
+    sock.on("battle:participant_completed", onUpdate);
     return () => {
       sock.off("connect", joinRoom);
       sock.off("battle:updated", onUpdate);
@@ -184,6 +185,7 @@ export function BattleWorkspace() {
       sock.off("battle:progress", onUpdate);
       sock.off("battle:scoreboard", onUpdate);
       sock.off("battle:completed", onUpdate);
+      sock.off("battle:participant_completed", onUpdate);
       sock.emit("leave:battle", battleId);
       submitSockCleanupRef.current?.();
       submitSockCleanupRef.current = null;
@@ -275,7 +277,10 @@ export function BattleWorkspace() {
     problemId: currentQuestion?.questionId || currentQuestion?.id || null,
     isExecuting: running,
     requireFullscreenViolation: true,
-    isCompleted: isFinished,
+    isCompleted:
+      isFinished ||
+      Boolean(questionsQuery.data?.participantCompleted) ||
+      Boolean((battle?.participants || []).find((p: any) => p.userId === user?.id)?.autoSubmittedAt),
   });
 
   // ---- Scoreboard --------------------------------------------------------------
@@ -548,14 +553,24 @@ export function BattleWorkspace() {
           );
           if (verdict === "ACCEPTED") {
             toast.success(`Accepted! ${passed}/${total} tests passed (+${pts} pts)`);
-            const nextUnsolved = questions.find(
-              (q: any) => q.id !== currentQuestion?.id && !q.isCompleted
+            const solvedQid = currentQuestion?.questionId || currentQuestion?.id;
+            const currentIdx = questions.findIndex((q: any) => q.id === currentQuestion?.id);
+            // Search forward first, then wrap around to any earlier skipped unanswered questions
+            const remaining = questions.filter(
+              (q: any) => q.id !== currentQuestion?.id && (q.questionId || q.id) !== solvedQid && !q.isCompleted
             );
+            const afterCurrent = remaining.find((q: any) => questions.indexOf(q) > currentIdx);
+            const nextUnsolved = afterCurrent || remaining[0] || null;
             if (nextUnsolved) {
-              setSelectedQuestionId(nextUnsolved.id);
+              toast.info(`Moving to Q${questions.indexOf(nextUnsolved) + 1}...`);
+              window.setTimeout(() => {
+                setSelectedQuestionId(nextUnsolved.id);
+              }, 1500);
+            } else {
+              toast.success("All battle questions completed! Finalizing your score...");
             }
           } else {
-            toast.error(`Submission verdict: ${verdict} (${passed}/${total} passed)`);
+            toast.error(`Submission verdict: ${verdict} (${passed}/${total} passed) — stay on this question and retry.`);
           }
           void queryClient.invalidateQueries({ queryKey: ["battle-questions", battleId] });
           void queryClient.invalidateQueries({ queryKey: ["battle-scoreboard", battleId] });
@@ -639,20 +654,17 @@ export function BattleWorkspace() {
     return null;
   }, [questionsQuery.data?.battleEndsAt, battle?.battleEndsAt, isLive, battle?.startedAt, battle?.timeLimitMinutes]);
   const battleSecondsRemaining = useCountdown(isLive ? battleEndsAtMs : null, serverOffsetMs);
-  const questionSecondsRemaining = useCountdown(
-    currentQuestion?.endsAt ? new Date(currentQuestion.endsAt).getTime() : null,
-    serverOffsetMs
+  const participantCompleted = Boolean(
+    questionsQuery.data?.participantCompleted || myParticipant?.autoSubmittedAt
   );
+  const battleTimeExpired = isLive && battleEndsAtMs !== null && battleSecondsRemaining <= 0;
 
-  // Auto-advance to the next question when the current question's server deadline expires (preserving drafts)
+  // Refetch battle state when common deadline expires so server-finalized results display automatically
   useEffect(() => {
-    if (!isLive || !currentQuestion || questionSecondsRemaining > 0 || questions.length <= 1) return;
-    const nowServer = Date.now() + serverOffsetMs;
-    const nextActive = questions.find((q: any) => q.id !== currentQuestion.id && Date.parse(q.endsAt || "") > nowServer);
-    if (nextActive) {
-      setSelectedQuestionId(nextActive.id);
-    }
-  }, [isLive, currentQuestion, questionSecondsRemaining, questions, serverOffsetMs]);
+    if (!battleTimeExpired) return;
+    void queryClient.invalidateQueries({ queryKey: ["battle", battleId] });
+    void queryClient.invalidateQueries({ queryKey: ["battle-scoreboard", battleId] });
+  }, [battleTimeExpired, battleId, queryClient]);
 
   if (!user) return <div className="p-4">Authentication required</div>;
   if (battleQuery.isLoading) {
@@ -1007,35 +1019,37 @@ export function BattleWorkspace() {
   // ===========================================================================
   // PROTECTED FULLSCREEN LIVE BATTLE WORKSPACE
   // ===========================================================================
-  const executionLocked = !isFullscreen || isSuspended;
+  const executionLocked = !isFullscreen || isSuspended || participantCompleted || battleTimeExpired;
 
   return (
     <div
       data-testid="battle-protected-workspace"
       className="h-screen w-screen flex flex-col bg-background text-foreground overflow-hidden"
     >
-      {/* Top Protected Bar */}
+      {/* Top Protected Bar — Single Unified Server-Authoritative Timer */}
       <div className="shrink-0 border-b border-border bg-card px-4 py-2 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
           <Badge variant="default" className="text-[11px]">{battle.type}</Badge>
           <span className="text-sm font-bold truncate">{battle.title}</span>
+          {participantCompleted && (
+            <Badge variant="success" className="text-[10px]">Completed (Provisional Rank)</Badge>
+          )}
         </div>
 
         <div className="flex items-center gap-3 text-xs">
           <span className="flex items-center gap-1 font-mono font-semibold" data-testid="battle-timer">
             <Timer className="h-3.5 w-3.5 text-orange-500" />
-            Battle {formatClock(battleSecondsRemaining)}
-          </span>
-          <Separator orientation="vertical" className="h-4" />
-          <span className="flex items-center gap-1 font-mono">
-            <Clock className="h-3.5 w-3.5" />
-            Q {formatClock(questionSecondsRemaining)}
+            {participantCompleted
+              ? "Finished"
+              : battleTimeExpired
+              ? "00:00 (Finalizing)"
+              : `Time Left ${formatClock(battleSecondsRemaining)}`}
           </span>
           <Separator orientation="vertical" className="h-4" />
           <Badge variant={violationCount > 0 ? "destructive" : "outline"} className="text-[11px]">
             Strikes {violationCount}/{maxViolations}
           </Badge>
-          {!isFullscreen && (
+          {!isFullscreen && !participantCompleted && (
             <Button size="sm" variant="orange" className="h-7 text-xs" onClick={() => void requestFullscreenSafe()}>
               <Maximize2 className="h-3 w-3 mr-1" /> Enter Fullscreen
             </Button>
@@ -1062,7 +1076,19 @@ export function BattleWorkspace() {
         </div>
       )}
 
-      {!isFullscreen && (
+      {/* Participant Early Completion Banner (other teammates/opponents may keep competing) */}
+      {participantCompleted && (
+        <div className="shrink-0 bg-emerald-500/15 border-b border-emerald-500/30 px-4 py-2 text-xs text-emerald-800 dark:text-emerald-300 flex items-center justify-between gap-2">
+          <span className="font-semibold">
+            All battle questions completed! Your score is locked and finalized. Rankings are provisional until all participants finish or time expires.
+          </span>
+          <Button size="sm" variant="outline" className="h-7 text-xs shrink-0" onClick={() => navigate(`/student/battles/${battleId}/details`)}>
+            <Eye className="h-3 w-3 mr-1" /> View Results
+          </Button>
+        </div>
+      )}
+
+      {!isFullscreen && !participantCompleted && (
         <div className="shrink-0 bg-amber-500/15 border-b border-amber-500/30 px-4 py-2 text-xs text-amber-800 dark:text-amber-300 flex items-center justify-between gap-2">
           <span className="font-medium">
             Fullscreen mode is mandatory during active battles. Run and Submit are disabled until fullscreen is active.
@@ -1403,13 +1429,24 @@ function ScoreboardTable({
             </thead>
             <tbody>
               {rows.map((p: any, i: number) => {
-                const statusLabel = String(p.lastSubmissionStatus || "NO_SUBMISSION").replace(/_/g, " ");
-                const isAcc = p.lastSubmissionStatus === "ACCEPTED";
+                const rawState = p.completionStatus || p.lastSubmissionStatus || "CODING";
+                const statusLabel =
+                  rawState === "COMPLETED"
+                    ? "Completed"
+                    : rawState === "TIME_EXPIRED"
+                    ? "Time Expired"
+                    : rawState === "EVALUATING"
+                    ? "Evaluating"
+                    : rawState === "CODING"
+                    ? "Coding"
+                    : String(rawState).replace(/_/g, " ");
+                const isAcc = rawState === "COMPLETED" || p.lastSubmissionStatus === "ACCEPTED";
                 const isFail =
-                  p.lastSubmissionStatus &&
+                  rawState === "TIME_EXPIRED" ||
                   ["WRONG_ANSWER", "COMPILATION_ERROR", "RUNTIME_ERROR", "TIME_LIMIT_EXCEEDED", "SYSTEM_ERROR"].includes(
-                    p.lastSubmissionStatus
+                    String(p.lastSubmissionStatus || "")
                   );
+                const displayMs = typeof p.timeTakenMs === "number" ? p.timeTakenMs : p.totalPenalty ?? 0;
                 return (
                   <tr
                     key={p.userId || i}
@@ -1427,9 +1464,12 @@ function ScoreboardTable({
                     </td>
                     <td className="px-2 py-1.5 font-mono">{p.team || "A"}</td>
                     <td className="px-2 py-1.5 text-right font-mono">{p.score ?? 0}</td>
-                    <td className="px-2 py-1.5 text-right font-mono">{p.problemsSolved ?? 0}</td>
                     <td className="px-2 py-1.5 text-right font-mono">
-                      {p.totalPenalty ? `${(p.totalPenalty / 1000).toFixed(1)}s` : "0s"}
+                      {p.problemsSolved ?? 0}
+                      {typeof p.totalQuestions === "number" && p.totalQuestions > 0 ? `/${p.totalQuestions}` : ""}
+                    </td>
+                    <td className="px-2 py-1.5 text-right font-mono">
+                      {displayMs ? `${(displayMs / 1000).toFixed(1)}s` : "0s"}
                     </td>
                     <td className="px-2 py-1.5">
                       <span

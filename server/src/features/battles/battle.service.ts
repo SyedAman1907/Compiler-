@@ -407,8 +407,7 @@ export async function startBattle(battleId: string, actorUserId: string) {
     }
 
     const now = new Date();
-    const totalMs = (battle.timeLimitMinutes || 30) * 60_000;
-    const perQuestionMs = questions.length > 0 ? Math.floor(totalMs / questions.length) : totalMs;
+    const totalMinutes = battle.timeLimitMinutes || 30;
 
     if (battle.battleQuestions.length === 0 && questions.length > 0) {
       await tx.battleQuestion.createMany({
@@ -418,9 +417,10 @@ export async function startBattle(battleId: string, actorUserId: string) {
           orderIndex: idx,
           marks: Math.round(Number(q.maxMarks ?? 10)) || 10,
           difficulty: q.difficulty || "MEDIUM",
-          durationMinutes: Math.max(1, Math.floor(perQuestionMs / 60_000)),
+          // Unified assessment duration: every question shares the single battle deadline.
+          durationMinutes: totalMinutes,
           status: idx === 0 ? "ACTIVE" : "PENDING",
-          startedAt: new Date(now.getTime() + idx * perQuestionMs),
+          startedAt: now,
         })),
       });
     }
@@ -491,34 +491,49 @@ export async function getBattleQuestions(battleId: string, userId: string) {
       ? [...battle.battleQuestions].reverse()
       : battle.battleQuestions;
 
-  const questions = ordered.map((bq, idx) => {
-    const startMs = bq.startedAt ? new Date(bq.startedAt).getTime() : now;
-    const endMs = startMs + (bq.durationMinutes || 10) * 60_000;
-    return {
-      id: bq.id,
-      questionId: bq.questionId,
-      orderIndex: idx,
-      title: bq.question.title,
-      description: bq.question.description,
-      inputFormat: bq.question.inputFormat,
-      outputFormat: bq.question.outputFormat,
-      constraints: bq.question.constraints,
-      difficulty: bq.question.difficulty,
-      battlePoints: bq.marks > 0 ? bq.marks : Number(bq.question.maxMarks ?? 10),
-      supportedLanguages: bq.question.supportedLanguages,
-      examples: bq.question.testCases,
-      startsAt: bq.startedAt,
-      endsAt: new Date(endMs).toISOString(),
-      isCurrent: now >= startMs && now <= endMs,
-      isCompleted: mySolvedIds.has(bq.questionId),
-    };
-  });
-
   const battleEndsAt = battle.startedAt
     ? new Date(new Date(battle.startedAt).getTime() + (battle.timeLimitMinutes || 30) * 60_000).toISOString()
     : null;
+  const fullParticipant = myParticipant?.id
+    ? await prisma.battleParticipant.findUnique({
+        where: { id: myParticipant.id },
+        select: { autoSubmittedAt: true, score: true, problemsSolved: true },
+      })
+    : null;
 
-  return { questions, battleEndsAt, serverTime: new Date().toISOString() };
+  const questions = ordered.map((bq, idx) => ({
+    id: bq.id,
+    questionId: bq.questionId,
+    orderIndex: idx,
+    title: bq.question.title,
+    description: bq.question.description,
+    inputFormat: bq.question.inputFormat,
+    outputFormat: bq.question.outputFormat,
+    constraints: bq.question.constraints,
+    difficulty: bq.question.difficulty,
+    battlePoints: bq.marks > 0 ? bq.marks : Number(bq.question.maxMarks ?? 10),
+    supportedLanguages: bq.question.supportedLanguages,
+    examples: bq.question.testCases,
+    // Unified server-authoritative deadline across the entire battle (no split question timers)
+    startsAt: battle.startedAt ? new Date(battle.startedAt).toISOString() : bq.startedAt,
+    endsAt: battleEndsAt,
+    isCurrent: !mySolvedIds.has(bq.questionId),
+    isCompleted: mySolvedIds.has(bq.questionId),
+  }));
+
+  const participantCompleted = Boolean(
+    fullParticipant?.autoSubmittedAt || (questions.length > 0 && mySolvedIds.size >= questions.length)
+  );
+
+  return {
+    questions,
+    battleEndsAt,
+    serverTime: new Date().toISOString(),
+    totalQuestions: questions.length,
+    solvedCount: mySolvedIds.size,
+    participantCompleted,
+    participantCompletedAt: fullParticipant?.autoSubmittedAt?.toISOString() || null,
+  };
 }
 
 export async function getBattleScoreboard(battleId: string) {
@@ -539,8 +554,28 @@ export async function getBattleScoreboard(battleId: string) {
     },
   });
   if (!battle) throw new ApiError("Battle not found", 404);
+  const battleEndsAt = battle.startedAt
+    ? new Date(new Date(battle.startedAt).getTime() + (battle.timeLimitMinutes || 30) * 60_000).toISOString()
+    : null;
+  const totalQuestions = await prisma.battleQuestion.count({ where: { battleId } });
+  const isExpired = battleEndsAt ? Date.now() >= Date.parse(battleEndsAt) : false;
+  const startMs = battle.startedAt ? new Date(battle.startedAt).getTime() : null;
+
   const ranked = battle.participants.map((p, idx) => {
     const latestSub = p.submissions?.[0] || null;
+    const finishedAll = Boolean(p.autoSubmittedAt || (totalQuestions > 0 && p.problemsSolved >= totalQuestions));
+    const completionStatus = finishedAll
+      ? "COMPLETED"
+      : battle.status === BattleStatus.COMPLETED || isExpired
+      ? "TIME_EXPIRED"
+      : latestSub?.status === "QUEUED"
+      ? "EVALUATING"
+      : "CODING";
+    const timeTakenMs =
+      finishedAll && p.autoSubmittedAt && startMs
+        ? Math.max(0, new Date(p.autoSubmittedAt).getTime() - startMs)
+        : p.totalPenalty ?? 0;
+
     return {
       id: p.id,
       participantId: p.id,
@@ -552,7 +587,11 @@ export async function getBattleScoreboard(battleId: string) {
       team: p.team || "A",
       score: p.score ?? 0,
       problemsSolved: p.problemsSolved ?? 0,
+      totalQuestions,
       totalPenalty: p.totalPenalty ?? 0,
+      timeTakenMs,
+      completionStatus,
+      autoSubmittedAt: p.autoSubmittedAt?.toISOString() || null,
       isWinner: p.isWinner,
       isReady: p.isReady,
       isSuspended: p.isSuspended ?? false,
@@ -567,6 +606,8 @@ export async function getBattleScoreboard(battleId: string) {
   return {
     battleId: battle.id,
     status: battle.status,
+    totalQuestions,
+    battleEndsAt,
     teamAScore,
     teamBScore,
     participants: ranked,
@@ -647,6 +688,9 @@ export async function submitBattleSolution(
   if (!participant) throw new ApiError("Not a participant in this battle", 403);
   if (refs?.participantId && refs.participantId !== participant.id) {
     throw new ApiError("Participant reference does not match authenticated user", 403);
+  }
+  if (participant.autoSubmittedAt) {
+    throw new ApiError("You have already completed all questions for this battle.", 400);
   }
   if (participant.isSuspended) {
     throw new ApiError("Execution is locked pending anti-cheating violation review.", 403);
