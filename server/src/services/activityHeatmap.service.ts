@@ -32,6 +32,19 @@ export interface ActivityHeatmapDayEntry {
   uniqueSolved: number;
   points: number;
   languages: string[];
+  contributions: number;
+  contestsParticipated: number;
+  contestsWon: number;
+}
+
+export interface ActivityMonthlySummary {
+  month: number; // 1..12
+  problemsSolved: number; // unique accepted problems/questions
+  totalSubmissions: number; // all genuine submissions
+  contributions: number; // unique approved questions contributed
+  contestsParticipated: number; // unique non-cancelled contests attended/submitted
+  contestsWon: number; // finalized 1st place contests
+  activeDays: number; // unique IST dates with qualifying recorded activity
 }
 
 export interface ActivityHeatmapResult {
@@ -66,6 +79,7 @@ export interface ActivityHeatmapResult {
     section: string | null;
     group: string;
   }>;
+  monthlySummaries: ActivityMonthlySummary[];
   days: ActivityHeatmapDayEntry[];
 }
 
@@ -620,7 +634,15 @@ async function computeActivityHeatmap(
   const { ids: matchingLabIds } = await resolveLabAllocationFilterIds(subjectCode);
   const scopeWhere = buildScopeWhere(scope, subjectCode, matchingLabIds);
 
-  const [submissions, acceptedHistoryRows, firstSubmission, totalAvailableProblems] = await Promise.all([
+  const [
+    submissions,
+    acceptedHistoryRows,
+    firstSubmission,
+    totalAvailableProblems,
+    approvedQuestions,
+    contestRegs,
+    leaderboardEntries,
+  ] = await Promise.all([
     prisma.submission.findMany({
       where: {
         userId,
@@ -656,6 +678,63 @@ async function computeActivityHeatmap(
       orderBy: { submittedAt: "asc" },
     }),
     countAvailableProblemsForScope(userId, scope, subjectCode, availableSubjects),
+    // Approved student contributions in this range (single indexed query)
+    prisma.question
+      .findMany({
+        where: {
+          createdBy: userId,
+          isApproved: true,
+          updatedAt: { gte: rangeStartUtc, lte: rangeEndUtc },
+        },
+        select: { id: true, createdAt: true, updatedAt: true },
+      })
+      .catch(() => [] as Array<{ id: string; createdAt: Date; updatedAt: Date }>),
+    // Real contest participation (exclude CANCELLED contests)
+    prisma.contestRegistration
+      .findMany({
+        where: {
+          userId,
+          contest: {
+            status: { not: "CANCELLED" },
+            deletedAt: null,
+          },
+        },
+        select: {
+          contestId: true,
+          isAttended: true,
+          problemsSolved: true,
+          score: true,
+          rank: true,
+          registeredAt: true,
+          contest: {
+            select: {
+              status: true,
+              contestStartAt: true,
+              contestEndAt: true,
+            },
+          },
+        },
+      })
+      .catch(() => [] as Array<any>),
+    // Finalized leaderboard ranks for accurate 1st-place contest wins
+    prisma.leaderboardEntry
+      .findMany({
+        where: {
+          userId,
+          contest: {
+            status: { in: ["COMPLETED", "RESULTS_PUBLISHED"] },
+            deletedAt: null,
+          },
+        },
+        select: {
+          contestId: true,
+          rank: true,
+          submissionCount: true,
+          calculatedAt: true,
+          contest: { select: { contestStartAt: true, contestEndAt: true } },
+        },
+      })
+      .catch(() => [] as Array<any>),
   ]);
 
   const earliestYear = firstSubmission
@@ -737,6 +816,87 @@ async function computeActivityHeatmap(
   });
   pointsEarned = Math.round(pointsEarned * 100) / 100;
 
+  // Bucket approved contributions & contest participation/wins by IST day & month
+  const contribPerDay = new Map<string, Set<string>>();
+  const contribPerMonth = new Map<number, Set<string>>();
+  for (const q of approvedQuestions) {
+    const dt = q.updatedAt || q.createdAt;
+    const key = istDayKey(dt.getTime());
+    if (key < startKey || key > endKey || key > todayKey) continue;
+    const m = Number(key.slice(5, 7));
+    if (!contribPerDay.has(key)) contribPerDay.set(key, new Set());
+    contribPerDay.get(key)!.add(q.id);
+    if (!contribPerMonth.has(m)) contribPerMonth.set(m, new Set());
+    contribPerMonth.get(m)!.add(q.id);
+  }
+
+  const lbByContest = new Map<string, any>();
+  for (const lb of leaderboardEntries) lbByContest.set(lb.contestId, lb);
+
+  const contestsPartPerDay = new Map<string, Set<string>>();
+  const contestsPartPerMonth = new Map<number, Set<string>>();
+  const contestsWonPerDay = new Map<string, Set<string>>();
+  const contestsWonPerMonth = new Map<number, Set<string>>();
+
+  const markContestEvent = (
+    contestId: string,
+    eventDate: Date | null | undefined,
+    isWin: boolean
+  ) => {
+    if (!eventDate) return;
+    const key = istDayKey(eventDate.getTime());
+    if (key < startKey || key > endKey || key > todayKey) return;
+    const m = Number(key.slice(5, 7));
+    if (!contestsPartPerDay.has(key)) contestsPartPerDay.set(key, new Set());
+    contestsPartPerDay.get(key)!.add(contestId);
+    if (!contestsPartPerMonth.has(m)) contestsPartPerMonth.set(m, new Set());
+    contestsPartPerMonth.get(m)!.add(contestId);
+    if (isWin) {
+      if (!contestsWonPerDay.has(key)) contestsWonPerDay.set(key, new Set());
+      contestsWonPerDay.get(key)!.add(contestId);
+      if (!contestsWonPerMonth.has(m)) contestsWonPerMonth.set(m, new Set());
+      contestsWonPerMonth.get(m)!.add(contestId);
+    }
+  };
+
+  for (const reg of contestRegs) {
+    const lb = lbByContest.get(reg.contestId);
+    const participated =
+      Boolean(reg.isAttended) ||
+      Number(reg.problemsSolved || 0) > 0 ||
+      Number(reg.score || 0) > 0 ||
+      Number(lb?.submissionCount || 0) > 0;
+    if (!participated) continue;
+    const isFinalized =
+      reg.contest?.status === "COMPLETED" || reg.contest?.status === "RESULTS_PUBLISHED";
+    const finalizedRank = lb?.rank ?? (isFinalized ? reg.rank : null);
+    const isWin = isFinalized && finalizedRank === 1;
+    const eventDate = reg.contest?.contestStartAt || reg.contest?.contestEndAt || reg.registeredAt;
+    markContestEvent(reg.contestId, eventDate, isWin);
+  }
+
+  // Track unique solved problems & active days per calendar month
+  const monthlySolvedSets = new Map<number, Set<string>>();
+  const monthlySubs = new Map<number, number>();
+  const monthlyActiveDays = new Map<number, Set<string>>();
+  for (let m = 1; m <= 12; m++) {
+    monthlySolvedSets.set(m, new Set());
+    monthlySubs.set(m, 0);
+    monthlyActiveDays.set(m, new Set());
+  }
+  for (const sub of submissions) {
+    if (EXCLUDED_INFRA_SET.has(String(sub.status))) continue;
+    const key = istDayKey(sub.submittedAt.getTime());
+    if (key > todayKey) continue;
+    const m = Number(key.slice(5, 7));
+    monthlySubs.set(m, (monthlySubs.get(m) || 0) + 1);
+    monthlyActiveDays.get(m)!.add(key);
+    if (sub.status === SubmissionStatus.ACCEPTED) {
+      const ik = canonicalItemKey(sub);
+      if (ik) monthlySolvedSets.get(m)!.add(ik);
+    }
+  }
+
   // Build dense calendar day array
   const days: ActivityHeatmapDayEntry[] = [];
   const acceptedDatesInRange: string[] = [];
@@ -755,6 +915,9 @@ async function computeActivityHeatmap(
         uniqueSolved: 0,
         points: 0,
         languages: [],
+        contributions: 0,
+        contestsParticipated: 0,
+        contestsWon: 0,
       });
       continue;
     }
@@ -763,6 +926,13 @@ async function computeActivityHeatmap(
     const count = bucket?.count ?? 0;
     const accepted = bucket?.accepted ?? 0;
     const failed = bucket?.failed ?? 0;
+    const contributions = contribPerDay.get(date)?.size ?? 0;
+    const contestsParticipated = contestsPartPerDay.get(date)?.size ?? 0;
+    const contestsWon = contestsWonPerDay.get(date)?.size ?? 0;
+    const m = Number(date.slice(5, 7));
+    if (count > 0 || contributions > 0 || contestsParticipated > 0) {
+      monthlyActiveDays.get(m)!.add(date);
+    }
     const status: ActivityCellStatus =
       accepted > 0 ? "SOLVED" : count > 0 ? "ATTEMPTED" : "NONE";
 
@@ -779,6 +949,22 @@ async function computeActivityHeatmap(
       uniqueSolved: bucket?.solvedKeys.size ?? 0,
       points: bucket?.points ?? 0,
       languages: bucket ? Array.from(bucket.languages).sort() : [],
+      contributions,
+      contestsParticipated,
+      contestsWon,
+    });
+  }
+
+  const monthlySummaries: ActivityMonthlySummary[] = [];
+  for (let m = 1; m <= 12; m++) {
+    monthlySummaries.push({
+      month: m,
+      problemsSolved: monthlySolvedSets.get(m)?.size ?? 0,
+      totalSubmissions: monthlySubs.get(m) ?? 0,
+      contributions: contribPerMonth.get(m)?.size ?? 0,
+      contestsParticipated: contestsPartPerMonth.get(m)?.size ?? 0,
+      contestsWon: contestsWonPerMonth.get(m)?.size ?? 0,
+      activeDays: monthlyActiveDays.get(m)?.size ?? 0,
     });
   }
 
@@ -821,6 +1007,7 @@ async function computeActivityHeatmap(
     maxDailyCount,
     availableYears,
     availableSubjects,
+    monthlySummaries,
     days,
   };
 }
