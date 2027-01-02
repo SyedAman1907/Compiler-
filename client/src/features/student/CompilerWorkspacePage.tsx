@@ -1973,6 +1973,54 @@ export function CompilerWorkspacePage() {
                         )}
                       </div>
                     )}
+                    {execResult && execResult.status === "ACCEPTED" && labSequence?.allocated && (
+                      <div
+                        className="rounded-lg border-2 p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        style={{ borderColor: "#2D493B", backgroundColor: "rgba(45,73,59,0.08)" }}
+                      >
+                        <div className="space-y-0.5 flex-1 min-w-[200px]">
+                          <p className="font-bold text-[#2D493B] dark:text-[#F3EADB]">
+                            Laboratory experiment completed successfully.
+                          </p>
+                          <p className="text-[11px] opacity-85">
+                            Use your remaining laboratory time to solve approved practice problems.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              localStorage.setItem(getStorageKey(language), code);
+                              setIsAuthorizedExit(true);
+                              exitFullscreen();
+                              navigate("/student/practice");
+                            }}
+                            className="inline-flex items-center rounded bg-[#2D493B] px-2.5 py-1.5 text-[11px] font-semibold text-[#F3EADB] hover:opacity-90"
+                          >
+                            Open Practice Problems
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              localStorage.setItem(getStorageKey(language), code);
+                              setIsAuthorizedExit(true);
+                              exitFullscreen();
+                              navigate("/student/labs");
+                            }}
+                            className="inline-flex items-center rounded border border-[#2D493B]/40 px-2.5 py-1.5 text-[11px] font-semibold text-[#2D493B] dark:text-[#F3EADB] hover:bg-[#2D493B]/10"
+                          >
+                            View Laboratory Record
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab("testcases")}
+                            className="inline-flex items-center rounded border px-2.5 py-1.5 text-[11px] font-medium hover:bg-muted"
+                          >
+                            Continue Later
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {execResult && execResult.status && execResult.status !== "QUEUED" && execResult.status !== "PROCESSING" && labSequence?.allocated && (
                       <div
                         className="rounded border p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
