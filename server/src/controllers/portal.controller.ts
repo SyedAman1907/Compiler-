@@ -615,9 +615,10 @@ export async function downloadLabRecordPdfHandler(req: AuthRequest, res: Respons
     const inline = req.query.inline === "1";
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Cache-Control", "no-store");
+    const safeName = String(downloadName || "Lab_Record.pdf").replace(/[\r\n"\\/;]/g, "_");
     res.setHeader(
       "Content-Disposition",
-      `${inline ? "inline" : "attachment"}; filename="${downloadName}"`
+      `${inline ? "inline" : "attachment"}; filename="${safeName}"`
     );
     res.send(buffer);
   } catch (err) {
@@ -639,9 +640,10 @@ export async function downloadLabRecordCertificateHandler(
     const inline = req.query.inline === "1";
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Cache-Control", "no-store");
+    const safeName = String(downloadName || "Lab_Certificate.pdf").replace(/[\r\n"\\/;]/g, "_");
     res.setHeader(
       "Content-Disposition",
-      `${inline ? "inline" : "attachment"}; filename="${downloadName}"`
+      `${inline ? "inline" : "attachment"}; filename="${safeName}"`
     );
     res.send(buffer);
   } catch (err) {

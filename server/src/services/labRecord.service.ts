@@ -6,6 +6,21 @@ import { ApiError } from "../middleware/error";
 import { logger } from "../lib/logger";
 import { formatFacultyName } from "../utils/formatters";
 import { isLegitimateLabExperiment } from "./labProgramLibrary.service";
+import {
+  INSTITUTIONAL_PALETTE,
+  LAB_RECORD_TEMPLATE_VERSION,
+  buildInstitutionalLabFilename,
+  computeInstitutionalAverageMarks,
+  drawInstitutionalFooter,
+  drawInstitutionalHeader,
+  drawRegistrationWatermark,
+  drawSimplePageBorder,
+  formatIstDateDDMMYYYY,
+  formatYearAndSemester,
+  renderInstitutionalCertificatePage,
+  resolveAndRegisterTimesFonts,
+  safeContentDispositionFilename,
+} from "./labRecordTemplate";
 
 function loadPDFDocument(): any {
   return require("pdfkit");
@@ -76,23 +91,26 @@ function sanitizeFacultyEmail(email?: string | null): string | null {
   return email;
 }
 
-export function buildLabRecordFilenames(registrationNumber: string, fullName: string) {
+export function buildLabRecordFilenames(
+  registrationNumber: string,
+  fullName: string,
+  subjectName?: string | null
+) {
   const reg =
     (registrationNumber || "STUDENT")
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9_-]/g, "") || "STUDENT";
-  const name =
-    (fullName || "STUDENT")
-      .trim()
-      .toUpperCase()
-      .replace(/\s+/g, "_")
-      .replace(/[^A-Z0-9_-]/g, "")
-      .replace(/_+/g, "_")
-      .replace(/^_+|_+$/g, "") || "STUDENT";
+  const recordFilename = subjectName
+    ? buildInstitutionalLabFilename(reg, subjectName)
+    : `${reg}_Laboratory_Lab.pdf`;
+  const certificateFilename = subjectName
+    ? buildInstitutionalLabFilename(reg, subjectName).replace(/\.pdf$/i, "_Certificate.pdf")
+    : `${reg}_Laboratory_Certificate.pdf`;
+  void fullName;
   return {
-    recordFilename: `${reg}_${name}_LAB_RECORD.pdf`,
-    certificateFilename: `${reg}_${name}_CERTIFICATE.pdf`,
+    recordFilename: safeContentDispositionFilename(recordFilename),
+    certificateFilename: safeContentDispositionFilename(certificateFilename),
   };
 }
 
@@ -972,296 +990,393 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
       color: { dark: "#000000", light: "#FFFFFF" },
     });
 
-    const [
-      hasRgmcetLogo,
-      hasCseLogo,
-      hasPlayfairBold,
-      hasLibreBold,
-      hasSourceReg,
-      hasSourceBold,
-      hasSourceItalic,
-    ] = await Promise.all([
+    const [hasRgmcetLogo, hasCseLogo] = await Promise.all([
       fileExists(RGMCET_LOGO_PATH),
       fileExists(CSE_LOGO_PATH),
-      fileExists(FONT_PATHS.playfairBold),
-      fileExists(FONT_PATHS.libreBaskervilleBold),
-      fileExists(FONT_PATHS.sourceSerifRegular),
-      fileExists(FONT_PATHS.sourceSerifBold),
-      fileExists(FONT_PATHS.sourceSerifItalic),
     ]);
-
-    const fontAvailability = {
-      playfairBold: hasPlayfairBold,
-      libreBaskervilleBold: hasLibreBold,
-      sourceSerifRegular: hasSourceReg,
-      sourceSerifBold: hasSourceBold,
-      sourceSerifItalic: hasSourceItalic,
+    const logoOpts = {
+      rgmcetLogoPath: hasRgmcetLogo ? RGMCET_LOGO_PATH : null,
+      cseLogoPath: hasCseLogo ? CSE_LOGO_PATH : null,
     };
 
     const facultyName = alloc.faculty
       ? formatFacultyName(alloc.faculty.title, alloc.faculty.fullName)
       : "Not Available";
 
-    const certInput: Template4CertificateInput = {
-      studentName: student.fullName || student.registrationNumber,
-      registrationNumber: student.registrationNumber,
-      department: student.department || "Computer Science and Engineering",
-      year: student.year,
-      semester: record.semester,
-      section: alloc.section || null,
-      group: alloc.group || student.group,
-      subjectCode: record.subjectCode,
-      subjectName: record.subjectName,
-      academicYear: record.academicYear,
-      completedPrograms: record.completedPrograms,
-      totalPrograms: record.totalPrograms,
-      completionPct: displayPct,
-    };
-
+    // Build canonical 1-page standalone certificate PDF snapshot
     const PDFDocument = loadPDFDocument();
-
-    // Build canonical 1-page A4 Portrait standalone certificate PDF and store immutable snapshot
     const standaloneCertDoc = new PDFDocument({ size: "A4", layout: "portrait", margin: 36 });
-    const standaloneFonts = registerCertificateFonts(standaloneCertDoc, fontAvailability);
+    const standaloneTimesFonts = await resolveAndRegisterTimesFonts(standaloneCertDoc);
+    if (!standaloneTimesFonts.embedded) {
+      logger.warn("[LabRecordPDF] Licensed Times New Roman TTF assets missing; using PDF base-14 Times family", {
+        missingAssets: standaloneTimesFonts.missingAssets,
+        fontsDir: FONTS_DIR,
+      });
+    }
     const certChunks: Buffer[] = [];
     standaloneCertDoc.on("data", (c: Buffer) => certChunks.push(c));
-    renderTemplate4CertificatePage(
-      standaloneCertDoc,
-      certInput,
-      qrBuffer,
-      hasRgmcetLogo,
-      hasCseLogo,
-      standaloneFonts
-    );
+    renderInstitutionalCertificatePage(standaloneCertDoc, standaloneTimesFonts, {
+      studentName: student.fullName || student.registrationNumber,
+      registrationNumber: student.registrationNumber,
+      year: student.year,
+      semester: record.semester,
+      subjectName: record.subjectName,
+      academicYear: record.academicYear,
+      isComplete,
+      ...logoOpts,
+    });
     const standaloneCertBuffer: Buffer = await new Promise((resolve, reject) => {
       standaloneCertDoc.on("end", () => resolve(Buffer.concat(certChunks)));
       standaloneCertDoc.on("error", reject);
       standaloneCertDoc.end();
     });
 
-    // Build full Laboratory Record PDF (all A4 Portrait):
-    // Page 1: Portrait Bonafide Certificate
-    // Page 2: Portrait Index of Laboratory Experiments
-    // Page 3+: Portrait Completed Programs, followed by Pending Experiments (if any)
+    // =========================================================================
+    // FULL PREMIUM INSTITUTIONAL LABORATORY RECORD PDF (A4 PORTRAIT, WHITE BG)
+    // - Page 1: Premium Institutional Laboratory Certificate (no watermark)
+    // - Page 2+: Automatic 6-Column Experiment Index + Automatic Average Marks
+    // - Remaining pages: Individual Experiment Records (Aim, Approach, Code, Output, Verified Status)
+    // =========================================================================
     const doc = new PDFDocument({ size: "A4", layout: "portrait", margin: 36, bufferPages: true });
-    const docFonts = registerCertificateFonts(doc, fontAvailability);
+    const fonts = await resolveAndRegisterTimesFonts(doc);
     const chunks: Buffer[] = [];
     doc.on("data", (c: Buffer) => chunks.push(c));
 
-    // PAGE 1 — PORTRAIT BONAFIDE CERTIFICATE
-    renderTemplate4CertificatePage(doc, certInput, qrBuffer, hasRgmcetLogo, hasCseLogo, docFonts);
-
-    // PAGE 2 — PORTRAIT INDEX OF LABORATORY EXPERIMENTS (completed first, pending at end)
-    doc.addPage({ size: "A4", layout: "portrait", margin: 45 });
-    const indexPageIndex = doc.bufferedPageRange().count - 1;
-    doc.font("Helvetica-Bold").fontSize(13).fillColor(THEME.forest).text("INDEX OF LABORATORY EXPERIMENTS", 45, 48, {
-      width: doc.page.width - 90,
-      align: "center",
+    // PAGE 1 — PREMIUM INSTITUTIONAL CERTIFICATE (NO WATERMARK)
+    renderInstitutionalCertificatePage(doc, fonts, {
+      studentName: student.fullName || student.registrationNumber,
+      registrationNumber: student.registrationNumber,
+      year: student.year,
+      semester: record.semester,
+      subjectName: record.subjectName,
+      academicYear: record.academicYear,
+      isComplete,
+      ...logoOpts,
     });
-    doc.moveDown(0.8);
 
-    const orderedExperiments = [
-      ...experiments.filter((e) => acceptedByCanonical.has(e.canonicalId)),
-      ...experiments.filter((e) => !acceptedByCanonical.has(e.canonicalId)),
-    ];
+    // Prepare experiment rows in official laboratory order (no duplicates)
+    const expRows = experiments.map((exp, i) => {
+      const accepted = acceptedByCanonical.get(exp.canonicalId) || null;
+      const latest = latestByCanonical.get(exp.canonicalId) || null;
+      const entry = entryByExpNo.get(exp.experimentNumber) || null;
+      const isApproved =
+        Boolean(accepted && accepted.facultyReviewStatus === "APPROVED") ||
+        Boolean(entry?.approvalStatus === "APPROVED");
+      const rawPublishedMarks =
+        accepted?.facultyAwardedMarks !== null && accepted?.facultyAwardedMarks !== undefined
+          ? Number(accepted.facultyAwardedMarks)
+          : null;
+      // Display ONLY faculty-published marks on APPROVED experiments (genuine 0 preserved!)
+      const publishedMarks = isApproved && rawPublishedMarks !== null && Number.isFinite(rawPublishedMarks)
+        ? rawPublishedMarks
+        : null;
+      const maxMarks = Number(exp.maxMarks || 20);
+      const dateStr = accepted ? formatIstDateDDMMYYYY(accepted.submittedAt) : "";
+      return {
+        sNo: i + 1,
+        exp,
+        accepted,
+        latest,
+        entry,
+        isApproved,
+        publishedMarks,
+        maxMarks,
+        dateStr,
+        statusLabel: isApproved ? "Approved" : "Not Approved",
+      };
+    });
 
-    const idxTableTop = doc.y;
-    doc.save();
-    doc.fillColor(THEME.forest).rect(45, idxTableTop, doc.page.width - 90, 20).fill();
-    doc.font("Helvetica-Bold").fontSize(8).fillColor(THEME.white);
-    doc.text("S.No", 49, idxTableTop + 6, { width: 26 });
-    doc.text("Exp", 77, idxTableTop + 6, { width: 26 });
-    doc.text("Experiment Title", 105, idxTableTop + 6, { width: 175 });
-    doc.text("Date", 282, idxTableTop + 6, { width: 75 });
-    doc.text("Status", 359, idxTableTop + 6, { width: 68 });
-    doc.text("Marks", 429, idxTableTop + 6, { width: 42 });
-    doc.text("Pg", 473, idxTableTop + 6, { width: 25 });
-    doc.text("Sign", 500, idxTableTop + 6, { width: 45 });
-    doc.restore();
+    const avgSummary = computeInstitutionalAverageMarks(
+      expRows.map((r) => ({
+        approved: r.isApproved,
+        publishedMarks: r.publishedMarks,
+        maxMarks: r.maxMarks,
+      })),
+      20
+    );
 
-    const indexRowPositions: Array<{ expId: string; pageIdx: number; y: number }> = [];
-    let idxY = idxTableTop + 22;
-    orderedExperiments.forEach((exp, i) => {
-      doc.font("Helvetica").fontSize(7.5);
-      const titleH = doc.heightOfString(exp.title, { width: 172 });
-      const rowH = Math.max(20, Math.ceil(titleH) + 6);
-      if (idxY + rowH > doc.page.height - 65) {
-        doc.addPage({ size: "A4", layout: "portrait", margin: 45 });
-        idxY = 50;
+    // PAGE 2+ — AUTOMATIC 6-COLUMN EXPERIMENT INDEX
+    // Exact columns: S.No. | Date of Experiment | Name of Experiment | Page No. | Marks | Status
+    const IDX_LEFT = 38;
+    const IDX_TOTAL_W = doc.page.width - IDX_LEFT * 2; // ~519 pt
+    const COL = {
+      sno: { x: IDX_LEFT, w: 36 },
+      date: { x: IDX_LEFT + 36, w: 72 },
+      name: { x: IDX_LEFT + 108, w: 215 },
+      page: { x: IDX_LEFT + 323, w: 50 },
+      marks: { x: IDX_LEFT + 373, w: 62 },
+      status: { x: IDX_LEFT + 435, w: IDX_TOTAL_W - 435 }, // 84 pt
+    };
+
+    const drawIndexTableHeader = (y: number) => {
+      doc.save();
+      doc.fillColor(INSTITUTIONAL_PALETTE.forest).rect(IDX_LEFT, y, IDX_TOTAL_W, 24).fill();
+      doc.strokeColor(INSTITUTIONAL_PALETTE.forest).lineWidth(0.7).rect(IDX_LEFT, y, IDX_TOTAL_W, 24).stroke();
+      doc.font(fonts.bold).fontSize(9.5).fillColor(INSTITUTIONAL_PALETTE.white);
+      doc.text("S.No.", COL.sno.x + 2, y + 7, { width: COL.sno.w - 4, align: "center" });
+      doc.text("Date of Experiment", COL.date.x + 2, y + 4, { width: COL.date.w - 4, align: "center" });
+      doc.text("Name of Experiment", COL.name.x + 6, y + 7, { width: COL.name.w - 12, align: "center" });
+      doc.text("Page No.", COL.page.x + 2, y + 7, { width: COL.page.w - 4, align: "center" });
+      doc.text("Marks", COL.marks.x + 2, y + 7, { width: COL.marks.w - 4, align: "center" });
+      doc.text("Status", COL.status.x + 2, y + 7, { width: COL.status.w - 4, align: "center" });
+      doc.restore();
+      return y + 24;
+    };
+
+    doc.addPage({ size: "A4", layout: "portrait", margin: 36 });
+    let afterIdxHdr = drawInstitutionalHeader(doc, fonts, { ...logoOpts, compact: true, yStart: 36 });
+    doc.font(fonts.bold).fontSize(14).fillColor(INSTITUTIONAL_PALETTE.forest).text(
+      "INDEX",
+      IDX_LEFT,
+      afterIdxHdr + 4,
+      { width: IDX_TOTAL_W, align: "center" }
+    );
+    doc.font(fonts.bold).fontSize(10.5).fillColor(INSTITUTIONAL_PALETTE.black).text(
+      record.subjectName,
+      IDX_LEFT,
+      doc.y + 2,
+      { width: IDX_TOTAL_W, align: "center" }
+    );
+
+    // Compact student info grid (no dashboard cards/progress bars)
+    const metaY = doc.y + 8;
+    doc.font(fonts.regular).fontSize(9.5).fillColor(INSTITUTIONAL_PALETTE.black);
+    doc.text(`Student Name: ${student.fullName || student.registrationNumber}`, IDX_LEFT, metaY, {
+      width: IDX_TOTAL_W * 0.58,
+    });
+    doc.text(`Registration No.: ${student.registrationNumber}`, IDX_LEFT + IDX_TOTAL_W * 0.58, metaY, {
+      width: IDX_TOTAL_W * 0.42,
+      align: "right",
+    });
+    doc.text(`Year & Semester: ${formatYearAndSemester(student.year, record.semester)}`, IDX_LEFT, metaY + 14, {
+      width: IDX_TOTAL_W * 0.58,
+    });
+    doc.text(`Academic Year: ${record.academicYear}`, IDX_LEFT + IDX_TOTAL_W * 0.58, metaY + 14, {
+      width: IDX_TOTAL_W * 0.42,
+      align: "right",
+    });
+
+    let idxY = drawIndexTableHeader(metaY + 34);
+    const indexRowPositions: Array<{ expId: string; pageIdx: number; y: number; rowH: number }> = [];
+
+    for (const row of expRows) {
+      doc.font(fonts.regular).fontSize(9.5);
+      const titleH = doc.heightOfString(row.exp.title, { width: COL.name.w - 12 });
+      const rowH = Math.max(24, Math.ceil(titleH) + 10);
+      if (idxY + rowH > doc.page.height - 92) {
+        doc.addPage({ size: "A4", layout: "portrait", margin: 36 });
+        afterIdxHdr = drawInstitutionalHeader(doc, fonts, { ...logoOpts, compact: true, yStart: 36 });
+        idxY = drawIndexTableHeader(afterIdxHdr + 8);
       }
-      const accepted = acceptedByCanonical.get(exp.canonicalId);
-      const entry = entryByExpNo.get(exp.experimentNumber);
-      const statusStr = accepted ? "COMPLETED" : latestByCanonical.has(exp.canonicalId) ? "PENDING" : "NOT ATTEMPTED";
-      const awarded = accepted ? (accepted.score > 0 ? Math.min(exp.maxMarks, accepted.score) : exp.maxMarks) : 0;
-      const dateStr = accepted ? accepted.submittedAt.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" }) : "—";
 
       doc.save();
-      if (i % 2 === 1) {
-        doc.fillColor(THEME.codeBg).rect(45, idxY - 2, doc.page.width - 90, rowH).fill();
-      }
-      doc.font("Helvetica").fontSize(7.5).fillColor(THEME.charcoal);
-      doc.text(String(i + 1), 49, idxY + 2, { width: 26 });
-      doc.text(`#${exp.experimentNumber}`, 77, idxY + 2, { width: 26 });
-      doc.text(exp.title, 105, idxY + 2, { width: 172 });
-      doc.text(dateStr, 282, idxY + 2, { width: 75 });
-      doc.fillColor(accepted ? THEME.greenText : THEME.amber).text(statusStr, 359, idxY + 2, { width: 68 });
-      doc.fillColor(THEME.charcoal).text(`${accepted ? awarded : "—"}/${exp.maxMarks}`, 429, idxY + 2, { width: 42 });
-      doc.text("—", 473, idxY + 2, { width: 25 });
-      doc.text(entry?.facultyRemarks ? "Reviewed" : "______", 500, idxY + 2, { width: 45 });
+      doc.strokeColor(INSTITUTIONAL_PALETTE.border).lineWidth(0.5);
+      doc.rect(COL.sno.x, idxY, COL.sno.w, rowH).stroke();
+      doc.rect(COL.date.x, idxY, COL.date.w, rowH).stroke();
+      doc.rect(COL.name.x, idxY, COL.name.w, rowH).stroke();
+      doc.rect(COL.page.x, idxY, COL.page.w, rowH).stroke();
+      doc.rect(COL.marks.x, idxY, COL.marks.w, rowH).stroke();
+      doc.rect(COL.status.x, idxY, COL.status.w, rowH).stroke();
+
+      const textY = idxY + 6;
+      doc.font(fonts.regular).fontSize(9.5).fillColor(INSTITUTIONAL_PALETTE.black);
+      doc.text(String(row.sNo), COL.sno.x + 2, textY, { width: COL.sno.w - 4, align: "center" });
+      doc.text(row.dateStr, COL.date.x + 2, textY, { width: COL.date.w - 4, align: "center" });
+      doc.text(row.exp.title, COL.name.x + 6, textY, { width: COL.name.w - 12, align: "left" });
+      // Page number populated in pass 2 once experiments are laid out
+      const marksText = row.publishedMarks !== null ? String(row.publishedMarks) : "";
+      doc.text(marksText, COL.marks.x + 2, textY, { width: COL.marks.w - 4, align: "center" });
+      doc.font(row.isApproved ? fonts.bold : fonts.regular).fillColor(
+        row.isApproved ? INSTITUTIONAL_PALETTE.forest : INSTITUTIONAL_PALETTE.black
+      );
+      doc.text(row.statusLabel, COL.status.x + 2, textY, { width: COL.status.w - 4, align: "center" });
       doc.restore();
 
       indexRowPositions.push({
-        expId: exp.canonicalId,
+        expId: row.exp.canonicalId,
         pageIdx: doc.bufferedPageRange().count - 1,
-        y: idxY + 2,
+        y: idxY,
+        rowH,
       });
       idxY += rowH;
-    });
-    void indexPageIndex;
+    }
+
+    // Automatic Average Marks row at bottom of final index page
+    const avgBoxH = 26;
+    if (idxY + avgBoxH > doc.page.height - 60) {
+      doc.addPage({ size: "A4", layout: "portrait", margin: 36 });
+      afterIdxHdr = drawInstitutionalHeader(doc, fonts, { ...logoOpts, compact: true, yStart: 36 });
+      idxY = afterIdxHdr + 12;
+    }
+    doc.save();
+    doc.fillColor(INSTITUTIONAL_PALETTE.headerBg).rect(IDX_LEFT, idxY, IDX_TOTAL_W, avgBoxH).fill();
+    doc.strokeColor(INSTITUTIONAL_PALETTE.forest).lineWidth(0.7).rect(IDX_LEFT, idxY, IDX_TOTAL_W, avgBoxH).stroke();
+    doc.font(fonts.bold).fontSize(10).fillColor(INSTITUTIONAL_PALETTE.forest);
+    doc.text(
+      avgSummary.eligibleCount > 0
+        ? `Average Marks (Approved Published): ${avgSummary.display}`
+        : "Average Marks (Approved Published): ",
+      IDX_LEFT + 10,
+      idxY + 7,
+      { width: IDX_TOTAL_W - 20, align: "right" }
+    );
+    doc.restore();
 
     // =========================================================================
-    // COMPLETED EXPERIMENT PAGES (PORTRAIT)
+    // PASS 1 — INDIVIDUAL EXPERIMENT RECORDS (NEW PAGE PER COMPLETED EXPERIMENT)
+    // EXACTLY 5 SECTIONS: AIM, APPROACH, CODE, OUTPUT, VERIFIED STATUS
     // =========================================================================
-    const completedExperiments = orderedExperiments.filter((e) => acceptedByCanonical.has(e.canonicalId));
-    const pendingExperiments = orderedExperiments.filter((e) => !acceptedByCanonical.has(e.canonicalId));
+    const completedRows = expRows.filter((r) => Boolean(r.accepted));
     const experimentStartPages = new Map<string, number>();
 
-    for (const exp of completedExperiments) {
-      const sub = acceptedByCanonical.get(exp.canonicalId);
-      const entry = entryByExpNo.get(exp.experimentNumber);
-      doc.addPage({ size: "A4", layout: "portrait", margin: 45 });
+    const EXP_LEFT = 40;
+    const EXP_W = doc.page.width - EXP_LEFT * 2;
+    const PAGE_BOTTOM_LIMIT = doc.page.height - 56;
+
+    const ensureSpace = (needed: number) => {
+      if (doc.y + needed > PAGE_BOTTOM_LIMIT) {
+        doc.addPage({ size: "A4", layout: "portrait", margin: 36 });
+        doc.y = drawInstitutionalHeader(doc, fonts, { ...logoOpts, compact: true, yStart: 36 }) + 6;
+        doc.x = EXP_LEFT;
+      }
+    };
+
+    const drawPreformattedBlock = (text: string, fontSize: number) => {
+      const lines = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+      doc.font(fonts.regular).fontSize(fontSize).fillColor(INSTITUTIONAL_PALETTE.black);
+      for (const line of lines) {
+        const printable = line.length > 0 ? line : " ";
+        const h = Math.max(fontSize + 3, doc.heightOfString(printable, { width: EXP_W - 12 }));
+        if (doc.y + h > PAGE_BOTTOM_LIMIT) {
+          doc.addPage({ size: "A4", layout: "portrait", margin: 36 });
+          doc.y = drawInstitutionalHeader(doc, fonts, { ...logoOpts, compact: true, yStart: 36 }) + 6;
+        }
+        doc.text(printable, EXP_LEFT + 6, doc.y, {
+          width: EXP_W - 12,
+          align: "left", // NEVER justify source code or terminal output!
+          lineGap: 1.5,
+        });
+      }
+    };
+
+    for (const row of completedRows) {
+      const sub = row.accepted;
+      const exp = row.exp;
+      const entry = row.entry;
+      doc.addPage({ size: "A4", layout: "portrait", margin: 36 });
       const startPageNo = doc.bufferedPageRange().count;
       experimentStartPages.set(exp.canonicalId, startPageNo);
 
-      doc.font("Helvetica-Bold").fontSize(12).fillColor(THEME.forest).text(
-        `Experiment ${exp.experimentNumber}: ${exp.title}`,
-        45,
-        46,
-        { width: doc.page.width - 90 }
-      );
-      const awarded = sub.score > 0 ? Math.min(exp.maxMarks, sub.score) : exp.maxMarks;
-      doc.font("Helvetica").fontSize(8.5).fillColor(THEME.muted).text(
-        `Language: ${sub.language}  |  Result: ACCEPTED  |  Awarded Marks: ${awarded}/${exp.maxMarks}  |  Date: ${formatIst(sub.submittedAt)}`,
-        45,
-        doc.y + 3,
-        { width: doc.page.width - 90 }
-      );
-      doc.moveDown(0.6);
-
-      const cleanAim = stripMarkdownToPlain(entry?.aim || exp.description || "Not Available");
-      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Aim & Problem Statement:");
-      doc.font("Helvetica").fontSize(8.8).fillColor(THEME.charcoal).text(cleanAim, {
-        width: doc.page.width - 90,
+      const afterExpHdr = drawInstitutionalHeader(doc, fonts, { ...logoOpts, compact: true, yStart: 36 });
+      doc.font(fonts.bold).fontSize(10).fillColor(INSTITUTIONAL_PALETTE.black);
+      doc.text(`Experiment No.: ${row.sNo}`, EXP_LEFT, afterExpHdr + 2, { width: EXP_W / 2, align: "left" });
+      doc.text(`Date of Experiment: ${row.dateStr || "—"}`, EXP_LEFT + EXP_W / 2, afterExpHdr + 2, {
+        width: EXP_W / 2,
+        align: "right",
       });
-      doc.moveDown(0.4);
+      doc.font(fonts.bold).fontSize(12.5).fillColor(INSTITUTIONAL_PALETTE.forest).text(
+        exp.title,
+        EXP_LEFT,
+        afterExpHdr + 20,
+        { width: EXP_W, align: "center" }
+      );
+      doc.y += 10;
 
-      const cleanAlgo = entry?.algorithm
+      // 1. AIM
+      ensureSpace(36);
+      doc.font(fonts.bold).fontSize(11).fillColor(INSTITUTIONAL_PALETTE.forest).text("AIM", EXP_LEFT, doc.y);
+      doc.y += 2;
+      const cleanAim = stripMarkdownToPlain(entry?.aim || exp.description || "Not Available");
+      doc.font(fonts.regular).fontSize(10.5).fillColor(INSTITUTIONAL_PALETTE.black).text(cleanAim, EXP_LEFT, doc.y, {
+        width: EXP_W,
+        align: "justify",
+        lineGap: 2.5,
+      });
+      doc.y += 10;
+
+      // 2. APPROACH (actual recorded approach only — never fabricated!)
+      const cleanApproach = entry?.algorithm
         ? stripMarkdownToPlain(entry.algorithm)
         : extractAlgorithmText(stripMarkdownToPlain(exp.description || ""));
-      if (cleanAlgo) {
-        doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Algorithm / Procedure:");
-        doc.font("Helvetica").fontSize(8.5).fillColor(THEME.charcoal).text(cleanAlgo, {
-          width: doc.page.width - 90,
-        });
-        doc.moveDown(0.5);
-      }
+      ensureSpace(36);
+      doc.font(fonts.bold).fontSize(11).fillColor(INSTITUTIONAL_PALETTE.forest).text("APPROACH", EXP_LEFT, doc.y);
+      doc.y += 2;
+      doc.font(fonts.regular).fontSize(10.5).fillColor(INSTITUTIONAL_PALETTE.black).text(
+        cleanApproach || "Not recorded.",
+        EXP_LEFT,
+        doc.y,
+        { width: EXP_W, align: "justify", lineGap: 2.5 }
+      );
+      doc.y += 10;
 
-      // Student's Actual Submitted Source Code
-      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Student Submitted Source Code:");
-      doc.moveDown(0.2);
-      doc.font("Courier").fontSize(7.8).fillColor(THEME.charcoal).text(sub.code || "// No source code recorded", {
-        width: doc.page.width - 90,
-      });
-      doc.font("Helvetica").moveDown(0.5);
+      // 3. CODE (student's actual accepted submitted code — never justified!)
+      ensureSpace(40);
+      doc.font(fonts.bold).fontSize(11).fillColor(INSTITUTIONAL_PALETTE.forest).text("CODE", EXP_LEFT, doc.y);
+      doc.y += 4;
+      drawPreformattedBlock(sub.code || "", 9.2);
+      doc.y += 10;
 
-      // Actual corresponding recorded input & output from this submission
-      const recordedInput = entry?.sampleInput || exp.sampleInput || "(No standard input required)";
-      const matchedOutput =
-        sub.testResults?.find((tr: any) => tr.output)?.output ||
+      // 4. OUTPUT (actual recorded output — never hidden test inputs or expected outputs!)
+      ensureSpace(40);
+      doc.font(fonts.bold).fontSize(11).fillColor(INSTITUTIONAL_PALETTE.forest).text("OUTPUT", EXP_LEFT, doc.y);
+      doc.y += 4;
+      const recordedOut =
+        sub.testResults?.find((tr: any) => typeof tr.output === "string" && tr.output.length > 0)?.output ||
         entry?.actualOutput ||
-        "All assigned test cases passed.";
-      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Recorded Input & Output:");
-      doc.font("Courier").fontSize(8).fillColor(THEME.charcoal).text(`Input:\n${recordedInput}\n\nOutput:\n${matchedOutput}`, {
-        width: doc.page.width - 90,
-      });
-      doc.font("Helvetica").moveDown(0.5);
+        "";
+      drawPreformattedBlock(recordedOut || "Recorded output unavailable.", 9.5);
+      doc.y += 14;
 
-      // Evaluation Summary & Faculty Remarks
-      doc.font("Helvetica-Bold").fontSize(9.5).fillColor(THEME.forest).text("Evaluation Summary & Faculty Remarks:");
-      doc.font("Helvetica").fontSize(8.5).fillColor(THEME.charcoal).text(
-        `Result: ACCEPTED (${sub.passedTestCases}/${sub.totalTestCases} test cases passed)  |  Execution Time: ${sub.executionTime ?? "N/A"} ms  |  Awarded Marks: ${awarded}/${exp.maxMarks}`
-      );
-      if (entry?.facultyRemarks) {
-        doc.text(`Faculty Remarks: ${entry.facultyRemarks}`);
-      }
-    }
-
-    // =========================================================================
-    // FINAL PAGES — PENDING EXPERIMENTS (PORTRAIT, only when < 100%)
-    // =========================================================================
-    if (pendingExperiments.length > 0) {
-      doc.addPage({ size: "A4", layout: "portrait", margin: 45 });
-      const pendingPageNo = doc.bufferedPageRange().count;
-
+      // 5. VERIFIED STATUS (kept together on the same page!)
+      ensureSpace(54);
+      const boxY = doc.y;
       doc.save();
-      doc.fillColor(THEME.amberBg).roundedRect(45, 46, doc.page.width - 90, 34, 4).fill();
-      doc.font("Helvetica-Bold").fontSize(10.5).fillColor(THEME.amber).text(
-        `PARTIALLY COMPLETED RECORD (${displayPct}%) — PENDING EXPERIMENTS`,
-        55,
-        57,
-        { width: doc.page.width - 110, align: "center" }
+      doc.strokeColor(INSTITUTIONAL_PALETTE.forest).lineWidth(0.8).rect(EXP_LEFT, boxY, EXP_W, 44).stroke();
+      doc.font(fonts.bold).fontSize(10.5).fillColor(
+        row.isApproved ? INSTITUTIONAL_PALETTE.forest : INSTITUTIONAL_PALETTE.black
       );
+      doc.text(
+        `Verified Status: ${row.isApproved ? "APPROVED" : "NOT APPROVED"}`,
+        EXP_LEFT + 10,
+        boxY + 8,
+        { width: EXP_W - 20 }
+      );
+      doc.font(fonts.regular).fontSize(9.5).fillColor(INSTITUTIONAL_PALETTE.muted);
+      const verifyNote = row.isApproved
+        ? `Verified by: ${facultyName}`
+        : sub.facultyReviewStatus === "REJECTED"
+        ? `Correction requested${sub.facultyReviewRemarks ? `: ${sub.facultyReviewRemarks}` : "."}`
+        : "Pending faculty verification.";
+      doc.text(verifyNote, EXP_LEFT + 10, boxY + 24, { width: EXP_W - 20 });
       doc.restore();
-
-      doc.y = 92;
-      pendingExperiments.forEach((exp, idx) => {
-        experimentStartPages.set(exp.canonicalId, pendingPageNo);
-        const latest = latestByCanonical.get(exp.canonicalId);
-        const statusStr = latest ? `PENDING (${latest.status})` : "NOT ATTEMPTED";
-        const reason = latest
-          ? `Last attempt ended with ${latest.status}; accepted submission required.`
-          : "No accepted submission recorded yet.";
-
-        doc.font("Helvetica-Bold").fontSize(9).fillColor(THEME.charcoal).text(
-          `${idx + 1}. [Exp #${exp.experimentNumber}] ${exp.title}`,
-          45,
-          doc.y
-        );
-        doc.font("Helvetica").fontSize(8.2).fillColor(THEME.muted).text(
-          `   Status: ${statusStr}  |  Max Marks: ${exp.maxMarks}  |  Reason: ${reason}`
-        );
-        doc.moveDown(0.35);
-      });
+      doc.y = boxY + 52;
     }
 
-    // Populate actual page numbers into the Index page(s)
+    // =========================================================================
+    // PASS 2 — POPULATE ACTUAL INDEX PAGE NUMBERS, WATERMARK & FOOTERS
+    // =========================================================================
     for (const row of indexRowPositions) {
       const pg = experimentStartPages.get(row.expId);
       if (pg) {
         doc.switchToPage(row.pageIdx);
         doc.save();
-        doc.fillColor(THEME.white).rect(472, row.y - 1, 26, 12).fill();
-        doc.font("Helvetica-Bold").fontSize(7.5).fillColor(THEME.forest).text(String(pg), 473, row.y, {
-          width: 25,
-        });
+        doc.font(fonts.bold).fontSize(9.5).fillColor(INSTITUTIONAL_PALETTE.forest).text(
+          String(pg),
+          COL.page.x + 2,
+          row.y + 6,
+          { width: COL.page.w - 4, align: "center" }
+        );
         doc.restore();
       }
     }
 
-    // Draw portrait header & footer ONLY on Page 2+ (skip Page 1 Template 4 Certificate completely!)
     const pageRange = doc.bufferedPageRange();
-    const recordRef = `RGMCET-${record.subjectCode}-${student.registrationNumber}`;
     for (let i = pageRange.start + 1; i < pageRange.start + pageRange.count; i++) {
       doc.switchToPage(i);
-      drawPageChrome(
-        doc,
-        student.registrationNumber,
-        record.subjectCode,
-        record.subjectName,
-        i - pageRange.start + 1,
-        pageRange.count,
-        recordRef
-      );
+      // Simple forest-green border, single diagonal reg-no watermark, consistent footer
+      drawSimplePageBorder(doc);
+      drawRegistrationWatermark(doc, student.registrationNumber, fonts);
+      drawInstitutionalFooter(doc, fonts, i - pageRange.start + 1, pageRange.count);
     }
 
     const pdfBuffer: Buffer = await new Promise((resolve, reject) => {
@@ -1271,7 +1386,12 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
     });
 
     const checksumSha256 = crypto.createHash("sha256").update(pdfBuffer).digest("hex");
-    const { recordFilename } = buildLabRecordFilenames(student.registrationNumber, student.fullName);
+    const { recordFilename } = buildLabRecordFilenames(
+      student.registrationNumber,
+      student.fullName,
+      record.subjectName
+    );
+    void LAB_RECORD_TEMPLATE_VERSION;
     const filePath = path.join(STORAGE_DIR, recordFilename);
     try {
       await ensureStorageDir();
@@ -1400,7 +1520,8 @@ export async function getAuthorizedLabRecordPdf(recordId: string, userId: string
 
   const { recordFilename: downloadName } = buildLabRecordFilenames(
     student?.registrationNumber || "STUDENT",
-    student?.fullName || "STUDENT"
+    student?.fullName || "STUDENT",
+    record.subjectName
   );
 
   // Ensure an active certificate snapshot exists for the current record revision
@@ -1410,7 +1531,13 @@ export async function getAuthorizedLabRecordPdf(recordId: string, userId: string
   });
 
   const filePath = record.storageKey ? path.join(STORAGE_DIR, record.storageKey) : null;
-  if (filePath && record.pdfStatus === "READY" && activeCert?.certificatePdfB64 && (await fileExists(filePath))) {
+  if (
+    filePath &&
+    record.storageKey === downloadName &&
+    record.pdfStatus === "READY" &&
+    activeCert?.certificatePdfB64 &&
+    (await fileExists(filePath))
+  ) {
     const buffer = await fs.readFile(filePath);
     return { buffer, downloadName, record };
   }
