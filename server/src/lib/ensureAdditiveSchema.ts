@@ -815,6 +815,14 @@ export async function ensureAdditiveSchema(): Promise<void> {
     )`,
     `CREATE INDEX IF NOT EXISTS "AcademicHoliday_startDate_endDate_idx" ON "AcademicHoliday"("startDate", "endDate")`,
     `CREATE INDEX IF NOT EXISTS "AcademicHoliday_isActive_scope_idx" ON "AcademicHoliday"("isActive", "scope")`,
+    // --- Faculty-Specific Week-Wise Lab Question Isolation ---
+    `ALTER TABLE "LabQuestion" ADD COLUMN IF NOT EXISTS "isPublished" BOOLEAN NOT NULL DEFAULT false`,
+    `ALTER TABLE "LabQuestion" ADD COLUMN IF NOT EXISTS "publishedAt" TIMESTAMP(3)`,
+    `ALTER TABLE "LabQuestion" ADD COLUMN IF NOT EXISTS "assignedByFacultyId" UUID`,
+    `ALTER TABLE "LabQuestion" ADD COLUMN IF NOT EXISTS "weekNumber" INTEGER`,
+    `ALTER TABLE "LabQuestion" ADD COLUMN IF NOT EXISTS "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP`,
+    `CREATE INDEX IF NOT EXISTS "LabQuestion_sched_pub_order_idx" ON "LabQuestion"("labScheduleId", "isPublished", "orderIndex")`,
+    `CREATE INDEX IF NOT EXISTS "LabQuestion_assignedByFacultyId_idx" ON "LabQuestion"("assignedByFacultyId")`,
   ];
 
   for (const sql of statements) {

@@ -937,7 +937,70 @@ async function _runGenerateLabRecordPdf(recordId: string): Promise<{ record: any
       select: { id: true },
     });
 
-    const experiments = await getAssignedExperimentsForSubject(record.subjectCode, record.subjectName);
+    // Strictly isolate PDF experiments to this student's assigned faculty + section session questions
+    // when session-scoped LabQuestion assignments exist; otherwise fall back to legacy subject list.
+    let experiments = await getAssignedExperimentsForSubject(record.subjectCode, record.subjectName);
+    if (alloc.faculty) {
+      const facProfile = await prisma.facultyProfile.findFirst({
+        where: {
+          OR: [
+            ...(alloc.faculty.email ? [{ user: { email: { equals: alloc.faculty.email, mode: "insensitive" as const } } }] : []),
+            ...(alloc.faculty.employeeId ? [{ employeeId: { equals: alloc.faculty.employeeId, mode: "insensitive" as const } }] : []),
+          ],
+        },
+        select: { id: true },
+      });
+      if (facProfile) {
+        const scopedRows = await prisma.labQuestion.findMany({
+          where: {
+            isPublished: true,
+            labSchedule: {
+              facultyId: facProfile.id,
+              subject: { code: { equals: record.subjectCode, mode: "insensitive" } },
+              ...(alloc.section ? { section: { code: { equals: alloc.section, mode: "insensitive" } } } : {}),
+              isSuperseded: false,
+            },
+          },
+          orderBy: [{ labSchedule: { scheduledStartAt: "asc" } }, { orderIndex: "asc" }],
+          include: {
+            question: {
+              include: {
+                testCases: {
+                  where: { isHidden: false },
+                  orderBy: { orderIndex: "asc" },
+                  take: 1,
+                },
+              },
+            },
+          },
+        });
+        if (scopedRows.length > 0) {
+          const seenQ = new Set<string>();
+          experiments = scopedRows
+            .filter((r) => {
+              if (seenQ.has(r.questionId)) return false;
+              seenQ.add(r.questionId);
+              return true;
+            })
+            .map((r, idx) => ({
+              canonicalId: `q:${r.questionId}`,
+              sourceType: "QUESTION" as const,
+              id: r.questionId,
+              experimentNumber: idx + 1,
+              title: r.question.title,
+              description: r.question.description,
+              inputFormat: r.question.inputFormat || null,
+              outputFormat: r.question.outputFormat || null,
+              constraints: r.question.constraints || null,
+              difficulty: r.question.difficulty || "MEDIUM",
+              maxMarks: r.marks > 0 ? r.marks : Number(r.question.maxMarks ?? r.question.marks ?? 20),
+              sampleInput: r.question.testCases[0]?.input ?? null,
+              sampleOutput: r.question.testCases[0]?.expectedOutput ?? null,
+              supportedLanguages: r.question.supportedLanguages,
+            }));
+        }
+      }
+    }
     const qIds = experiments.filter((e) => e.sourceType === "QUESTION").map((e) => e.id);
     const pIds = experiments.filter((e) => e.sourceType === "PROBLEM").map((e) => e.id);
     const subOr: any[] = [];

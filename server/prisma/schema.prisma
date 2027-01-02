@@ -2656,14 +2656,19 @@ model AcademicHoliday {
 }
 
 model LabQuestion {
-  id            String   @id @default(uuid()) @db.Uuid
-  labScheduleId String   @db.Uuid
-  questionSetId String?  @db.Uuid
-  questionId    String   @db.Uuid
-  orderIndex    Int      @default(0)
-  marks         Int      @default(0)
-  isRequired    Boolean  @default(true)
-  createdAt     DateTime @default(now())
+  id                  String    @id @default(uuid()) @db.Uuid
+  labScheduleId       String    @db.Uuid
+  questionSetId       String?   @db.Uuid
+  questionId          String    @db.Uuid
+  orderIndex          Int       @default(0)
+  marks               Int       @default(0)
+  isRequired          Boolean   @default(true)
+  isPublished         Boolean   @default(false)
+  publishedAt         DateTime?
+  assignedByFacultyId String?   @db.Uuid
+  weekNumber          Int?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @default(now()) @updatedAt
 
   labSchedule LabSchedule  @relation(fields: [labScheduleId], references: [id], onDelete: Cascade)
   questionSet QuestionSet? @relation(fields: [questionSetId], references: [id], onDelete: SetNull)
@@ -2671,6 +2676,8 @@ model LabQuestion {
 
   @@unique([labScheduleId, questionId])
   @@index([labScheduleId])
+  @@index([labScheduleId, isPublished, orderIndex])
+  @@index([assignedByFacultyId])
   @@index([orderIndex])
   @@index([questionSetId])
 }

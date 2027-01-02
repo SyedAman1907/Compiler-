@@ -25,6 +25,7 @@ import {
 import { api } from "@/services/api";
 import { useAuthStore } from "@/stores/authStore";
 import { toast } from "sonner";
+import { SessionLabQuestionsPanel } from "@/pages/faculty/SessionLabQuestionsPanel";
 
 function computeDefaultFeedbackOpen(endTime: string): string {
   if (!endTime || !endTime.includes(":")) return "";
@@ -91,7 +92,7 @@ export function AdminLiveLabs() {
   const [holidays, setHolidays] = useState<any[]>([]);
   const [options, setOptions] = useState<any>(null);
   const [optionsError, setOptionsError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"schedules" | "timeline" | "holidays" | "analytics">("schedules");
+  const [activeTab, setActiveTab] = useState<"schedules" | "questions" | "timeline" | "holidays" | "analytics">("schedules");
 
   const todayIst = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
   const defaultSemEnd = useMemo(() => {
@@ -442,6 +443,7 @@ export function AdminLiveLabs() {
         <div className="flex flex-wrap gap-1.5 border-b pb-2">
           {[
             { id: "schedules", label: "Scheduling & Sessions" },
+            { id: "questions", label: "Lab Questions" },
             { id: "timeline", label: "Week-Wise Timeline" },
             { id: "holidays", label: `Academic Holidays (${holidays.length})` },
             { id: "analytics", label: "Fair Performance" },
@@ -756,6 +758,11 @@ export function AdminLiveLabs() {
               </CardContent>
             </Card>
           </div>
+        )}
+
+        {/* TAB: FACULTY-SPECIFIC WEEK-WISE LAB QUESTIONS */}
+        {activeTab === "questions" && (
+          <SessionLabQuestionsPanel isHod={isHod} />
         )}
 
         {/* TAB 2: WEEK-WISE TIMELINE */}

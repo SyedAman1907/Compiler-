@@ -224,6 +224,86 @@ router.get("/hod/lab-holidays", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), li
 router.post("/hod/lab-holidays", authorize("ADMIN", "SUPER_ADMIN"), createAcademicHolidayHandler);
 router.delete("/hod/lab-holidays/:holidayId", authorize("ADMIN", "SUPER_ADMIN"), deleteAcademicHolidayHandler);
 
+// Faculty-Specific Week-Wise Laboratory Question Management
+router.get("/lab-questions/context", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), async (req: any, res, next) => {
+  try {
+    const { getLabQuestionsContext } = require("../services/labSessionQuestions.service");
+    res.json({ success: true, data: await getLabQuestionsContext({ id: req.user!.id, role: req.user!.role }) });
+  } catch (err) {
+    next(err);
+  }
+});
+router.get("/lab-questions/sessions/:scheduleId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), async (req: any, res, next) => {
+  try {
+    const { listSessionQuestions } = require("../services/labSessionQuestions.service");
+    res.json({ success: true, data: await listSessionQuestions(req.params.scheduleId, { id: req.user!.id, role: req.user!.role }) });
+  } catch (err) {
+    next(err);
+  }
+});
+router.post("/lab-questions/sessions/:scheduleId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), async (req: any, res, next) => {
+  try {
+    const { assignQuestionToSession } = require("../services/labSessionQuestions.service");
+    const data = await assignQuestionToSession(req.params.scheduleId, { id: req.user!.id, role: req.user!.role }, req.body || {});
+    res.status(201).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+router.post("/lab-questions/sessions/:scheduleId/reorder", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), async (req: any, res, next) => {
+  try {
+    const { reorderSessionQuestions } = require("../services/labSessionQuestions.service");
+    const data = await reorderSessionQuestions(req.params.scheduleId, { id: req.user!.id, role: req.user!.role }, req.body?.orderedIds || []);
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+router.post("/lab-questions/sessions/:sourceScheduleId/copy", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), async (req: any, res, next) => {
+  try {
+    const { copySessionQuestions } = require("../services/labSessionQuestions.service");
+    const data = await copySessionQuestions(req.params.sourceScheduleId, String(req.body?.targetScheduleId || ""), { id: req.user!.id, role: req.user!.role });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+router.patch("/lab-questions/:labQuestionId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), async (req: any, res, next) => {
+  try {
+    const { updateSessionQuestion } = require("../services/labSessionQuestions.service");
+    const data = await updateSessionQuestion(req.params.labQuestionId, { id: req.user!.id, role: req.user!.role }, req.body || {});
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+router.delete("/lab-questions/:labQuestionId", authorize("FACULTY", "ADMIN", "SUPER_ADMIN"), async (req: any, res, next) => {
+  try {
+    const { deleteSessionQuestion } = require("../services/labSessionQuestions.service");
+    const data = await deleteSessionQuestion(req.params.labQuestionId, { id: req.user!.id, role: req.user!.role });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+});
+router.get("/student/session-questions", authorize("STUDENT"), ensureOnboardingComplete, async (req: any, res, next) => {
+  try {
+    const { getStudentAllocatedSessionQuestions } = require("../services/labSessionQuestions.service");
+    const subjectCode = req.query.subjectCode ? String(req.query.subjectCode) : undefined;
+    res.json({ success: true, data: await getStudentAllocatedSessionQuestions(req.user!.id, subjectCode) });
+  } catch (err) {
+    next(err);
+  }
+});
+router.get("/hod/lab-questions/monitoring", authorize("ADMIN", "SUPER_ADMIN"), async (_req: any, res, next) => {
+  try {
+    const { getHodLabQuestionsMonitoring } = require("../services/labSessionQuestions.service");
+    res.json({ success: true, data: await getHodLabQuestionsMonitoring() });
+  } catch (err) {
+    next(err);
+  }
+});
+
 router.get("/student/pending-feedback", authorize("STUDENT"), getStudentPendingFeedbackHandler);
 router.post("/student/labs/:scheduleId/checkin", authorize("STUDENT"), studentLabCheckInHandler);
 router.post("/student/feedback", authorize("STUDENT"), submitStudentFeedbackHandler);
