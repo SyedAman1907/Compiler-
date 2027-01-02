@@ -90,6 +90,17 @@ import {
   exportInternalMarksHandler,
   hodDataIntegrityReportHandler,
   hodDataIntegrityRepairHandler,
+  studentActivityDayDetailsHandler,
+  authorizedActivityHeatmapHandler,
+  authorizedActivityDayDetailsHandler,
+  labCancellationReasonsHandler,
+  cancelLabSessionHandler,
+  rescheduleLabSessionHandler,
+  verifyLabDeliveryHandler,
+  hodLabMonitoringHandler,
+  listAcademicHolidaysHandler,
+  createAcademicHolidayHandler,
+  deleteAcademicHolidayHandler,
 } from "../controllers/portal.controller";
 
 const router = Router();
@@ -99,6 +110,7 @@ router.use(authenticate, requireAuth, ensureNotSuspended);
 // Student portal (enforce one-time onboarding server-side; profile/validation/logout remain allowed!)
 router.get("/student/dashboard", authorize("STUDENT"), ensureOnboardingComplete, studentDashboardHandler);
 router.get("/student/activity-heatmap", authorize("STUDENT"), ensureOnboardingComplete, studentActivityHeatmapHandler);
+router.get("/student/activity-heatmap/day", authorize("STUDENT"), ensureOnboardingComplete, studentActivityDayDetailsHandler);
 router.get("/student/ml-rote-question", authorize("STUDENT"), ensureOnboardingComplete, getMlRoteQuestionHandler);
 router.get("/student/lab-programs", authorize("STUDENT"), ensureOnboardingComplete, async (req: any, res, next) => {
   try {
@@ -203,6 +215,14 @@ router.post("/hod/lab-schedules/recurring", authorize("ADMIN", "SUPER_ADMIN", "F
 router.patch("/hod/lab-schedules/recurring/:recurrenceId", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), manageRecurringLabScheduleHandler);
 router.patch("/hod/lab-schedules/:scheduleId", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), editLabSessionHandler);
 router.patch("/hod/lab-schedules/:scheduleId/status", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), updateHodLabScheduleStatusHandler);
+router.get("/hod/lab-schedules/cancellation-reasons", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), labCancellationReasonsHandler);
+router.get("/hod/lab-schedules/monitoring", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), hodLabMonitoringHandler);
+router.post("/hod/lab-schedules/:scheduleId/cancel", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), cancelLabSessionHandler);
+router.post("/hod/lab-schedules/:scheduleId/reschedule", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), rescheduleLabSessionHandler);
+router.post("/hod/lab-schedules/:scheduleId/verify-delivery", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), verifyLabDeliveryHandler);
+router.get("/hod/lab-holidays", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), listAcademicHolidaysHandler);
+router.post("/hod/lab-holidays", authorize("ADMIN", "SUPER_ADMIN"), createAcademicHolidayHandler);
+router.delete("/hod/lab-holidays/:holidayId", authorize("ADMIN", "SUPER_ADMIN"), deleteAcademicHolidayHandler);
 
 router.get("/student/pending-feedback", authorize("STUDENT"), getStudentPendingFeedbackHandler);
 router.post("/student/labs/:scheduleId/checkin", authorize("STUDENT"), studentLabCheckInHandler);
@@ -432,6 +452,16 @@ router.get(
       next(err);
     }
   }
+);
+router.get(
+  "/students/:identifier/activity-heatmap",
+  authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"),
+  authorizedActivityHeatmapHandler
+);
+router.get(
+  "/students/:identifier/activity-heatmap/day",
+  authorize("STUDENT", "FACULTY", "ADMIN", "SUPER_ADMIN"),
+  authorizedActivityDayDetailsHandler
 );
 router.post(
   "/students/:identifier/leetcode-refresh",

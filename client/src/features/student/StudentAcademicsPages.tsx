@@ -97,46 +97,25 @@ export function StudentPerformancePage() {
     },
   });
 
-  const { data: activityData } = useQuery({
-    queryKey: ["student-activity-heatmap"],
-    queryFn: async () => {
-      const res = await api.get("/portal/student/activity-heatmap");
-      return res.data.data;
-    },
-  });
-
   if (isLoading) return <TableSkeleton rows={6} cols={4} />;
   if (isError) return <ErrorState onRetry={() => refetch()} />;
 
   const scores = data?.scores || [];
   const submissions = data?.submissions || [];
-  const heatmap = activityData || {
-    days: [],
-    totalSubmissions: 0,
-    totalAccepted: 0,
-    activeDays: 0,
-    currentStreak: 0,
-    longestStreak: 0,
-  };
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-bold tracking-tight">Academic Performance & Marks</h1>
         <p className="text-xs text-muted-foreground mt-0.5">
-          Official laboratory scores, activity heatmap, and recent coding submissions
+          Official laboratory scores, calendar activity tracker, and recent coding submissions
         </p>
       </div>
 
-      {/* Activity Heatmap Section */}
-      <ActivityHeatmap
-        data={heatmap.days || []}
-        totalSubmissions={heatmap.totalSubmissions || 0}
-        totalAccepted={heatmap.totalAccepted || 0}
-        activeDays={heatmap.activeDays || 0}
-        currentStreak={heatmap.currentStreak || 0}
-        longestStreak={heatmap.longestStreak || 0}
-      />
+      {/* Activity Calendar Section */}
+      <div className="rounded-lg border border-border bg-card p-4">
+        <ActivityHeatmap connected identifier="me" defaultView="year" />
+      </div>
 
       <div className="space-y-3">
         <h2 className="text-sm font-semibold">Laboratory Marks</h2>

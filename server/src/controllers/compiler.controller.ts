@@ -14,6 +14,11 @@ import { ApiError } from "@/middleware/error";
 import crypto from "crypto";
 import { getExecutionProvider } from "@/services/compiler/execution-router";
 import { e2bCompiler } from "@/services/compiler/e2b.provider";
+import {
+  classifyErrorCategory,
+  compareOutputs,
+  summarizeTestBreakdown,
+} from "@/services/compiler/outputComparator";
 import { assertAssessmentNotLocked } from "@/services/assessmentPolicy.service";
 import { enqueueSubmissionProcessing } from "@/services/submission.service";
 import { getSubmissionQueue } from "@/queues/connection";
@@ -266,6 +271,17 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
       return;
     }
 
+    // Look up configured evaluation method/tolerance so Run matches Submit identically
+    const evalMeta =
+      question.kind === "question"
+        ? await prisma.question.findUnique({
+            where: { id: question.id },
+            select: { evaluationMethod: true, evaluationTolerance: true },
+          })
+        : null;
+    const evaluationMethod = evalMeta?.evaluationMethod || "EXACT";
+    const evaluationTolerance = Number(evalMeta?.evaluationTolerance ?? 0.01);
+
     const testResults = [];
     let passedTestCases = 0;
     let totalExecTime = 0;
@@ -279,6 +295,7 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
         stdin: tc.input,
         timeoutMs: question.maxTimeLimit,
         memoryLimitMb: question.maxMemoryLimit,
+        evaluationMethod,
       });
       totalExecTime = Math.max(totalExecTime, outcome.executionTimeMs);
       if (outcome.status === SubmissionStatus.COMPILATION_ERROR) {
@@ -286,9 +303,14 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
         compileOutput = outcome.compileOutput || outcome.stderr;
         break;
       }
-      const actual = outcome.stdout.trim();
-      const expected = tc.expectedOutput.trim();
-      const passed = outcome.status === SubmissionStatus.ACCEPTED && actual === expected;
+      const passed =
+        outcome.status === SubmissionStatus.ACCEPTED &&
+        compareOutputs(
+          outcome.stdout,
+          tc.expectedOutput,
+          evaluationMethod,
+          evaluationTolerance
+        );
       if (passed) passedTestCases++;
       else if (overallStatus === SubmissionStatus.ACCEPTED) {
         overallStatus = outcome.status === SubmissionStatus.ACCEPTED ? SubmissionStatus.WRONG_ANSWER : outcome.status;
@@ -308,6 +330,8 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
       data: {
         provider: provider.name,
         status: overallStatus,
+        evaluationVerdict: overallStatus,
+        errorCategory: classifyErrorCategory(overallStatus),
         stdout: testResults.map((t, i) => `Case ${i + 1}: ${t.passed ? "PASSED" : t.status}\n${t.output}`).join("\n---\n"),
         totalTestCases: question.testCases.length,
         passedTestCases,
@@ -455,7 +479,11 @@ export async function getSubmission(req: Request, res: Response, next: NextFunct
       include: {
         testResults: {
           orderBy: { createdAt: "asc" },
-          include: { testCase: { select: { isHidden: true, marks: true } } },
+          include: {
+            testCase: {
+              select: { isHidden: true, isSample: true, marks: true, input: true, expectedOutput: true },
+            },
+          },
         },
         problem: { select: { id: true, title: true, slug: true, marks: true } },
         question: { select: { id: true, title: true, slug: true, marks: true, maxMarks: true } },
@@ -475,7 +503,11 @@ export async function getSubmission(req: Request, res: Response, next: NextFunct
       throw new ApiError("Not authorized to view this submission", 403);
     }
 
-    const isStudent = authReq.user?.role === "STUDENT";
+    const isStaff =
+      authReq.user?.role === "SUPER_ADMIN" ||
+      authReq.user?.role === "ADMIN" ||
+      authReq.user?.role === "FACULTY";
+    const breakdown = summarizeTestBreakdown(submission.testResults);
     const maxMarks = Number(
       submission.question?.maxMarks ?? submission.question?.marks ?? submission.problem?.marks ?? 100
     );
@@ -483,17 +515,34 @@ export async function getSubmission(req: Request, res: Response, next: NextFunct
       ...submission,
       obtainedMarks: Number(submission.obtainedMarks ?? submission.score ?? 0),
       maxMarks,
-      testResults: submission.testResults.map((tr) => ({
-        id: tr.id,
-        testCaseId: tr.testCaseId,
-        passed: tr.passed,
-        status: tr.status,
-        isHidden: Boolean(tr.testCase?.isHidden),
-        marks: Number(tr.testCase?.marks ?? 0),
-        executionTime: tr.executionTime,
-        output: isStudent && tr.testCase?.isHidden ? null : tr.output,
-        error: isStudent && tr.testCase?.isHidden ? null : tr.error,
-      })),
+      evaluationVerdict: submission.status,
+      errorCategory: classifyErrorCategory(submission.status),
+      publicPassed: breakdown.publicPassed,
+      publicTotal: breakdown.publicTotal,
+      hiddenPassed: breakdown.hiddenPassed,
+      hiddenTotal: breakdown.hiddenTotal,
+      testResults: submission.testResults.map((tr) => {
+        const hidden = Boolean(tr.testCase?.isHidden);
+        return {
+          id: tr.id,
+          testCaseId: tr.testCaseId,
+          passed: tr.passed,
+          status: tr.status,
+          isHidden: hidden,
+          isSample: Boolean(tr.testCase?.isSample),
+          marks: Number(tr.testCase?.marks ?? 0),
+          executionTime: tr.executionTime,
+          output: !isStaff && hidden ? null : tr.output,
+          error: !isStaff && hidden ? null : tr.error,
+          // Never expose hidden test inputs or expected outputs to students
+          ...(isStaff
+            ? {
+                input: tr.testCase?.input ?? null,
+                expectedOutput: tr.testCase?.expectedOutput ?? null,
+              }
+            : {}),
+        };
+      }),
     };
 
     res.json({ success: true, data: sanitized });

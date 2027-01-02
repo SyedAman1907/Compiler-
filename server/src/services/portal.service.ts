@@ -7,6 +7,10 @@ import { getStreak } from "./streak.service";
 import { formatFacultyName } from "../utils/formatters";
 import { cacheAside, invalidateCachePrefix } from "../lib/cache";
 import { getStudentStats, emptyStats } from "./studentStats.service";
+import {
+  getActivityHeatmap,
+  type ActivityHeatmapQuery,
+} from "./activityHeatmap.service";
 
 function loadExcelJS(): any {
   return require("exceljs");
@@ -74,134 +78,17 @@ export async function togglePracticeBookmark(userId: string, problemId: string) 
 }
 
 // =============================================================================
-// ACTIVITY HEATMAP (LeetCode-style contribution calendar)
+// ACTIVITY HEATMAP (delegated to activityHeatmap.service.ts)
 // =============================================================================
-// Asia/Kolkata is UTC+05:30 with no daylight saving, so day bucketing is done
-// with a fixed offset — independent of the server's or client's local timezone.
-const IST_OFFSET_MS = 330 * 60 * 1000;
-const HEATMAP_WINDOW_DAYS = 370;
-const MS_PER_DAY = 24 * 60 * 60 * 1000;
-
-/** YYYY-MM-DD of an instant as observed in Asia/Kolkata. */
-function istDayKey(ts: number): string {
-  const d = new Date(ts + IST_OFFSET_MS);
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(d.getUTCDate()).padStart(2, "0");
-  return `${d.getUTCFullYear()}-${mm}-${dd}`;
-}
-
-/** UTC-midnight timestamp (ms) of a YYYY-MM-DD calendar date. */
-function dayKeyToUtcMs(dayKey: string): number {
-  const [y, m, d] = dayKey.split("-").map(Number);
-  return Date.UTC(y, m - 1, d);
-}
-
-/**
- * Returns daily submission counts for the last 370 days (rolling window),
- * bucketed in Asia/Kolkata timezone, for the authenticated student only.
- *
- * Data comes exclusively from persisted `Submission` rows owned by `userId`
- * (the Run endpoint is a dry run and never persists a row).
- *
- * Payload: one entry per day `{ date, count, accepted, uniqueSolved }` plus
- * `activeDays`, `totalSubmissions`, `totalAccepted`, `currentStreak`,
- * `longestStreak`, `maxDailyCount` and the window boundaries.
- *
- * The `year` argument is kept for backward compatibility and intentionally
- * ignored — the heatmap is a rolling window, not a calendar year.
- */
-export async function getStudentActivityHeatmap(userId: string, _year?: number) {
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: { id: true },
-  });
-  if (!user) throw new ApiError("User not found", 404);
-
-  // Rolling window: today (IST) plus the preceding 369 days.
-  const todayKey = istDayKey(Date.now());
-  const todayMs = dayKeyToUtcMs(todayKey);
-  const startMs = todayMs - (HEATMAP_WINDOW_DAYS - 1) * MS_PER_DAY;
-
-  // Query bounds as UTC instants of IST day boundaries (IST 00:00:00 → 23:59:59.999).
-  const queryStart = new Date(startMs - IST_OFFSET_MS);
-  const queryEnd = new Date(todayMs + MS_PER_DAY - IST_OFFSET_MS - 1);
-
-  const submissions = await prisma.submission.findMany({
-    where: {
-      userId,
-      submittedAt: { gte: queryStart, lte: queryEnd },
-    },
-    select: { submittedAt: true, status: true, problemId: true },
-  });
-
-  // Bucket by IST day.
-  const perDay = new Map<string, { count: number; accepted: number; problems: Set<string> }>();
-  let totalAccepted = 0;
-  for (const sub of submissions) {
-    const key = istDayKey(sub.submittedAt.getTime());
-    let bucket = perDay.get(key);
-    if (!bucket) {
-      bucket = { count: 0, accepted: 0, problems: new Set<string>() };
-      perDay.set(key, bucket);
-    }
-    bucket.count += 1;
-    if (sub.status === "ACCEPTED") {
-      bucket.accepted += 1;
-      totalAccepted += 1;
-      if (sub.problemId) bucket.problems.add(sub.problemId);
-    }
-  }
-
-  // Dense day array covering the whole window (zero-filled where inactive).
-  const days: Array<{ date: string; count: number; accepted: number; uniqueSolved: number }> = [];
-  const activeDates = new Set<string>();
-  for (let ms = startMs; ms <= todayMs; ms += MS_PER_DAY) {
-    const date = istDayKey(ms);
-    const bucket = perDay.get(date);
-    if (bucket && bucket.count > 0) activeDates.add(date);
-    days.push({
-      date,
-      count: bucket?.count ?? 0,
-      accepted: bucket?.accepted ?? 0,
-      uniqueSolved: bucket?.problems.size ?? 0,
-    });
-  }
-
-  // Current streak: consecutive active days ending today (IST). If today is
-  // still quiet, the streak survives through yesterday.
-  let currentStreak = 0;
-  let cursor = activeDates.has(todayKey) ? todayMs : todayMs - MS_PER_DAY;
-  while (activeDates.has(istDayKey(cursor))) {
-    currentStreak += 1;
-    cursor -= MS_PER_DAY;
-  }
-
-  // Longest streak of consecutive active days inside the window.
-  let longestStreak = 0;
-  let run = 0;
-  for (const day of days) {
-    if (day.count > 0) {
-      run += 1;
-      if (run > longestStreak) longestStreak = run;
-    } else {
-      run = 0;
-    }
-  }
-
-  return {
-    year: Number(todayKey.slice(0, 4)), // kept for backward compatibility
-    timezone: "Asia/Kolkata",
-    startDate: days[0].date,
-    endDate: days[days.length - 1].date,
-    totalDays: days.length,
-    totalSubmissions: submissions.length,
-    totalAccepted,
-    activeDays: activeDates.size,
-    currentStreak,
-    longestStreak,
-    maxDailyCount: days.reduce((max, d) => Math.max(max, d.count), 0),
-    days,
-  };
+export async function getStudentActivityHeatmap(
+  userId: string,
+  yearOrQuery?: number | ActivityHeatmapQuery
+) {
+  const query: ActivityHeatmapQuery =
+    typeof yearOrQuery === "number"
+      ? { year: yearOrQuery, view: "year" }
+      : yearOrQuery || {};
+  return getActivityHeatmap(userId, query);
 }
 
 async function _getStudentDashboard(userId: string) {

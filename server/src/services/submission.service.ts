@@ -7,6 +7,11 @@ import { getExecutionProvider } from "./compiler/execution-router";
 import { autoCreateLabRecordEntry } from "./labRecordEntry.service";
 import { invalidateCachePrefix } from "../lib/cache";
 import { triggerPlacementRecalc } from "./placementSync.service";
+import {
+  classifyErrorCategory,
+  compareOutputs,
+  summarizeTestBreakdown,
+} from "./compiler/outputComparator";
 
 let io: any = null;
 export function setIo(socketIo: any) {
@@ -93,73 +98,9 @@ function toBattleSubmissionStatus(status: SubmissionStatus): BattleSubmissionSta
   }
 }
 
-function normalizeOutput(s: string | null | undefined): string {
-  return (s || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
-}
-
-function canonicalJson(val: any): string {
-  if (val === null || typeof val !== "object") return JSON.stringify(val);
-  if (Array.isArray(val)) return `[${val.map(canonicalJson).join(",")}]`;
-  const keys = Object.keys(val).sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(val[k])}`).join(",")}}`;
-}
-
-function compareOutputs(
-  actualRaw: string,
-  expectedRaw: string,
-  evaluationMethod = "EXACT",
-  tolerance = 0.01
-): boolean {
-  const mode = String(evaluationMethod || "EXACT").toUpperCase();
-  const actual = normalizeOutput(actualRaw);
-  const expected = normalizeOutput(expectedRaw);
-  if (actual === expected) return true;
-  if (mode === "EXACT" || mode === "STRICT" || mode === "PROMPT_AWARE") return false;
-
-  if (mode === "WHITESPACE_NORMALIZED") {
-    const normWs = (s: string) => s.replace(/\s+/g, " ").trim();
-    return normWs(actual) === normWs(expected);
-  }
-
-  if (mode === "UNORDERED") {
-    const sortLines = (s: string) =>
-      s
-        .split("\n")
-        .map((l) => l.replace(/\s+/g, " ").trim())
-        .filter(Boolean)
-        .sort()
-        .join("\n");
-    return sortLines(actual) === sortLines(expected);
-  }
-
-  if (mode === "STRUCTURED") {
-    try {
-      return canonicalJson(JSON.parse(actual)) === canonicalJson(JSON.parse(expected));
-    } catch {
-      return false;
-    }
-  }
-
-  // NUMERIC_TOLERANCE / ML_METRIC: compare numeric tokens with tolerance while requiring matching non-numeric structure
-  const numRe = /-?\d+(?:\.\d+)?(?:e[+-]?\d+)?/gi;
-  const actualNums = (actual.match(numRe) || []).map(Number);
-  const expectedNums = (expected.match(numRe) || []).map(Number);
-  if (expectedNums.length > 0 && actualNums.length === expectedNums.length) {
-    const allClose = expectedNums.every(
-      (expVal, idx) => Number.isFinite(actualNums[idx]) && Math.abs(actualNums[idx] - expVal) <= tolerance
-    );
-    if (allClose) {
-      const actualNonNum = actual.replace(numRe, "#").replace(/\s+/g, " ").trim();
-      const expectedNonNum = expected.replace(numRe, "#").replace(/\s+/g, " ").trim();
-      if (actualNonNum === expectedNonNum) return true;
-    }
-  }
-  return false;
-}
-
 /**
  * Run code (dry run, no persistence).
- * Uses the configured execution provider (Railway Sandbox primary, Piston optional).
+ * Uses the configured execution provider (E2B primary).
  */
 export async function runCode(input: RunCodeInput) {
   const problem = await prisma.problem.findUnique({
@@ -660,6 +601,9 @@ export async function processSubmissionAsync(
       }
     }
 
+    // Invalidate student activity heatmap cache for EVERY genuine submission (not SYSTEM_ERROR)
+    await invalidateCachePrefix(`student:${userId}:heatmap:`).catch(() => {});
+
     // Emit socket event
     if (io) {
       io.to(`submission:${submissionId}`).emit("submission:result", {
@@ -675,6 +619,14 @@ export async function processSubmissionAsync(
         executionTime: Math.round(maxTime),
         memoryUsed: maxMemory,
         provider: provider.name,
+      });
+      // Real-time activity calendar sync for the authenticated student
+      io.to(`user:${userId}`).emit("activity:updated", {
+        userId,
+        submissionId,
+        problemId,
+        status: finalStatus,
+        timestamp: new Date().toISOString(),
       });
       if (contestId && !battle) {
         io.to(`contest:${contestId}`).emit("leaderboard:update", { contestId, userId });
@@ -721,7 +673,14 @@ export async function getSubmission(submissionId: string, userId: string, userRo
   const submission = await prisma.submission.findUnique({
     where: { id: submissionId },
     include: {
-      testResults: { orderBy: { createdAt: "asc" } },
+      testResults: {
+        orderBy: { createdAt: "asc" },
+        include: {
+          testCase: {
+            select: { isHidden: true, isSample: true, marks: true, input: true, expectedOutput: true },
+          },
+        },
+      },
       problem: { select: { id: true, title: true, slug: true } },
       labAllocation: {
         include: {
@@ -733,25 +692,59 @@ export async function getSubmission(submissionId: string, userId: string, userRo
   });
   if (!submission) throw new ApiError("Submission not found", 404);
 
+  const isStaff =
+    userRole === "ADMIN" || userRole === "SUPER_ADMIN" || userRole === "FACULTY";
+  const breakdown = summarizeTestBreakdown(submission.testResults);
+  const sanitized = {
+    ...submission,
+    evaluationVerdict: submission.status,
+    errorCategory: classifyErrorCategory(submission.status),
+    publicPassed: breakdown.publicPassed,
+    publicTotal: breakdown.publicTotal,
+    hiddenPassed: breakdown.hiddenPassed,
+    hiddenTotal: breakdown.hiddenTotal,
+    testResults: submission.testResults.map((tr) => {
+      const hidden = Boolean(tr.testCase?.isHidden);
+      return {
+        id: tr.id,
+        testCaseId: tr.testCaseId,
+        passed: tr.passed,
+        status: tr.status,
+        isHidden: hidden,
+        isSample: Boolean(tr.testCase?.isSample),
+        marks: Number(tr.testCase?.marks ?? 0),
+        executionTime: tr.executionTime,
+        output: !isStaff && hidden ? null : tr.output,
+        error: !isStaff && hidden ? null : tr.error,
+        // Detailed test case diagnostics ONLY for authorized faculty/admin
+        ...(isStaff
+          ? {
+              input: tr.testCase?.input ?? null,
+              expectedOutput: tr.testCase?.expectedOutput ?? null,
+            }
+          : {}),
+      };
+    }),
+  };
+
   // Student: own submission only
   if (submission.userId === userId && userRole === "STUDENT") {
-    return submission;
+    return sanitized;
   }
 
   // Admin / HOD / Super Admin: full access
   if (userRole === "ADMIN" || userRole === "SUPER_ADMIN") {
-    return submission;
+    return sanitized;
   }
 
   // Faculty: only the assigned faculty for this submission's laboratory allocation
   if (userRole === "FACULTY") {
     const facultyId = submission.labAllocation?.facultyId;
     if (facultyId && facultyId === userId) {
-      return submission;
+      return sanitized;
     }
-    // Fallback: faculty may be linked via facultyAllocationId
     if (submission.facultyAllocationId === userId) {
-      return submission;
+      return sanitized;
     }
     throw new ApiError("Not authorized to view this submission", 403);
   }

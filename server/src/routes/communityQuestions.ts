@@ -59,7 +59,12 @@ router.post("/:id/validate", async (req: AuthRequest, res: Response, next: NextF
     });
     if (!q) throw new ApiError("Question not found", 404);
     const upperRole = String(req.user!.role).toUpperCase();
-    if (upperRole !== "ADMIN" && upperRole !== "SUPER_ADMIN" && q.createdBy !== req.user!.id) {
+    if (
+      upperRole !== "ADMIN" &&
+      upperRole !== "SUPER_ADMIN" &&
+      upperRole !== "FACULTY" &&
+      q.createdBy !== req.user!.id
+    ) {
       throw new ApiError("Unauthorized", 403);
     }
     const data = await validateQuestionReferenceSolution(req.params.id);
@@ -79,10 +84,10 @@ router.post("/:id/submit", async (req: AuthRequest, res: Response, next: NextFun
   }
 });
 
-// HOD Question Bank overview & analytics
+// Faculty & HOD Question Bank overview & analytics (no mandatory HOD bottleneck)
 router.get(
   "/hod/overview",
-  authorize("ADMIN", "SUPER_ADMIN"),
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const data = await getHodQuestionBankOverview({
@@ -98,10 +103,10 @@ router.get(
   }
 );
 
-// HOD single-question inspection (includes private reference solution & hidden test cases)
+// Faculty & HOD single-question inspection (includes private reference solution & hidden test cases)
 router.get(
   "/hod/:id",
-  authorize("ADMIN", "SUPER_ADMIN"),
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
       const q = await prisma.question.findUnique({
@@ -116,12 +121,23 @@ router.get(
   }
 );
 
-// HOD review action (APPROVE | REQUEST_CHANGES | REJECT | ARCHIVE)
+// Faculty & HOD review action (APPROVE | REQUEST_CHANGES | REJECT | ARCHIVE)
+// Prefers independent review: faculty cannot self-approve their own contribution.
 router.post(
   "/hod/:id/review",
-  authorize("ADMIN", "SUPER_ADMIN"),
+  authorize("FACULTY", "ADMIN", "SUPER_ADMIN"),
   async (req: AuthRequest, res: Response, next: NextFunction) => {
     try {
+      const upperRole = String(req.user!.role).toUpperCase();
+      if (upperRole === "FACULTY") {
+        const q = await prisma.question.findUnique({
+          where: { id: req.params.id },
+          select: { createdBy: true },
+        });
+        if (q?.createdBy === req.user!.id && String(req.body?.action || "").toUpperCase() === "APPROVE") {
+          throw new ApiError("Independent faculty review is required — you cannot approve your own contribution", 403);
+        }
+      }
       const data = await reviewCommunityQuestion(req.user!.id, req.params.id, req.body || {});
       res.json({ success: true, data });
     } catch (err) {

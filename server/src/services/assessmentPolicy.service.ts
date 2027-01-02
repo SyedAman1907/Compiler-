@@ -120,7 +120,7 @@ function normalizeViolationType(raw?: string): { dbType: DbViolationType; label:
 
 function getDefaultMaxViolations(): number {
   const v = Number(env.MAX_ASSESSMENT_VIOLATIONS);
-  return Number.isFinite(v) && v >= 1 && v <= 10 ? v : 5;
+  return Number.isFinite(v) && v >= 1 && v <= 10 ? v : 3;
 }
 
 async function getAssessmentThresholds() {

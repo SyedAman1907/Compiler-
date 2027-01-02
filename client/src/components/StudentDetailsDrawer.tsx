@@ -21,6 +21,7 @@ import { getSocket } from "@/services/socket";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "@/components/ui/sonner";
+import { ActivityHeatmap } from "@/components/ActivityHeatmap";
 
 interface StudentDetailsDrawerProps {
   identifier: string | null;
@@ -652,6 +653,19 @@ export function StudentDetailsDrawer({
                       </table>
                     </div>
                   </div>
+
+                  {/* Reusable Calendar Activity Tracker (permission-checked server-side) */}
+                  {isStaff && data.registrationNumber && (
+                    <div className="rounded-xl border border-[#2D493B]/15 bg-white dark:bg-zinc-950 p-4">
+                      <ActivityHeatmap
+                        connected
+                        identifier={data.registrationNumber}
+                        isStaffView
+                        compact
+                        defaultView="quarter"
+                      />
+                    </div>
+                  )}
                 </div>
               )}
 

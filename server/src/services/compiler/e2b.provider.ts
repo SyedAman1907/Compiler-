@@ -9,6 +9,7 @@ import type {
   ExecutionRequest,
   ProviderHealth,
 } from "./provider";
+import { normalizeStdin } from "./outputComparator";
 
 const SUPPORTED_LANGUAGES = ["c", "c++", "java", "python", "javascript"];
 
@@ -311,9 +312,12 @@ export class E2bCompilerProvider implements CodeExecutionProvider {
         await sandbox.files.write("/home/user/__rgmcse_eval.py", wrapper);
         cmd = "python3 -u __rgmcse_eval.py";
       }
-      if (req.stdin) {
-        await sandbox.files.write("/home/user/__stdin.txt", req.stdin);
+      const cleanStdin = normalizeStdin(req.stdin);
+      if (cleanStdin.length > 0) {
+        await sandbox.files.write("/home/user/__stdin.txt", cleanStdin);
         cmd = `${cmd} < /home/user/__stdin.txt`;
+      } else {
+        cmd = `${cmd} < /dev/null`;
       }
       const runRes = await runCommandSafe(sandbox, cmd, {
         cwd: "/home/user",

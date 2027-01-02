@@ -2218,6 +2218,8 @@ enum LabSessionStatus {
   FEEDBACK_OPEN
   COMPLETED
   CANCELLED
+  RESCHEDULED
+  MISSED
   SUSPENDED
 }
 
@@ -2542,6 +2544,25 @@ model LabSchedule {
   isActive    Boolean          @default(false)
   isCompleted Boolean          @default(false)
 
+  // Cancellation & Rescheduling metadata (never permanently deleted)
+  cancellationReason   String?
+  cancellationRemarks  String?   @db.Text
+  cancelledById        String?   @db.Uuid
+  cancelledAt          DateTime?
+  cancellationScope    String? // SINGLE | FUTURE | SERIES | HOLIDAY
+  rescheduledFromId    String?   @db.Uuid
+  rescheduledToId      String?   @db.Uuid
+  rescheduleReason     String?   @db.Text
+  isSuperseded         Boolean   @default(false)
+  holidayId            String?   @db.Uuid
+  occurrenceKey        String?   @unique
+
+  // Delivery verification (distinguishes auto-closure from verified delivery)
+  deliveryVerified     Boolean   @default(false)
+  deliveryVerifiedById String?   @db.Uuid
+  deliveryVerifiedAt   DateTime?
+  autoClosedAt         DateTime?
+
   // Timestamps
   startedAt DateTime?
   endedAt   DateTime?
@@ -2593,6 +2614,10 @@ model RecurringLabSchedule {
   semesterEndDate   DateTime
   holidayDates      String[] @default([])
   attendancePolicy  String   @default("CHECKIN_AND_CONFIRM")
+  autoGenerate      Boolean  @default(true)
+  autoStart         Boolean  @default(true)
+  autoClose         Boolean  @default(true)
+  excludeHolidays   Boolean  @default(true)
   isPaused          Boolean  @default(false)
   isEnded           Boolean  @default(false)
   createdById       String?  @db.Uuid
@@ -2610,6 +2635,24 @@ model RecurringLabSchedule {
   @@index([sectionId])
   @@index([subjectId])
   @@index([isPaused, isEnded])
+}
+
+model AcademicHoliday {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  holidayType String   @default("PUBLIC_HOLIDAY") // PUBLIC_HOLIDAY | COLLEGE_HOLIDAY | EXAMINATION | DEPARTMENT_EVENT | ACADEMIC_BREAK
+  startDate   DateTime
+  endDate     DateTime
+  scope       String   @default("DEPARTMENT") // DEPARTMENT | YEAR
+  targetYear  Int? // 1..4 when scope == YEAR
+  description String?  @db.Text
+  isActive    Boolean  @default(true)
+  createdById String?  @db.Uuid
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([startDate, endDate])
+  @@index([isActive, scope])
 }
 
 model LabQuestion {

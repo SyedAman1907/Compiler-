@@ -4,6 +4,12 @@ import type { Server as IOServer } from "socket.io";
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { logger } from "../lib/logger";
+import {
+  acquireSchedulerLock,
+  buildOccurrenceKey,
+  computeFairSessionMetrics,
+  releaseSchedulerLock,
+} from "./labLifecycle.service";
 
 let ioRef: IOServer | null = null;
 let schedulerInterval: NodeJS.Timeout | null = null;
@@ -590,7 +596,16 @@ async function finalizeAbsencesForSchedule(scheduleId: string) {
       labParticipants: { select: { studentId: true } },
     },
   });
-  if (!schedule || schedule.attendancePolicy === "MANUAL") return;
+  if (
+    !schedule ||
+    schedule.attendancePolicy === "MANUAL" ||
+    schedule.status === LabSessionStatus.CANCELLED ||
+    schedule.status === LabSessionStatus.RESCHEDULED ||
+    schedule.status === LabSessionStatus.MISSED ||
+    schedule.isSuperseded
+  ) {
+    return;
+  }
 
   const formId = schedule.feedbackForms[0]?.id;
   const submittedStudentIds = formId
@@ -649,10 +664,13 @@ export const labScheduler = {
   },
 
   async tick() {
+    const lockToken = await acquireSchedulerLock("lab:scheduler:lock", 45);
+    if (!lockToken) return; // another instance owns this tick
     try {
       const now = new Date();
       const activeSchedules = await prisma.labSchedule.findMany({
         where: {
+          isSuperseded: false,
           status: {
             in: [
               LabSessionStatus.SCHEDULED,
@@ -662,18 +680,58 @@ export const labScheduler = {
             ],
           },
         },
+        include: {
+          recurrence: { select: { autoStart: true, autoClose: true } },
+          _count: {
+            select: {
+              submissions: true,
+              attendance: true,
+            },
+          },
+        },
       });
 
       for (const s of activeSchedules) {
+        // Double-check safety: never touch cancelled/rescheduled/superseded occurrences
+        if (
+          s.status === LabSessionStatus.CANCELLED ||
+          s.status === LabSessionStatus.RESCHEDULED ||
+          s.isSuperseded
+        ) {
+          continue;
+        }
+        const autoStart = s.recurrence ? s.recurrence.autoStart !== false : true;
+        const autoClose = s.recurrence ? s.recurrence.autoClose !== false : true;
         const opensAt = s.feedbackOpensAt || new Date(s.scheduledEndAt.getTime() - 5 * 60 * 1000);
         const closesAt = s.feedbackClosesAt || new Date(s.scheduledEndAt.getTime() + 15 * 60 * 1000);
 
-        if (now >= closesAt && s.status !== LabSessionStatus.COMPLETED) {
+        if (now >= closesAt && autoClose) {
+          // Distinguish automatic closure from actual laboratory delivery!
+          const [checkedInCount, feedbackCount] = await Promise.all([
+            prisma.labParticipant.count({ where: { labScheduleId: s.id, checkInAt: { not: null } } }),
+            prisma.feedbackResponse.count({ where: { labScheduleId: s.id } }),
+          ]);
+          const hasActivity =
+            s.deliveryVerified ||
+            s._count.submissions > 0 ||
+            s._count.attendance > 0 ||
+            checkedInCount > 0 ||
+            feedbackCount > 0;
+
+          const nextStatus = hasActivity ? LabSessionStatus.COMPLETED : LabSessionStatus.MISSED;
           await prisma.labSchedule.update({
             where: { id: s.id },
-            data: { status: LabSessionStatus.COMPLETED, isActive: false, isCompleted: true, endedAt: now },
+            data: {
+              status: nextStatus,
+              isActive: false,
+              isCompleted: hasActivity,
+              endedAt: now,
+              autoClosedAt: now,
+            },
           });
-          await finalizeAbsencesForSchedule(s.id);
+          if (hasActivity) {
+            await finalizeAbsencesForSchedule(s.id);
+          }
         } else if (
           now >= opensAt &&
           now < closesAt &&
@@ -685,6 +743,7 @@ export const labScheduler = {
           });
           await notifyEligibleStudentsFeedbackOpen(s.id);
         } else if (
+          autoStart &&
           now >= s.scheduledStartAt &&
           now < opensAt &&
           s.status === LabSessionStatus.SCHEDULED
@@ -699,6 +758,8 @@ export const labScheduler = {
       logger.error("[LabScheduler] Tick error", {
         error: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      await releaseSchedulerLock("lab:scheduler:lock", lockToken);
     }
   },
 };
@@ -970,12 +1031,19 @@ function summarizeFeedbackSchedules(
   const rows: any[] = [];
 
   for (const s of schedules) {
-    const eligible = s.labParticipants.length;
-    totalEligible += eligible;
-    const pres = s.attendance.filter((a) => a.status === AttendanceStatus.PRESENT).length;
-    const abs = s.attendance.filter((a) => a.status === AttendanceStatus.ABSENT).length;
-    presentCount += pres;
-    absentCount += abs;
+    // Protect faculty & students: exclude cancelled and superseded rescheduled sessions from metrics!
+    const isExcluded =
+      String((s as any).status || "").toUpperCase() === "CANCELLED" ||
+      String((s as any).status || "").toUpperCase() === "RESCHEDULED" ||
+      Boolean((s as any).isSuperseded);
+    if (!isExcluded) {
+      const eligible = s.labParticipants.length;
+      totalEligible += eligible;
+      const pres = s.attendance.filter((a) => a.status === AttendanceStatus.PRESENT).length;
+      const abs = s.attendance.filter((a) => a.status === AttendanceStatus.ABSENT).length;
+      presentCount += pres;
+      absentCount += abs;
+    }
 
     const responses = s.feedbackForms.flatMap((f) => f.responses);
     feedbackSubmitted += responses.length;
@@ -1023,6 +1091,7 @@ function summarizeFeedbackSchedules(
     }
   }
 
+  const fairMetrics = computeFairSessionMetrics(schedules as any);
   return {
     summary: {
       totalSchedules: schedules.length,
@@ -1037,6 +1106,13 @@ function summarizeFeedbackSchedules(
       avgLabRating: ratingCount > 0 ? Number((sumLab / ratingCount).toFixed(2)) : 0,
       taskCompletionPct: feedbackSubmitted > 0 ? Math.round((completedTasks / feedbackSubmitted) * 100) : 0,
       difficultyDistribution,
+      eligibleSessions: fairMetrics.eligibleSessions,
+      completedSessions: fairMetrics.completedSessions,
+      missedSessions: fairMetrics.missedSessions,
+      cancelledSessions: fairMetrics.cancelledSessions,
+      rescheduledSessions: fairMetrics.rescheduledSessions,
+      completionRatePct: fairMetrics.completionRatePct,
+      completionRateLabel: fairMetrics.completionRateLabel,
     },
     technicalIssues,
     responses: rows,
@@ -1335,6 +1411,10 @@ export async function createRecurringLabSchedule(
     semesterEndDate: string;
     holidayDates?: string[];
     attendancePolicy?: string;
+    autoGenerate?: boolean;
+    autoStart?: boolean;
+    autoClose?: boolean;
+    excludeHolidays?: boolean;
   }
 ) {
   if (!payload.title?.trim()) throw new ApiError("Laboratory title is required", 400);
@@ -1352,7 +1432,23 @@ export async function createRecurringLabSchedule(
   }
   if (!resolvedFacultyId) throw new ApiError("Assigned faculty is required", 400);
 
+  const autoGenerate = payload.autoGenerate !== false;
+  const autoStart = payload.autoStart !== false;
+  const autoClose = payload.autoClose !== false;
+  const excludeHolidays = payload.excludeHolidays !== false;
+
   const holidaySet = new Set((payload.holidayDates || []).map((d) => d.trim()).filter(Boolean));
+  const [activeHolidays, semRow] = await Promise.all([
+    excludeHolidays
+      ? prisma.academicHoliday.findMany({
+          where: { isActive: true, startDate: { lte: endDt }, endDate: { gte: startDt } },
+        })
+      : Promise.resolve([]),
+    prisma.semester.findUnique({ where: { id: payload.semesterId }, select: { name: true } }),
+  ]);
+  const semYearMatch = semRow?.name?.match(/^([1-4])-[12]\b/);
+  const semYear = semYearMatch ? Number(semYearMatch[1]) : null;
+
   const recurrence = await prisma.recurringLabSchedule.create({
     data: {
       title: payload.title.trim(),
@@ -1371,12 +1467,21 @@ export async function createRecurringLabSchedule(
       semesterEndDate: endDt,
       holidayDates: Array.from(holidaySet),
       attendancePolicy: payload.attendancePolicy || "CHECKIN_AND_CONFIRM",
+      autoGenerate,
+      autoStart,
+      autoClose,
+      excludeHolidays,
       createdById: actorUserId,
     },
   });
 
+  if (!autoGenerate) {
+    return { recurrence, generatedCount: 0, skippedHolidayCount: 0, sessions: [] };
+  }
+
   const eligibleStudents = await resolveEligibleStudentProfiles(payload.sectionId, payload.groupName, payload.subjectId);
   const createdSessions: any[] = [];
+  let skippedHolidayCount = 0;
   const cursor = new Date(startDt);
   const weekdayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   while (
@@ -1390,88 +1495,138 @@ export async function createRecurringLabSchedule(
   let weekNumber = 1;
   while (cursor <= endDt && weekNumber <= 30) {
     const dateStr = cursor.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-    if (!holidaySet.has(dateStr)) {
-      const times = resolveScheduleTimestamps({
-        labDate: dateStr,
-        startTime: payload.startTime,
-        endTime: payload.endTime,
-      });
-      const conflicts = await checkLabScheduleConflicts({
-        facultyId: resolvedFacultyId,
-        sectionId: payload.sectionId,
-        groupName: payload.groupName,
-        start: times.start,
-        end: times.end,
-      });
-      if (conflicts.length > 0 && createdSessions.length === 0) {
-        await prisma.recurringLabSchedule.delete({ where: { id: recurrence.id } });
-        throw new ApiError(`Schedule conflict detected with "${conflicts[0].title}" on ${dateStr}`, 409);
-      }
-      if (conflicts.length === 0) {
-        const now = new Date();
-        let initialStatus: LabSessionStatus = LabSessionStatus.SCHEDULED;
-        if (now >= times.feedbackClosesAt) initialStatus = LabSessionStatus.COMPLETED;
-        else if (now >= times.feedbackOpensAt) initialStatus = LabSessionStatus.FEEDBACK_OPEN;
-        else if (now >= times.start) initialStatus = LabSessionStatus.ONGOING;
+    const times = resolveScheduleTimestamps({
+      labDate: dateStr,
+      startTime: payload.startTime,
+      endTime: payload.endTime,
+    });
+    const matchedHoliday = excludeHolidays
+      ? activeHolidays.find((h) => {
+          if (h.scope === "YEAR" && h.targetYear && semYear && h.targetYear !== semYear) return false;
+          return times.start >= h.startDate && times.start <= h.endDate;
+        })
+      : null;
 
-        try {
-          const session = await prisma.labSchedule.create({
-            data: {
-              recurrenceId: recurrence.id,
-              weekNumber,
-              title: `${payload.title.trim()} — Week ${weekNumber}`,
-              description: payload.description?.trim() || null,
-              subjectId: payload.subjectId,
-              sectionId: payload.sectionId,
-              facultyId: resolvedFacultyId,
-              academicYearId: payload.academicYearId,
-              semesterId: payload.semesterId,
-              scheduledStartAt: times.start,
-              scheduledEndAt: times.end,
-              feedbackOpensAt: times.feedbackOpensAt,
-              feedbackClosesAt: times.feedbackClosesAt,
-              durationMinutes: times.durationMinutes,
-              timezone: "Asia/Kolkata",
-              groupName: payload.groupName?.trim() || null,
-              attendancePolicy: payload.attendancePolicy || "CHECKIN_AND_CONFIRM",
-              feedbackRequired: true,
-              status: initialStatus,
-              isActive: initialStatus === LabSessionStatus.ONGOING || initialStatus === LabSessionStatus.FEEDBACK_OPEN,
-              isCompleted: initialStatus === LabSessionStatus.COMPLETED,
-            },
-          });
-          await prisma.feedbackForm.create({
-            data: {
+    if (holidaySet.has(dateStr) || matchedHoliday) {
+      // Persist skipped holiday occurrence so Week numbering stays intact (Week 3 stays Week 3!)
+      const occurrenceKey = buildOccurrenceKey(recurrence.id, weekNumber, dateStr);
+      await prisma.labSchedule
+        .create({
+          data: {
+            recurrenceId: recurrence.id,
+            weekNumber,
+            occurrenceKey,
+            title: `${payload.title.trim()} — Week ${weekNumber}`,
+            description: payload.description?.trim() || null,
+            subjectId: payload.subjectId,
+            sectionId: payload.sectionId,
+            facultyId: resolvedFacultyId,
+            academicYearId: payload.academicYearId,
+            semesterId: payload.semesterId,
+            scheduledStartAt: times.start,
+            scheduledEndAt: times.end,
+            feedbackOpensAt: times.feedbackOpensAt,
+            feedbackClosesAt: times.feedbackClosesAt,
+            durationMinutes: times.durationMinutes,
+            timezone: "Asia/Kolkata",
+            groupName: payload.groupName?.trim() || null,
+            attendancePolicy: payload.attendancePolicy || "CHECKIN_AND_CONFIRM",
+            feedbackRequired: false,
+            status: LabSessionStatus.CANCELLED,
+            isActive: false,
+            isCompleted: false,
+            cancellationReason: matchedHoliday ? "Public Holiday" : "College Holiday",
+            cancellationRemarks: matchedHoliday?.title || "Excluded holiday exception",
+            cancelledById: actorUserId,
+            cancelledAt: new Date(),
+            cancellationScope: "HOLIDAY",
+            holidayId: matchedHoliday?.id || null,
+          },
+        })
+        .catch(() => undefined);
+      skippedHolidayCount += 1;
+      weekNumber += 1;
+      cursor.setUTCDate(cursor.getUTCDate() + 7);
+      continue;
+    }
+
+    const conflicts = await checkLabScheduleConflicts({
+      facultyId: resolvedFacultyId,
+      sectionId: payload.sectionId,
+      groupName: payload.groupName,
+      start: times.start,
+      end: times.end,
+    });
+    if (conflicts.length > 0 && createdSessions.length === 0) {
+      await prisma.recurringLabSchedule.delete({ where: { id: recurrence.id } });
+      throw new ApiError(`Schedule conflict detected with "${conflicts[0].title}" on ${dateStr}`, 409);
+    }
+    if (conflicts.length === 0) {
+      const now = new Date();
+      let initialStatus: LabSessionStatus = LabSessionStatus.SCHEDULED;
+      if (now >= times.feedbackClosesAt) initialStatus = LabSessionStatus.MISSED;
+      else if (now >= times.feedbackOpensAt) initialStatus = LabSessionStatus.FEEDBACK_OPEN;
+      else if (now >= times.start) initialStatus = LabSessionStatus.ONGOING;
+
+      try {
+        const occurrenceKey = buildOccurrenceKey(recurrence.id, weekNumber, dateStr);
+        const session = await prisma.labSchedule.create({
+          data: {
+            recurrenceId: recurrence.id,
+            weekNumber,
+            occurrenceKey,
+            title: `${payload.title.trim()} — Week ${weekNumber}`,
+            description: payload.description?.trim() || null,
+            subjectId: payload.subjectId,
+            sectionId: payload.sectionId,
+            facultyId: resolvedFacultyId,
+            academicYearId: payload.academicYearId,
+            semesterId: payload.semesterId,
+            scheduledStartAt: times.start,
+            scheduledEndAt: times.end,
+            feedbackOpensAt: times.feedbackOpensAt,
+            feedbackClosesAt: times.feedbackClosesAt,
+            durationMinutes: times.durationMinutes,
+            timezone: "Asia/Kolkata",
+            groupName: payload.groupName?.trim() || null,
+            attendancePolicy: payload.attendancePolicy || "CHECKIN_AND_CONFIRM",
+            feedbackRequired: true,
+            status: initialStatus,
+            isActive: initialStatus === LabSessionStatus.ONGOING || initialStatus === LabSessionStatus.FEEDBACK_OPEN,
+            isCompleted: false,
+          },
+        });
+        await prisma.feedbackForm.create({
+          data: {
+            labScheduleId: session.id,
+            title: `${session.title} — Laboratory Feedback`,
+            description: "Automatic end-of-lab student feedback.",
+            isMandatory: true,
+            isAnonymous: false,
+            isActive: true,
+          },
+        });
+        if (eligibleStudents.length > 0) {
+          await prisma.labParticipant.createMany({
+            data: eligibleStudents.map((s) => ({
               labScheduleId: session.id,
-              title: `${session.title} — Laboratory Feedback`,
-              description: "Automatic end-of-lab student feedback.",
-              isMandatory: true,
-              isAnonymous: false,
-              isActive: true,
-            },
+              studentId: s.id,
+              registrationNumber: s.registrationNumber || s.id.slice(0, 12),
+              status: initialStatus,
+            })),
+            skipDuplicates: true,
           });
-          if (eligibleStudents.length > 0) {
-            await prisma.labParticipant.createMany({
-              data: eligibleStudents.map((s) => ({
-                labScheduleId: session.id,
-                studentId: s.id,
-                registrationNumber: s.registrationNumber || s.id.slice(0, 12),
-                status: initialStatus,
-              })),
-              skipDuplicates: true,
-            });
-          }
-          createdSessions.push(session);
-        } catch {
-          // Idempotent skip on unique (recurrenceId, weekNumber)
         }
+        createdSessions.push(session);
+      } catch {
+        // Idempotent skip on unique (recurrenceId, weekNumber) / occurrenceKey
       }
     }
     weekNumber += 1;
     cursor.setUTCDate(cursor.getUTCDate() + 7);
   }
 
-  return { recurrence, generatedCount: createdSessions.length, sessions: createdSessions };
+  return { recurrence, generatedCount: createdSessions.length, skippedHolidayCount, sessions: createdSessions };
 }
 
 export async function listRecurringLabSchedules(actor?: { id: string; role: string }) {

@@ -1901,23 +1901,44 @@ export function CompilerWorkspacePage() {
                         ) : (
                           <>
                             <div>
-                              <span className="font-semibold">Status: </span>
+                              <span className="font-semibold">Verdict: </span>
                               <span
                                 style={{
                                   color:
                                     execResult.status === "ACCEPTED" ? palette.success : palette.error,
                                 }}
                               >
-                                {mapExecStateLabel(execResult.status)}
+                                {mapExecStateLabel(execResult.evaluationVerdict || execResult.status)}
                               </span>
+                              {execResult.errorCategory && execResult.errorCategory !== execResult.status && (
+                                <span className="ml-1 text-[10px] opacity-80">({execResult.errorCategory})</span>
+                              )}
                             </div>
+                            {(execResult.publicTotal != null || execResult.hiddenTotal != null) && (
+                              <>
+                                <div>
+                                  <span className="font-semibold">Public: </span>
+                                  {execResult.publicPassed ?? 0} / {execResult.publicTotal ?? 0}
+                                </div>
+                                <div>
+                                  <span className="font-semibold">Hidden: </span>
+                                  {execResult.hiddenPassed ?? 0} / {execResult.hiddenTotal ?? 0}
+                                </div>
+                              </>
+                            )}
                             <div>
-                              <span className="font-semibold">Passed: </span>
+                              <span className="font-semibold">Total Passed: </span>
                               {execResult.passedTestCases ?? 0} / {execResult.totalTestCases ?? 0}
                               {" • "}
                               <span className="font-semibold">Failed: </span>
                               {Math.max(0, (execResult.totalTestCases ?? 0) - (execResult.passedTestCases ?? 0))}
                             </div>
+                            {execResult.executionTime != null && (
+                              <div>
+                                <span className="font-semibold">Duration: </span>
+                                {Math.round(Number(execResult.executionTime))} ms
+                              </div>
+                            )}
                             <div>
                               <span className="font-semibold">Marks: </span>
                               {execResult.obtainedMarks ?? execResult.score ?? 0} /{" "}

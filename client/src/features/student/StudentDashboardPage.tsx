@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
@@ -22,21 +23,14 @@ import { Button } from "@/components/ui/button";
 import { ActivityHeatmap } from "@/components/ActivityHeatmap";
 
 export function StudentDashboardPage() {
+  const [liveStreak, setLiveStreak] = useState<number>(0);
+
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["student-dashboard"],
     queryFn: async () => {
       const res = await api.get("/portal/student/dashboard");
       return res.data.data;
     },
-  });
-
-  const { data: activityData } = useQuery({
-    queryKey: ["student-activity-heatmap"],
-    queryFn: async () => {
-      const res = await api.get("/portal/student/activity-heatmap");
-      return res.data.data;
-    },
-    enabled: Boolean(data), // only fetch after dashboard loads
   });
 
   if (isLoading) return <DashboardSkeleton />;
@@ -51,14 +45,6 @@ export function StudentDashboardPage() {
   }
 
   const { student, laboratories, stats, todaySessions, upcomingSessions, notifications } = data;
-  const heatmap = activityData || {
-    days: [],
-    totalSubmissions: 0,
-    totalAccepted: 0,
-    activeDays: 0,
-    currentStreak: 0,
-    longestStreak: 0,
-  };
 
   return (
     <div className="space-y-6">
@@ -97,7 +83,7 @@ export function StudentDashboardPage() {
               </Button>
               <span className="inline-flex items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-amber-200">
                 <span className="animate-streak-flame inline-block">🔥</span>
-                {heatmap.currentStreak || 0}d streak
+                {liveStreak}d streak
               </span>
             </div>
           </div>
@@ -192,12 +178,10 @@ export function StudentDashboardPage() {
       {/* Activity Heatmap */}
       <div className="lg:col-span-1 rounded-md border border-border bg-card p-4">
         <ActivityHeatmap
-          data={heatmap.days || []}
-          totalSubmissions={heatmap.totalSubmissions || 0}
-          totalAccepted={heatmap.totalAccepted || 0}
-          activeDays={heatmap.activeDays || 0}
-          currentStreak={heatmap.currentStreak || 0}
-          longestStreak={heatmap.longestStreak || 0}
+          connected
+          identifier="me"
+          defaultView="year"
+          onStreakChange={setLiveStreak}
         />
       </div>
 

@@ -100,6 +100,31 @@ import {
   updateLeetCodeScoringConfig,
 } from "../services/leetcodeSync.service";
 import { ensureMlRoteLearningQuestion, getMlRoteQuestionId } from "../services/mlRoteQuestion.service";
+import {
+  getActivityDayDetails,
+  getActivityHeatmap,
+  resolveAuthorizedActivityUserId,
+  type ActivityScope,
+  type ActivityView,
+} from "../services/activityHeatmap.service";
+
+function parseActivityHeatmapQuery(query: Record<string, any>) {
+  const viewRaw = String(query.view || "year").toLowerCase();
+  const view: ActivityView =
+    viewRaw === "month" || viewRaw === "quarter" || viewRaw === "year" ? viewRaw : "year";
+  const scopeRaw = String(query.scope || "ALL").toUpperCase();
+  const scope: ActivityScope =
+    scopeRaw === "LAB" ||
+    scopeRaw === "PRACTICE" ||
+    scopeRaw === "BATTLE" ||
+    scopeRaw === "CONTEST"
+      ? scopeRaw
+      : "ALL";
+  const year = query.year ? Number(query.year) : undefined;
+  const month = query.month ? Number(query.month) : undefined;
+  const subjectCode = query.subjectCode ? String(query.subjectCode) : undefined;
+  return { view, scope, year, month, subjectCode };
+}
 
 export async function studentDashboardHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
@@ -112,9 +137,155 @@ export async function studentDashboardHandler(req: AuthRequest, res: Response, n
 
 export async function studentActivityHeatmapHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const userId = req.user!.id;
-    const year = req.query.year ? Number(req.query.year) : new Date().getFullYear();
-    const data = await getStudentActivityHeatmap(userId, year);
+    const data = await getStudentActivityHeatmap(req.user!.id, parseActivityHeatmapQuery(req.query));
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function studentActivityDayDetailsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const date = String(req.query.date || "");
+    const { scope, subjectCode } = parseActivityHeatmapQuery(req.query);
+    const data = await getActivityDayDetails(req.user!.id, date, { scope, subjectCode });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function authorizedActivityHeatmapHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const targetUserId = await resolveAuthorizedActivityUserId(
+      String(req.params.identifier || ""),
+      req.user!.id,
+      req.user!.role
+    );
+    const data = await getActivityHeatmap(targetUserId, parseActivityHeatmapQuery(req.query));
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function authorizedActivityDayDetailsHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const targetUserId = await resolveAuthorizedActivityUserId(
+      String(req.params.identifier || ""),
+      req.user!.id,
+      req.user!.role
+    );
+    const date = String(req.query.date || "");
+    const { scope, subjectCode } = parseActivityHeatmapQuery(req.query);
+    const data = await getActivityDayDetails(targetUserId, date, { scope, subjectCode });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+// =============================================================================
+// LAB CANCELLATION, RESCHEDULING, HOLIDAYS & FAIR MONITORING
+// =============================================================================
+import {
+  CANCELLATION_REASONS,
+  cancelLabSession,
+  createAcademicHoliday,
+  deleteAcademicHoliday,
+  getHodLabMonitoring,
+  listAcademicHolidays,
+  rescheduleLabSession,
+  verifyLabDelivery,
+} from "../services/labLifecycle.service";
+
+export async function labCancellationReasonsHandler(_req: AuthRequest, res: Response) {
+  res.json({ success: true, data: CANCELLATION_REASONS });
+}
+
+export async function cancelLabSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await cancelLabSession(
+      req.params.scheduleId,
+      req.user!.id,
+      req.user!.role,
+      req.body || {}
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function rescheduleLabSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await rescheduleLabSession(
+      req.params.scheduleId,
+      req.user!.id,
+      req.user!.role,
+      req.body || {}
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function verifyLabDeliveryHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const conducted = req.body?.conducted !== false;
+    const data = await verifyLabDelivery(
+      req.params.scheduleId,
+      req.user!.id,
+      req.user!.role,
+      conducted,
+      req.body?.remarks
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function hodLabMonitoringHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await getHodLabMonitoring({
+      academicYearId: req.query.academicYearId ? String(req.query.academicYearId) : undefined,
+      semesterId: req.query.semesterId ? String(req.query.semesterId) : undefined,
+      year: req.query.year ? Number(req.query.year) : undefined,
+      subjectId: req.query.subjectId ? String(req.query.subjectId) : undefined,
+      facultyId: req.query.facultyId ? String(req.query.facultyId) : undefined,
+      sectionId: req.query.sectionId ? String(req.query.sectionId) : undefined,
+      groupName: req.query.groupName ? String(req.query.groupName) : undefined,
+      weekNumber: req.query.weekNumber ? Number(req.query.weekNumber) : undefined,
+    });
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function listAcademicHolidaysHandler(_req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await listAcademicHolidays();
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function createAcademicHolidayHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await createAcademicHoliday(req.user!.id, req.body || {});
+    res.status(201).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function deleteAcademicHolidayHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await deleteAcademicHoliday(req.params.holidayId, req.user!.id);
     res.json({ success: true, data });
   } catch (err) {
     next(err);

@@ -525,9 +525,6 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
               <th className="px-2.5 py-2 font-semibold">Year</th>
               <th className="px-2.5 py-2 font-semibold">Sec</th>
               <th className="px-2.5 py-2 font-semibold">Grp</th>
-              <th className="px-2.5 py-2 font-semibold text-right">LC Easy</th>
-              <th className="px-2.5 py-2 font-semibold text-right">LC Med</th>
-              <th className="px-2.5 py-2 font-semibold text-right">LC Hard</th>
               <th className="px-2.5 py-2 font-semibold text-right">LC Total</th>
               <th className="px-2.5 py-2 font-semibold text-right">Contest Pts</th>
               <th className="px-2.5 py-2 font-semibold text-right">Contests</th>
@@ -540,16 +537,16 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
           </thead>
           <tbody className="divide-y divide-border">
             {isLoading ? (
-              <tr><td colSpan={isStaff ? 18 : 17} className="p-6 text-center text-muted-foreground">Loading leaderboard...</td></tr>
+              <tr><td colSpan={isStaff ? 15 : 14} className="p-6 text-center text-muted-foreground">Loading leaderboard...</td></tr>
             ) : isError ? (
               <tr>
-                <td colSpan={isStaff ? 18 : 17} className="p-6 text-center text-destructive space-y-2">
+                <td colSpan={isStaff ? 15 : 14} className="p-6 text-center text-destructive space-y-2">
                   <div>Failed to load leaderboard data. Please try again.</div>
                   <Button size="sm" variant="outline" onClick={() => void refetch()}>Retry</Button>
                 </td>
               </tr>
             ) : rows.length === 0 ? (
-              <tr><td colSpan={isStaff ? 18 : 17} className="p-6 text-center text-muted-foreground">No matching students.</td></tr>
+              <tr><td colSpan={isStaff ? 15 : 14} className="p-6 text-center text-muted-foreground">No matching students.</td></tr>
             ) : (
               rows.map((r, idx) => (
                 <tr key={r.registrationNumber} className="hover:bg-muted/20">
@@ -581,9 +578,6 @@ export function UnifiedLeaderboardPage({ defaultTab = "overall" }: { defaultTab?
                   <td className="px-2.5 py-2 font-mono">{r.year || 3}</td>
                   <td className="px-2.5 py-2">{r.section}</td>
                   <td className="px-2.5 py-2">{r.group}</td>
-                  <td className="px-2.5 py-2 text-right font-mono">{r.leetcodeEasy}</td>
-                  <td className="px-2.5 py-2 text-right font-mono">{r.leetcodeMedium}</td>
-                  <td className="px-2.5 py-2 text-right font-mono">{r.leetcodeHard}</td>
                   <td className="px-2.5 py-2 text-right font-mono font-semibold">{r.leetcodeTotal}</td>
                   <td className="px-2.5 py-2 text-right font-mono">{r.contestPoints}</td>
                   <td className="px-2.5 py-2 text-right font-mono">{r.contestsParticipated}</td>
