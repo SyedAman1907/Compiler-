@@ -950,6 +950,26 @@ export function AdminLiveLabs() {
                 )}
               </CardContent>
             </Card>
+
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Cancellation Reason Distribution</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {Object.keys(monitoring?.summary?.reasonDistribution || {}).length === 0 ? (
+                  <p className="py-4 text-xs text-muted-foreground">No cancelled sessions recorded.</p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
+                    {Object.entries(monitoring.summary.reasonDistribution).map(([reason, count]) => (
+                      <div key={reason} className="flex items-center justify-between rounded-md border bg-muted/20 px-3 py-2">
+                        <span className="font-medium truncate pr-2">{reason}</span>
+                        <Badge variant="warning">{String(count)}</Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           </div>
         )}
       </div>
