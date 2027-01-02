@@ -4,6 +4,7 @@ import { AttendanceStatus, LabSessionStatus, Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { logger } from "../lib/logger";
+import { emitLabSessionUpdated } from "./labSessionAccess.service";
 
 let lockRedisClient: Redis | null = null;
 let lockRedisChecked = false;
@@ -420,6 +421,7 @@ export async function cancelLabSession(
     type: "WARNING",
     link: "/student/labs",
   }).catch(() => undefined);
+  await emitLabSessionUpdated(session.id, "CANCELLED").catch(() => undefined);
 
   return {
     cancelledCount: targetIds.length,
@@ -602,6 +604,8 @@ export async function rescheduleLabSession(
     type: "INFO",
     link: "/student/labs",
   }).catch(() => undefined);
+  await emitLabSessionUpdated(existing.id, "RESCHEDULED").catch(() => undefined);
+  await emitLabSessionUpdated(replacement.id, "CREATED").catch(() => undefined);
 
   return { originalId: existing.id, replacement };
 }

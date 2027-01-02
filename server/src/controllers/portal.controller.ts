@@ -935,10 +935,13 @@ export async function editLabSessionHandler(req: AuthRequest, res: Response, nex
 
 export async function listHodLabSchedulesHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const data = await listHodLabSchedules({
-      status: req.query.status as string | undefined,
-      sectionId: req.query.sectionId as string | undefined,
-    });
+    const data = await listHodLabSchedules(
+      {
+        status: req.query.status as string | undefined,
+        sectionId: req.query.sectionId as string | undefined,
+      },
+      req.user ? { id: req.user.id, role: req.user.role } : undefined
+    );
     res.json({ success: true, data });
   } catch (err) {
     next(err);
@@ -947,7 +950,7 @@ export async function listHodLabSchedulesHandler(req: AuthRequest, res: Response
 
 export async function createHodLabScheduleHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const data = await createHodLabSchedule(req.user!.id, req.body || {});
+    const data = await createHodLabSchedule(req.user!.id, req.body || {}, req.user!.role);
     res.status(201).json({ success: true, data });
   } catch (err) {
     next(err);
@@ -956,7 +959,68 @@ export async function createHodLabScheduleHandler(req: AuthRequest, res: Respons
 
 export async function updateHodLabScheduleStatusHandler(req: AuthRequest, res: Response, next: NextFunction) {
   try {
-    const data = await updateLabScheduleStatus(req.params.scheduleId, req.user!.id, req.body?.status);
+    const data = await updateLabScheduleStatus(
+      req.params.scheduleId,
+      req.user!.id,
+      req.body?.status,
+      req.user!.role
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function startLabSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await updateLabScheduleStatus(
+      req.params.scheduleId,
+      req.user!.id,
+      "ACTIVE" as any,
+      req.user!.role
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function pauseLabSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await updateLabScheduleStatus(
+      req.params.scheduleId,
+      req.user!.id,
+      "PAUSED" as any,
+      req.user!.role
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function resumeLabSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await updateLabScheduleStatus(
+      req.params.scheduleId,
+      req.user!.id,
+      "ACTIVE" as any,
+      req.user!.role
+    );
+    res.json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function endLabSessionHandler(req: AuthRequest, res: Response, next: NextFunction) {
+  try {
+    const data = await updateLabScheduleStatus(
+      req.params.scheduleId,
+      req.user!.id,
+      "ENDED" as any,
+      req.user!.role
+    );
     res.json({ success: true, data });
   } catch (err) {
     next(err);

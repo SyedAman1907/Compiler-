@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { api } from "@/services/api";
 import { useAuthStore } from "@/stores/authStore";
+import { getSocket } from "@/services/socket";
 import { toast } from "sonner";
 import { SessionLabQuestionsPanel } from "@/pages/faculty/SessionLabQuestionsPanel";
 
@@ -73,14 +74,15 @@ const HOLIDAY_TYPES = [
 function statusBadgeVariant(status: string): "success" | "warning" | "destructive" | "secondary" | "outline" {
   if (status === "COMPLETED") return "success";
   if (status === "ONGOING" || status === "ACTIVE") return "success";
-  if (status === "FEEDBACK_OPEN") return "warning";
-  if (status === "CANCELLED" || status === "MISSED") return "destructive";
+  if (status === "FEEDBACK_OPEN" || status === "PAUSED") return "warning";
+  if (status === "ENDED" || status === "CANCELLED" || status === "MISSED") return "destructive";
   if (status === "RESCHEDULED") return "outline";
   return "secondary";
 }
 
 export function AdminLiveLabs() {
   const user = useAuthStore((s) => s.user);
+  const token = useAuthStore((s) => s.token);
   const role = String(user?.role || "FACULTY").toUpperCase();
   const isHod = role === "ADMIN" || role === "SUPER_ADMIN";
 
@@ -102,7 +104,13 @@ export function AdminLiveLabs() {
   }, []);
 
   // Create form state
-  const [mode, setMode] = useState<"RECURRING" | "SINGLE">("RECURRING");
+  const [mode, setMode] = useState<"RECURRING" | "SINGLE">(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("create") === "1"
+      ? "SINGLE"
+      : "RECURRING"
+  );
+  const [endTarget, setEndTarget] = useState<any | null>(null);
+  const [sessionActionBusy, setSessionActionBusy] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [academicYearId, setAcademicYearId] = useState("");
   const [semesterId, setSemesterId] = useState("");
@@ -188,6 +196,18 @@ export function AdminLiveLabs() {
   useEffect(() => {
     void loadAll();
   }, []);
+
+  useEffect(() => {
+    if (!token) return;
+    const sock = getSocket(token);
+    const onSessionUpdated = () => {
+      void loadAll();
+    };
+    sock.on("lab:session:updated", onSessionUpdated);
+    return () => {
+      sock.off("lab:session:updated", onSessionUpdated);
+    };
+  }, [token]);
 
   const selectedSem = useMemo(
     () => (options?.semesters || []).find((s: any) => s.id === semesterId),
@@ -346,6 +366,34 @@ export function AdminLiveLabs() {
       await loadAll();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || "Failed to verify delivery");
+    }
+  };
+
+  const handleSessionLifecycle = async (id: string, action: "start" | "pause" | "resume" | "end") => {
+    if (sessionActionBusy) return;
+    setSessionActionBusy(`${id}:${action}`);
+    try {
+      const res = await api.post(`/portal/hod/lab-schedules/${id}/${action}`);
+      const alreadyEnded = res.data?.data?.alreadyEnded;
+      if (action === "end") {
+        toast.success(
+          alreadyEnded
+            ? "Session already ended — programs remain locked"
+            : "Session ended — assigned laboratory programs are now locked"
+        );
+        setEndTarget(null);
+      } else if (action === "pause") {
+        toast.success("Session paused — lab executions temporarily locked");
+      } else if (action === "resume") {
+        toast.success("Session resumed — eligible programs unlocked");
+      } else {
+        toast.success("Session started — eligible programs unlocked");
+      }
+      await loadAll();
+    } catch (err: any) {
+      toast.error(err?.response?.data?.error || err?.response?.data?.message || `Failed to ${action} session`);
+    } finally {
+      setSessionActionBusy(null);
     }
   };
 
@@ -728,7 +776,51 @@ export function AdminLiveLabs() {
                               {s.feedbackForms?.[0]?._count?.responses ?? 0} / {s._count?.labParticipants ?? 0}
                             </TableCell>
                             <TableCell className="space-x-1 whitespace-nowrap">
-                              {s.status !== "FEEDBACK_OPEN" && s.status !== "COMPLETED" && s.status !== "CANCELLED" && s.status !== "RESCHEDULED" && s.status !== "MISSED" && (
+                              {s.status === "SCHEDULED" && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px]"
+                                  disabled={sessionActionBusy !== null}
+                                  onClick={() => void handleSessionLifecycle(s.id, "start")}
+                                >
+                                  <Play className="h-3 w-3 mr-1" /> Start
+                                </Button>
+                              )}
+                              {(s.status === "ACTIVE" || s.status === "ONGOING" || s.status === "FEEDBACK_OPEN") && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px]"
+                                  disabled={sessionActionBusy !== null}
+                                  onClick={() => void handleSessionLifecycle(s.id, "pause")}
+                                >
+                                  <Pause className="h-3 w-3 mr-1" /> Pause
+                                </Button>
+                              )}
+                              {s.status === "PAUSED" && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px]"
+                                  disabled={sessionActionBusy !== null}
+                                  onClick={() => void handleSessionLifecycle(s.id, "resume")}
+                                >
+                                  <Play className="h-3 w-3 mr-1" /> Resume
+                                </Button>
+                              )}
+                              {s.status !== "ENDED" && s.status !== "COMPLETED" && s.status !== "CANCELLED" && s.status !== "RESCHEDULED" && s.status !== "MISSED" && (
+                                <Button
+                                  size="sm"
+                                  variant="destructive"
+                                  className="h-7 text-[11px]"
+                                  disabled={sessionActionBusy !== null}
+                                  onClick={() => setEndTarget(s)}
+                                >
+                                  <StopCircle className="h-3 w-3 mr-1" /> End
+                                </Button>
+                              )}
+                              {s.status !== "FEEDBACK_OPEN" && s.status !== "ENDED" && s.status !== "COMPLETED" && s.status !== "CANCELLED" && s.status !== "RESCHEDULED" && s.status !== "MISSED" && s.status !== "PAUSED" && (
                                 <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => void handleStatusChange(s.id, "FEEDBACK_OPEN")}>
                                   Open Feedback
                                 </Button>
@@ -738,13 +830,13 @@ export function AdminLiveLabs() {
                                   <CheckCircle2 className="h-3 w-3 mr-1" /> Verify Conducted
                                 </Button>
                               )}
-                              {s.status !== "COMPLETED" && s.status !== "CANCELLED" && s.status !== "RESCHEDULED" && (
+                              {s.status !== "ENDED" && s.status !== "COMPLETED" && s.status !== "CANCELLED" && s.status !== "RESCHEDULED" && (
                                 <>
                                   <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => openRescheduleModal(s)}>
                                     Reschedule
                                   </Button>
-                                  <Button size="sm" variant="destructive" className="h-7 text-[11px]" onClick={() => openCancelModal(s)}>
-                                    Cancel Session
+                                  <Button size="sm" variant="outline" className="h-7 text-[11px] text-destructive border-destructive/40" onClick={() => openCancelModal(s)}>
+                                    Cancel
                                   </Button>
                                 </>
                               )}
@@ -980,6 +1072,41 @@ export function AdminLiveLabs() {
           </div>
         )}
       </div>
+
+      {/* END SESSION CONFIRMATION MODAL */}
+      {endTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-md rounded-xl border bg-background p-5 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 text-destructive">
+                <StopCircle className="h-5 w-5" />
+                <h3 className="text-sm font-bold">End Laboratory Session</h3>
+              </div>
+              <button type="button" onClick={() => setEndTarget(null)} className="p-1 rounded hover:bg-muted">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Ending <strong>{endTarget.title}</strong> will record the actual ending time, stop new laboratory code executions and submissions, immediately lock assigned laboratory programs for affected students, and send real-time notifications. Existing drafts, submissions, marks and records remain preserved.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setEndTarget(null)}>
+                Keep Active
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={sessionActionBusy !== null}
+                onClick={() => void handleSessionLifecycle(endTarget.id, "end")}
+              >
+                {sessionActionBusy === `${endTarget.id}:end` && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+                Confirm End Session
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* CANCEL SESSION MODAL */}
       {cancelTarget && (

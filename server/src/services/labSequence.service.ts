@@ -2,6 +2,7 @@ import { prisma } from "../lib/prisma";
 import { ApiError } from "../middleware/error";
 import { formatFacultyName } from "../utils/formatters";
 import { getAssignedExperimentsForSubject } from "./labRecord.service";
+import { getStudentLabAccessForAllocation } from "./labSessionAccess.service";
 
 export type LabProgramProgressStatus =
   | "NOT_ATTEMPTED"
@@ -30,7 +31,7 @@ export async function getStudentLabSequence(
         where: { isActive: true },
         include: {
           faculty: {
-            select: { id: true, fullName: true, title: true, employeeId: true },
+            select: { id: true, fullName: true, title: true, email: true, employeeId: true },
           },
         },
         orderBy: { subjectCode: "asc" },
@@ -283,6 +284,13 @@ export async function getStudentLabSequence(
   const prev = currentIndex > 0 ? programs[currentIndex - 1] : null;
   const next = currentIndex >= 0 && currentIndex < programs.length - 1 ? programs[currentIndex + 1] : null;
 
+  const labAccess = await getStudentLabAccessForAllocation({
+    subjectCode: targetAlloc.subjectCode,
+    section: targetAlloc.section,
+    facultyId: targetAlloc.facultyId,
+    faculty: targetAlloc.faculty ? { email: targetAlloc.faculty.email, employeeId: targetAlloc.faculty.employeeId } : null,
+  });
+
   return {
     allocated: true,
     allocatedSubjects,
@@ -293,6 +301,7 @@ export async function getStudentLabSequence(
       : "Not Assigned",
     labSection: targetAlloc.section || null,
     labGroup: targetAlloc.group,
+    labAccess,
     programs,
     progress: {
       totalPrograms: programs.length,

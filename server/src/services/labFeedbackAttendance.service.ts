@@ -10,6 +10,11 @@ import {
   computeFairSessionMetrics,
   releaseSchedulerLock,
 } from "./labLifecycle.service";
+import {
+  emitLabSessionUpdated,
+  isSessionActiveStatus,
+  isSessionEndedStatus,
+} from "./labSessionAccess.service";
 
 let ioRef: IOServer | null = null;
 let schedulerInterval: NodeJS.Timeout | null = null;
@@ -282,10 +287,20 @@ export async function getHodLabScheduleOptions(actor?: { id: string; role: strin
   };
 }
 
-export async function listHodLabSchedules(filters?: { status?: string; sectionId?: string }) {
+export async function listHodLabSchedules(
+  filters?: { status?: string; sectionId?: string },
+  actor?: { id: string; role: string }
+) {
   const where: any = {};
   if (filters?.status) where.status = filters.status;
   if (filters?.sectionId) where.sectionId = filters.sectionId;
+
+  const isFaculty = String(actor?.role || "").toUpperCase() === "FACULTY";
+  if (isFaculty && actor?.id) {
+    const fp = await prisma.facultyProfile.findUnique({ where: { userId: actor.id }, select: { id: true } });
+    if (!fp) return [];
+    where.facultyId = fp.id;
+  }
 
   const schedules = await prisma.labSchedule.findMany({
     where,
@@ -325,7 +340,8 @@ export async function checkLabScheduleConflicts(params: {
   const overlapping = await prisma.labSchedule.findMany({
     where: {
       id: params.excludeScheduleId ? { not: params.excludeScheduleId } : undefined,
-      status: { notIn: [LabSessionStatus.CANCELLED] },
+      isSuperseded: false,
+      status: { notIn: [LabSessionStatus.CANCELLED, LabSessionStatus.RESCHEDULED] },
       scheduledStartAt: { lt: params.end },
       scheduledEndAt: { gt: params.start },
       OR: [{ facultyId: params.facultyId }, { sectionId: params.sectionId }],
@@ -391,8 +407,9 @@ export async function createHodLabSchedule(
     semesterId: string;
     subjectId: string;
     sectionId: string;
-    facultyId: string;
+    facultyId?: string;
     groupName?: string;
+    weekNumber?: number | null;
     scheduledStartAt?: string;
     scheduledEndAt?: string;
     labDate?: string;
@@ -401,23 +418,60 @@ export async function createHodLabSchedule(
     feedbackOpensAt?: string;
     feedbackClosesAt?: string;
     attendancePolicy?: string;
-  }
+  },
+  actorRole?: string
 ) {
   if (!payload.title?.trim()) throw new ApiError("Laboratory title is required", 400);
-  if (!payload.academicYearId || !payload.semesterId || !payload.subjectId || !payload.sectionId || !payload.facultyId) {
-    throw new ApiError("Academic year, semester, subject, section, and faculty are required", 400);
+  if (!payload.academicYearId || !payload.semesterId || !payload.subjectId || !payload.sectionId) {
+    throw new ApiError("Academic year, semester, subject, and section are required", 400);
+  }
+
+  let resolvedFacultyId = payload.facultyId;
+  const isFacultyActor = String(actorRole || "").toUpperCase() === "FACULTY";
+  if (isFacultyActor) {
+    const fp = await prisma.facultyProfile.findUnique({ where: { userId: actorUserId }, select: { id: true } });
+    if (!fp) throw new ApiError("Faculty profile not found. Contact HOD to verify your account.", 403);
+    resolvedFacultyId = fp.id;
+  }
+  if (!resolvedFacultyId) {
+    throw new ApiError("Assigned faculty is required", 400);
   }
 
   const times = resolveScheduleTimestamps(payload);
+
+  // Prevent duplicate / overlapping sessions for the same faculty or section+group time slot
+  const conflicts = await checkLabScheduleConflicts({
+    facultyId: resolvedFacultyId,
+    sectionId: payload.sectionId,
+    groupName: payload.groupName,
+    start: times.start,
+    end: times.end,
+  });
+  if (conflicts.length > 0) {
+    const c = conflicts[0];
+    throw new ApiError(
+      `A laboratory session ("${c.title}") already exists for this faculty/section during the selected time slot.`,
+      409
+    );
+  }
+
   const now = new Date();
   let initialStatus: LabSessionStatus = LabSessionStatus.SCHEDULED;
   if (now >= times.feedbackClosesAt) {
-    initialStatus = LabSessionStatus.COMPLETED;
+    initialStatus = LabSessionStatus.ENDED;
   } else if (now >= times.feedbackOpensAt) {
     initialStatus = LabSessionStatus.FEEDBACK_OPEN;
   } else if (now >= times.start) {
-    initialStatus = LabSessionStatus.ONGOING;
+    initialStatus = LabSessionStatus.ACTIVE;
   }
+
+  const parsedWeek =
+    payload.weekNumber !== undefined && payload.weekNumber !== null && Number.isFinite(Number(payload.weekNumber))
+      ? Math.max(1, Math.trunc(Number(payload.weekNumber)))
+      : null;
+
+  // Resolve eligible students OUTSIDE the transaction so remote DB latency never expires the 5s Prisma timeout!
+  const eligibleStudents = await resolveEligibleStudentProfiles(payload.sectionId, payload.groupName, payload.subjectId);
 
   const created = await prisma.$transaction(async (tx) => {
     const schedule = await tx.labSchedule.create({
@@ -426,9 +480,10 @@ export async function createHodLabSchedule(
         description: payload.description?.trim() || null,
         subjectId: payload.subjectId,
         sectionId: payload.sectionId,
-        facultyId: payload.facultyId,
+        facultyId: resolvedFacultyId!,
         academicYearId: payload.academicYearId,
         semesterId: payload.semesterId,
+        weekNumber: parsedWeek,
         scheduledStartAt: times.start,
         scheduledEndAt: times.end,
         feedbackOpensAt: times.feedbackOpensAt,
@@ -439,8 +494,10 @@ export async function createHodLabSchedule(
         attendancePolicy: payload.attendancePolicy || "FEEDBACK_MARKED",
         feedbackRequired: true,
         status: initialStatus,
-        isActive: initialStatus === LabSessionStatus.ONGOING || initialStatus === LabSessionStatus.FEEDBACK_OPEN,
-        isCompleted: initialStatus === LabSessionStatus.COMPLETED,
+        isActive: isSessionActiveStatus(initialStatus),
+        isCompleted: false,
+        startedAt: initialStatus === LabSessionStatus.ACTIVE ? now : null,
+        endedAt: initialStatus === LabSessionStatus.ENDED ? now : null,
       },
     });
 
@@ -454,8 +511,6 @@ export async function createHodLabSchedule(
         isActive: true,
       },
     });
-
-    const eligibleStudents = await resolveEligibleStudentProfiles(payload.sectionId, payload.groupName, payload.subjectId);
 
     if (eligibleStudents.length > 0) {
       await tx.labParticipant.createMany({
@@ -487,50 +542,131 @@ export async function createHodLabSchedule(
     });
 
     return schedule;
-  });
+  }, { maxWait: 10000, timeout: 25000 });
 
   if (initialStatus === LabSessionStatus.FEEDBACK_OPEN) {
     await notifyEligibleStudentsFeedbackOpen(created.id).catch(() => undefined);
   }
+  await emitLabSessionUpdated(created.id, "CREATED").catch(() => undefined);
 
   return created;
 }
 
+const ALLOWED_LAB_TRANSITIONS: Record<string, string[]> = {
+  SCHEDULED: ["ACTIVE", "ONGOING", "FEEDBACK_OPEN", "ENDED", "CANCELLED"],
+  ACTIVE: ["PAUSED", "FEEDBACK_OPEN", "ENDED", "COMPLETED", "CANCELLED"],
+  ONGOING: ["PAUSED", "FEEDBACK_OPEN", "ENDED", "COMPLETED", "CANCELLED"],
+  PAUSED: ["ACTIVE", "ONGOING", "ENDED", "CANCELLED"],
+  FEEDBACK_OPEN: ["ENDED", "COMPLETED", "CANCELLED"],
+  ENDED: ["ENDED"], // idempotent only; never reopen automatically
+  COMPLETED: ["COMPLETED"],
+  MISSED: ["COMPLETED", "ENDED"],
+  CANCELLED: ["CANCELLED"],
+  RESCHEDULED: ["RESCHEDULED"],
+};
+
 export async function updateLabScheduleStatus(
   scheduleId: string,
   actorUserId: string,
-  status: LabSessionStatus
+  status: LabSessionStatus,
+  actorRole?: string
 ) {
-  const existing = await prisma.labSchedule.findUnique({ where: { id: scheduleId } });
-  if (!existing) throw new ApiError("Lab schedule not found", 404);
+  const existing = await prisma.labSchedule.findUnique({
+    where: { id: scheduleId },
+    include: {
+      faculty: { select: { userId: true } },
+      _count: { select: { submissions: true, attendance: true } },
+    },
+  });
+  if (!existing) throw new ApiError("Laboratory session not found", 404);
+
+  const role = String(actorRole || "").toUpperCase();
+  const isHod = role === "ADMIN" || role === "SUPER_ADMIN";
+  if (role === "FACULTY" && existing.faculty?.userId !== actorUserId && !isHod) {
+    throw new ApiError("You can only manage laboratory sessions assigned to you", 403);
+  }
+
+  const next = String(status || "").toUpperCase() as LabSessionStatus;
+  if (!ALLOWED_LAB_TRANSITIONS[next]) {
+    throw new ApiError(`Invalid laboratory session status: ${status}`, 400);
+  }
+
+  // Idempotent END: never throw or overwrite endedAt on duplicate clicks
+  if (next === LabSessionStatus.ENDED && (existing.status === LabSessionStatus.ENDED || existing.status === LabSessionStatus.COMPLETED)) {
+    return { ...existing, alreadyEnded: true };
+  }
+
+  const allowed = ALLOWED_LAB_TRANSITIONS[existing.status] || [];
+  if (!allowed.includes(next)) {
+    throw new ApiError(
+      `Cannot transition laboratory session from ${existing.status} to ${next}.`,
+      409
+    );
+  }
+
+  const now = new Date();
+  const isActivating = next === LabSessionStatus.ACTIVE || next === LabSessionStatus.ONGOING || next === LabSessionStatus.FEEDBACK_OPEN;
+  const isEnding = next === LabSessionStatus.ENDED || next === LabSessionStatus.COMPLETED;
+
+  let hasActivity = existing.deliveryVerified || existing._count.submissions > 0 || existing._count.attendance > 0;
+  if (isEnding && !hasActivity) {
+    const [checkedInCount, feedbackCount] = await Promise.all([
+      prisma.labParticipant.count({ where: { labScheduleId: scheduleId, checkInAt: { not: null } } }),
+      prisma.feedbackResponse.count({ where: { labScheduleId: scheduleId } }),
+    ]);
+    hasActivity = checkedInCount > 0 || feedbackCount > 0;
+  }
 
   const updated = await prisma.labSchedule.update({
     where: { id: scheduleId },
     data: {
-      status,
-      isActive: status === LabSessionStatus.ONGOING || status === LabSessionStatus.FEEDBACK_OPEN || status === LabSessionStatus.ACTIVE,
-      isCompleted: status === LabSessionStatus.COMPLETED,
-      endedAt: status === LabSessionStatus.COMPLETED ? new Date() : existing.endedAt,
+      status: next,
+      isActive: isActivating,
+      isCompleted: next === LabSessionStatus.COMPLETED || (next === LabSessionStatus.ENDED && hasActivity),
+      startedAt: isActivating ? existing.startedAt || now : existing.startedAt,
+      endedAt: isEnding ? existing.endedAt || now : existing.endedAt,
     },
   });
+
+  if (isEnding) {
+    await prisma.feedbackForm.updateMany({
+      where: { labScheduleId: scheduleId },
+      data: { isActive: false },
+    }).catch(() => undefined);
+  }
 
   await prisma.auditLog.create({
     data: {
       actorId: actorUserId,
-      action: "LAB_SCHEDULE_STATUS_UPDATED",
+      action: next === LabSessionStatus.ENDED ? "LAB_SESSION_ENDED" : next === LabSessionStatus.PAUSED ? "LAB_SESSION_PAUSED" : "LAB_SCHEDULE_STATUS_UPDATED",
       resource: "LabSchedule",
       resourceId: scheduleId,
-      details: { previous: existing.status, next: status },
+      details: { previous: existing.status, next, endedAt: updated.endedAt?.toISOString() || null },
     },
   });
 
-  if (status === LabSessionStatus.FEEDBACK_OPEN) {
+  if (next === LabSessionStatus.FEEDBACK_OPEN) {
     await notifyEligibleStudentsFeedbackOpen(scheduleId).catch(() => undefined);
-  } else if (status === LabSessionStatus.COMPLETED) {
+  } else if (next === LabSessionStatus.COMPLETED || (next === LabSessionStatus.ENDED && hasActivity)) {
     await finalizeAbsencesForSchedule(scheduleId).catch(() => undefined);
   }
 
-  return updated;
+  const emitEvent =
+    next === LabSessionStatus.ENDED || next === LabSessionStatus.COMPLETED
+      ? "ENDED"
+      : next === LabSessionStatus.PAUSED
+      ? "PAUSED"
+      : next === LabSessionStatus.CANCELLED
+      ? "CANCELLED"
+      : existing.status === LabSessionStatus.PAUSED && isActivating
+      ? "RESUMED"
+      : isActivating
+      ? "STARTED"
+      : "UPDATED";
+
+  await emitLabSessionUpdated(scheduleId, emitEvent).catch(() => undefined);
+
+  return { ...updated, alreadyEnded: false };
 }
 
 async function isSystemOutageActive(): Promise<boolean> {
@@ -676,6 +812,7 @@ export const labScheduler = {
               LabSessionStatus.SCHEDULED,
               LabSessionStatus.ACTIVE,
               LabSessionStatus.ONGOING,
+              LabSessionStatus.PAUSED,
               LabSessionStatus.FEEDBACK_OPEN,
             ],
           },
@@ -692,12 +829,8 @@ export const labScheduler = {
       });
 
       for (const s of activeSchedules) {
-        // Double-check safety: never touch cancelled/rescheduled/superseded occurrences
-        if (
-          s.status === LabSessionStatus.CANCELLED ||
-          s.status === LabSessionStatus.RESCHEDULED ||
-          s.isSuperseded
-        ) {
+        // Double-check safety: never touch ended/completed/cancelled/rescheduled/superseded occurrences
+        if (isSessionEndedStatus(s.status) || s.endedAt || s.status === LabSessionStatus.CANCELLED || s.status === LabSessionStatus.RESCHEDULED || s.isSuperseded) {
           continue;
         }
         const autoStart = s.recurrence ? s.recurrence.autoStart !== false : true;
@@ -718,7 +851,7 @@ export const labScheduler = {
             checkedInCount > 0 ||
             feedbackCount > 0;
 
-          const nextStatus = hasActivity ? LabSessionStatus.COMPLETED : LabSessionStatus.MISSED;
+          const nextStatus = hasActivity ? LabSessionStatus.COMPLETED : LabSessionStatus.ENDED;
           await prisma.labSchedule.update({
             where: { id: s.id },
             data: {
@@ -729,10 +862,16 @@ export const labScheduler = {
               autoClosedAt: now,
             },
           });
+          await prisma.feedbackForm.updateMany({
+            where: { labScheduleId: s.id },
+            data: { isActive: false },
+          }).catch(() => undefined);
           if (hasActivity) {
             await finalizeAbsencesForSchedule(s.id);
           }
+          await emitLabSessionUpdated(s.id, "ENDED").catch(() => undefined);
         } else if (
+          s.status !== LabSessionStatus.PAUSED &&
           now >= opensAt &&
           now < closesAt &&
           s.status !== LabSessionStatus.FEEDBACK_OPEN
@@ -742,6 +881,7 @@ export const labScheduler = {
             data: { status: LabSessionStatus.FEEDBACK_OPEN, isActive: true },
           });
           await notifyEligibleStudentsFeedbackOpen(s.id);
+          await emitLabSessionUpdated(s.id, "UPDATED").catch(() => undefined);
         } else if (
           autoStart &&
           now >= s.scheduledStartAt &&
@@ -750,8 +890,9 @@ export const labScheduler = {
         ) {
           await prisma.labSchedule.update({
             where: { id: s.id },
-            data: { status: LabSessionStatus.ONGOING, isActive: true, startedAt: s.startedAt || now },
+            data: { status: LabSessionStatus.ACTIVE, isActive: true, startedAt: s.startedAt || now },
           });
+          await emitLabSessionUpdated(s.id, "STARTED").catch(() => undefined);
         }
       }
     } catch (err) {
@@ -1661,11 +1802,39 @@ export async function manageRecurringLabSchedule(
     return prisma.recurringLabSchedule.update({ where: { id: recurrenceId }, data: { isPaused: false } });
   }
   if (action === "END") {
+    const activeToEnd = await prisma.labSchedule.findMany({
+      where: {
+        recurrenceId,
+        status: {
+          in: [
+            LabSessionStatus.ACTIVE,
+            LabSessionStatus.ONGOING,
+            LabSessionStatus.PAUSED,
+            LabSessionStatus.FEEDBACK_OPEN,
+          ],
+        },
+      },
+      select: { id: true },
+    });
+    if (activeToEnd.length > 0) {
+      const endIds = activeToEnd.map((r) => r.id);
+      await prisma.labSchedule.updateMany({
+        where: { id: { in: endIds } },
+        data: { status: LabSessionStatus.ENDED, isActive: false, endedAt: now },
+      });
+      await prisma.feedbackForm.updateMany({
+        where: { labScheduleId: { in: endIds } },
+        data: { isActive: false },
+      }).catch(() => undefined);
+      for (const id of endIds) {
+        await emitLabSessionUpdated(id, "ENDED").catch(() => undefined);
+      }
+    }
     await prisma.labSchedule.updateMany({
       where: { recurrenceId, status: LabSessionStatus.SCHEDULED, scheduledStartAt: { gt: now } },
       data: { status: LabSessionStatus.CANCELLED, isActive: false },
     });
-    return prisma.recurringLabSchedule.update({ where: { id: recurrenceId }, data: { isEnded: true } });
+    return prisma.recurringLabSchedule.update({ where: { id: recurrenceId }, data: { isEnded: true, autoGenerate: false } });
   }
   if (action === "ADD_HOLIDAY" && payload?.holidayDate) {
     const nextHolidays = Array.from(new Set([...rec.holidayDates, payload.holidayDate.trim()]));

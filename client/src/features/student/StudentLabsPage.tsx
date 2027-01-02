@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
@@ -15,6 +15,8 @@ import {
   UserCheck,
 } from "lucide-react";
 import { api } from "@/services/api";
+import { useAuthStore } from "@/stores/authStore";
+import { getSocket } from "@/services/socket";
 import { formatFacultyName } from "@/lib/formatters";
 import { toast } from "@/components/ui/sonner";
 import { LaboratorySkeleton } from "@/components/skeletons/Skeletons";
@@ -54,8 +56,25 @@ function renderExperimentBadge(status: string) {
 
 export function StudentLabsPage() {
   const queryClient = useQueryClient();
+  const token = useAuthStore((s) => s.token);
   const [expandedLabs, setExpandedLabs] = useState<Record<string, boolean>>({});
   const [pdfBusyId, setPdfBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!token) return;
+    const sock = getSocket(token);
+    const onLabSessionUpdate = () => {
+      queryClient.invalidateQueries({ queryKey: ["student-dashboard"] });
+      queryClient.invalidateQueries({ queryKey: ["student-lab-records"] });
+      queryClient.invalidateQueries({ queryKey: ["student-lab-programs"] });
+    };
+    sock.on("lab:session:updated", onLabSessionUpdate);
+    sock.on("connect", onLabSessionUpdate);
+    return () => {
+      sock.off("lab:session:updated", onLabSessionUpdate);
+      sock.off("connect", onLabSessionUpdate);
+    };
+  }, [token, queryClient]);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["student-dashboard"],
@@ -259,6 +278,34 @@ export function StudentLabsPage() {
               experiments.reduce((acc: number, e: any) => acc + (Number(e.maxMarks) || 0), 0);
             const pdfStatus = rec?.pdfStatus ?? "NOT_ELIGIBLE";
             const isAccountLocked = Boolean(student?.isSuspended);
+            const access = lab.access || null;
+            const isSessionLocked = isAccountLocked || Boolean(access?.isLocked);
+            const accessStatusLabel: string =
+              isAccountLocked
+                ? "Account Suspended"
+                : access?.statusLabel ||
+                  (totalPrograms > 0 && completedPrograms === totalPrograms && approvalStatus === "APPROVED"
+                    ? "Completed"
+                    : "Waiting for Next Session");
+            const accessStatusVariant: "success" | "danger" | "warning" | "accent" | "neutral" =
+              isAccountLocked
+                ? "danger"
+                : access?.accessStatus === "ACTIVE"
+                ? "success"
+                : access?.accessStatus === "PAUSED"
+                ? "warning"
+                : access?.accessStatus === "ENDED" || access?.accessStatus === "CANCELLED"
+                ? "danger"
+                : access?.accessStatus === "SCHEDULED"
+                ? "accent"
+                : "neutral";
+            const nextSessionIst = access?.nextSession?.scheduledStartAt
+              ? new Date(access.nextSession.scheduledStartAt).toLocaleString("en-IN", {
+                  timeZone: "Asia/Kolkata",
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                })
+              : null;
             const labStatus: "LOCKED" | "NOT STARTED" | "IN PROGRESS" | "PENDING APPROVAL" | "COMPLETED" =
               isAccountLocked
                 ? "LOCKED"
@@ -331,19 +378,45 @@ export function StudentLabsPage() {
                       <p className="text-xs text-muted-foreground">{lab.faculty.email}</p>
                     )}
                   </div>
-                  <StatusBadge
-                    label={labStatus}
-                    variant={
-                      labStatus === "COMPLETED"
-                        ? "success"
-                        : labStatus === "LOCKED"
-                        ? "danger"
-                        : labStatus === "IN PROGRESS" || labStatus === "PENDING APPROVAL"
-                        ? "accent"
-                        : "neutral"
-                    }
-                  />
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <StatusBadge
+                      label={accessStatusLabel}
+                      variant={accessStatusVariant}
+                    />
+                    <StatusBadge
+                      label={labStatus}
+                      variant={
+                        labStatus === "COMPLETED"
+                          ? "success"
+                          : labStatus === "LOCKED"
+                          ? "danger"
+                          : labStatus === "IN PROGRESS" || labStatus === "PENDING APPROVAL"
+                          ? "accent"
+                          : "neutral"
+                      }
+                    />
+                  </div>
                 </div>
+
+                {/* Session Lock Explanation Banner */}
+                {isSessionLocked && (
+                  <div className="rounded-lg border border-[#2D493B]/20 bg-[#F3EADB]/60 dark:bg-zinc-800/70 px-3 py-2.5 text-xs flex items-start gap-2">
+                    <Lock className="h-4 w-4 text-[#2D493B] dark:text-[#F3EADB] shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="font-semibold text-[#2D493B] dark:text-[#F3EADB]">
+                        {access?.lockReason || "Official laboratory programs are locked outside your active authorized session."}
+                      </p>
+                      {nextSessionIst && (
+                        <p className="text-[11px] text-muted-foreground">
+                          Next scheduled session: <span className="font-semibold text-foreground">{nextSessionIst} IST</span>
+                        </p>
+                      )}
+                      <p className="text-[11px] text-muted-foreground">
+                        Saved code, accepted submissions, marks and PDF records remain accessible in read-only mode. Practice &amp; standalone compiler remain available.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Metrics Strip */}
                 <div className="grid grid-cols-4 gap-2 rounded-lg border border-border bg-muted/20 p-3 text-center">
@@ -400,18 +473,31 @@ export function StudentLabsPage() {
                     )}
                     View Experiments ({experiments.length})
                   </Button>
-                  <Button asChild size="sm" variant="outline">
-                    <Link
-                      to={
-                        experiments[0]?.id
-                          ? `/student/compiler?problemId=${experiments[0].id}&labMode=1&subject=${lab.subjectCode}`
-                          : "/student/compiler"
-                      }
+                  {isSessionLocked ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled
+                      title={access?.lockReason || "Locked outside active laboratory session"}
                     >
-                      <Terminal className="h-3.5 w-3.5 mr-1" />
-                      Open IDE
-                    </Link>
-                  </Button>
+                      <Lock className="h-3.5 w-3.5 mr-1" />
+                      Open IDE (Locked)
+                    </Button>
+                  ) : (
+                    <Button asChild size="sm" variant="outline">
+                      <Link
+                        to={
+                          experiments[0]?.id
+                            ? `/student/compiler?problemId=${experiments[0].id}&labMode=1&subject=${lab.subjectCode}`
+                            : "/student/compiler"
+                        }
+                      >
+                        <Terminal className="h-3.5 w-3.5 mr-1" />
+                        Open IDE
+                      </Link>
+                    </Button>
+                  )}
                   {rec?.id && canPreview && (
                     <Button
                       type="button"
@@ -496,6 +582,9 @@ export function StudentLabsPage() {
                             className="flex items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-2 text-xs"
                           >
                             <div className="min-w-0 flex items-center gap-2">
+                              {isSessionLocked && (
+                                <Lock className="h-3 w-3 text-[#2D493B] dark:text-[#F3EADB] shrink-0" />
+                              )}
                               <span className="font-mono text-[11px] font-semibold text-muted-foreground shrink-0">
                                 #{exp.experimentNumber}
                               </span>
@@ -513,7 +602,11 @@ export function StudentLabsPage() {
                               {renderExperimentBadge(exp.status)}
                               <Button asChild size="sm" variant="ghost" className="h-6 px-2 text-[11px]">
                                 <Link to={`/student/compiler?problemId=${exp.id}&labMode=1&subject=${lab.subjectCode}`}>
-                                  {exp.status === "CORRECTIONS_REQUESTED" ? "Resubmit" : "Open IDE"}
+                                  {isSessionLocked
+                                    ? "View (Read-Only)"
+                                    : exp.status === "CORRECTIONS_REQUESTED"
+                                    ? "Resubmit"
+                                    : "Open IDE"}
                                 </Link>
                               </Button>
                             </div>
@@ -562,7 +655,30 @@ export function StudentLabsPage() {
                     {s.subject?.name} • {new Date(s.scheduledStartAt).toLocaleString()}
                   </p>
                 </div>
-                <StatusBadge label={s.status} variant={s.status === "LIVE" ? "success" : "neutral"} />
+                <StatusBadge
+                  label={
+                    s.status === "ACTIVE" || s.status === "ONGOING"
+                      ? "Active"
+                      : s.status === "PAUSED"
+                      ? "Paused"
+                      : s.status === "ENDED"
+                      ? "Session Ended"
+                      : s.status === "CANCELLED"
+                      ? "Cancelled"
+                      : s.status === "SCHEDULED"
+                      ? "Scheduled"
+                      : s.status
+                  }
+                  variant={
+                    s.status === "ACTIVE" || s.status === "ONGOING" || s.status === "LIVE"
+                      ? "success"
+                      : s.status === "PAUSED"
+                      ? "warning"
+                      : s.status === "ENDED" || s.status === "CANCELLED"
+                      ? "danger"
+                      : "neutral"
+                  }
+                />
               </div>
             ))}
           </div>

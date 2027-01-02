@@ -131,24 +131,48 @@ router.delete("/question-bank/:id", async (req: AuthRequest, res: Response, next
 });
 
 // GET /api/faculty/lab-sessions
-router.get("/lab-sessions", async (_req: AuthRequest, res: Response, next: NextFunction) => {
+router.get("/lab-sessions", async (req: AuthRequest, res: Response, next: NextFunction) => {
   try {
+    const isFaculty = String(req.user?.role || "").toUpperCase() === "FACULTY";
+    const where: any = {};
+    if (isFaculty && req.user?.id) {
+      const fp = await prisma.facultyProfile.findUnique({ where: { userId: req.user.id }, select: { id: true } });
+      if (!fp) {
+        res.json({ success: true, data: [] });
+        return;
+      }
+      where.facultyId = fp.id;
+    }
     const sessions = await prisma.labSchedule.findMany({
-      include: { subject: { select: { name: true, code: true } }, section: { select: { name: true } } },
+      where,
+      include: {
+        subject: { select: { name: true, code: true } },
+        section: { select: { name: true, code: true } },
+        faculty: { select: { user: { select: { fullName: true } } } },
+        _count: { select: { labParticipants: true } },
+      },
       orderBy: { scheduledStartAt: "desc" },
-      take: 50,
+      take: 100,
     });
     res.json({
       success: true,
       data: sessions.map((s) => ({
         id: s.id,
         title: s.title,
+        weekNumber: s.weekNumber,
         subject: s.subject?.name || "Lab",
-        section: s.section?.name || "All",
-        group: "All",
+        subjectCode: s.subject?.code || "",
+        section: s.section?.code || s.section?.name || "All",
+        group: s.groupName || "All",
+        facultyName: s.faculty?.user?.fullName || "",
         status: s.status,
+        startTime: s.scheduledStartAt
+          ? new Date(s.scheduledStartAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "short", timeStyle: "short" })
+          : "—",
         scheduledStartAt: s.scheduledStartAt,
         scheduledEndAt: s.scheduledEndAt,
+        endedAt: s.endedAt,
+        eligibleStudents: s._count?.labParticipants ?? 0,
       })),
     });
   } catch (err) {

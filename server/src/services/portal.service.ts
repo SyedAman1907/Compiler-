@@ -184,25 +184,53 @@ async function _getStudentDashboard(userId: string) {
   endOfDay.setHours(23, 59, 59, 999);
 
   // Fetch LabSchedules matching the student's subject-specific laboratory sections (never StudentMaster.section!)
+  const { getStudentLabAccessForAllocation } = require("./labSessionAccess.service");
   const allocPairs = studentMaster.allocations
     .filter((a) => Boolean(a.section))
-    .map((a) => ({
-      subject: { code: { equals: a.subjectCode, mode: "insensitive" as const } },
-      section: { name: { equals: a.section!, mode: "insensitive" as const } },
-    }));
+    .map((a) => {
+      const sec = a.section!.trim();
+      return {
+        subject: { code: { equals: a.subjectCode, mode: "insensitive" as const } },
+        section: {
+          OR: [
+            { code: { equals: sec, mode: "insensitive" as const } },
+            { name: { equals: sec, mode: "insensitive" as const } },
+            { name: { equals: `Section ${sec}`, mode: "insensitive" as const } },
+          ],
+        },
+      };
+    });
   const schedules = allocPairs.length
     ? await prisma.labSchedule.findMany({
-        where: { OR: allocPairs },
+        where: { OR: allocPairs, isSuperseded: false },
         include: {
           subject: { select: { name: true, code: true } },
+          section: { select: { name: true, code: true } },
           faculty: {
             select: { user: { select: { fullName: true } } },
           },
         },
         orderBy: { scheduledStartAt: "asc" },
-        take: 20,
+        take: 30,
       })
     : [];
+
+  const labAccessEntries = await Promise.all(
+    studentMaster.allocations.map(async (a) => ({
+      id: a.id,
+      subjectCode: a.subjectCode,
+      subjectName: a.subjectName,
+      group: a.group,
+      section: a.section,
+      faculty: a.faculty
+        ? {
+            ...a.faculty,
+            email: a.faculty.email?.toLowerCase().endsWith("@college.edu") ? null : a.faculty.email,
+          }
+        : null,
+      access: await getStudentLabAccessForAllocation(a),
+    }))
+  );
 
   const todaySessions = schedules.filter(
     (s) => s.scheduledStartAt >= startOfDay && s.scheduledStartAt <= endOfDay
@@ -230,19 +258,7 @@ async function _getStudentDashboard(userId: string) {
       group: studentMaster.group,
       profileCompleted: studentMaster.profileCompleted,
     },
-    laboratories: studentMaster.allocations.map((a) => ({
-      id: a.id,
-      subjectCode: a.subjectCode,
-      subjectName: a.subjectName,
-      group: a.group,
-      section: a.section,
-      faculty: a.faculty
-        ? {
-            ...a.faculty,
-            email: a.faculty.email?.toLowerCase().endsWith("@college.edu") ? null : a.faculty.email,
-          }
-        : null,
-    })),
+    laboratories: labAccessEntries,
     stats: {
       // Use centralized stats - problemsSolved counts unique problems, not all submissions
       programsSolved: stats.problemsSolved,

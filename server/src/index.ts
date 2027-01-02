@@ -7,6 +7,7 @@ import { createApp } from "./app";
 import { contestScheduler } from "./schedulers/contestScheduler";
 import { battleScheduler } from "./schedulers/battleScheduler";
 import { labScheduler, setLabSchedulerIo } from "./services/labFeedbackAttendance.service";
+import { setLabAccessIo } from "./services/labSessionAccess.service";
 import { startLeetCodeSyncScheduler, stopLeetCodeSyncScheduler } from "./services/leetcodeSync.service";
 import { setPlacementIO, startPlacementSyncWorker, stopPlacementSyncWorker } from "./services/placementSync.service";
 import { startSubmissionWorker } from "./workers/submission.worker";
@@ -73,6 +74,7 @@ async function bootstrap() {
   contestScheduler.start();
   battleScheduler.start();
   setLabSchedulerIo(io);
+  setLabAccessIo(io);
   setPlacementIO(io);
   labScheduler.start();
   startLeetCodeSyncScheduler();

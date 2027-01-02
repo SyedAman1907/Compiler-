@@ -9,7 +9,7 @@ import { logger } from "./logger";
  * in a single query so warm boots skip all 174 DDL statements (<50ms) and avoid
  * startup healthcheck timeouts. Pass FORCE_ADDITIVE_SCHEMA=true to force re-apply.
  */
-const ADDITIVE_SCHEMA_VERSION = "2026-12-29-v1";
+const ADDITIVE_SCHEMA_VERSION = "2027-01-02-v1";
 
 export async function ensureAdditiveSchema(): Promise<void> {
   if (process.env.SKIP_STARTUP_DDL === "true") {
@@ -775,6 +775,8 @@ export async function ensureAdditiveSchema(): Promise<void> {
     `CREATE INDEX IF NOT EXISTS "SqlQueryHistory_userId_workspaceKey_idx" ON "SqlQueryHistory"("userId", "workspaceKey")`,
     `ALTER TABLE "TestCase" ADD COLUMN IF NOT EXISTS "explanation" TEXT`,
     // --- Lab Cancellation, Rescheduling, Delivery Verification & Academic Holiday Calendar ---
+    `ALTER TYPE "LabSessionStatus" ADD VALUE IF NOT EXISTS 'PAUSED'`,
+    `ALTER TYPE "LabSessionStatus" ADD VALUE IF NOT EXISTS 'ENDED'`,
     `ALTER TYPE "LabSessionStatus" ADD VALUE IF NOT EXISTS 'RESCHEDULED'`,
     `ALTER TYPE "LabSessionStatus" ADD VALUE IF NOT EXISTS 'MISSED'`,
     `ALTER TABLE "LabSchedule" ADD COLUMN IF NOT EXISTS "cancellationReason" TEXT`,

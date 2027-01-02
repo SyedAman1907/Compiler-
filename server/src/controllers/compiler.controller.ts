@@ -20,6 +20,7 @@ import {
   summarizeTestBreakdown,
 } from "@/services/compiler/outputComparator";
 import { assertAssessmentNotLocked } from "@/services/assessmentPolicy.service";
+import { assertStudentLabProgramAccess } from "@/services/labSessionAccess.service";
 import { enqueueSubmissionProcessing } from "@/services/submission.service";
 import { getSubmissionQueue } from "@/queues/connection";
 import { resolveQuestion, submissionLinks } from "@/services/questionResolver.service";
@@ -33,6 +34,10 @@ const runCodeSchema = z.object({
   language: normalizedPrismaLanguageSchema,
   code: z.string().min(1, "Code is required").max(65536, "Code too large"),
   stdin: z.string().max(65536, "Input too large").optional(),
+  labMode: z.boolean().optional(),
+  subjectCode: z.string().max(32).optional(),
+  battleId: z.string().uuid().optional(),
+  contestId: z.string().uuid().optional(),
 });
 
 const submitCodeSchema = z.object({
@@ -40,6 +45,10 @@ const submitCodeSchema = z.object({
   language: normalizedPrismaLanguageSchema,
   code: z.string().min(1, "Code is required").max(65536, "Code too large"),
   stdin: z.string().max(65536, "Input too large").optional(),
+  labMode: z.boolean().optional(),
+  subjectCode: z.string().max(32).optional(),
+  battleId: z.string().uuid().optional(),
+  contestId: z.string().uuid().optional(),
 });
 
 const getSubmissionSchema = z.object({
@@ -184,6 +193,14 @@ export async function runCodeHandler(req: Request, res: Response, next: NextFunc
     }
     if (authReq.user?.role === "STUDENT") {
       await assertAssessmentNotLocked(userId);
+      await assertStudentLabProgramAccess({
+        userId,
+        problemId: data.problemId,
+        subjectCode: data.subjectCode,
+        isLabContext: Boolean(data.labMode),
+        battleId: data.battleId,
+        contestId: data.contestId,
+      });
     }
     await assertDemoAllowlisted(authReq);
 
@@ -359,8 +376,17 @@ export async function submitCodeHandler(req: Request, res: Response, next: NextF
     if (!userId) {
       throw new ApiError("Authentication required", 401);
     }
+    let labAccessResult: { activeSessionId: string | null } = { activeSessionId: null };
     if (authReq.user?.role === "STUDENT") {
       await assertAssessmentNotLocked(userId);
+      labAccessResult = await assertStudentLabProgramAccess({
+        userId,
+        problemId: data.problemId,
+        subjectCode: data.subjectCode,
+        isLabContext: Boolean(data.labMode),
+        battleId: data.battleId,
+        contestId: data.contestId,
+      });
     }
 
     const user = await prisma.user.findUnique({
@@ -439,6 +465,7 @@ export async function submitCodeHandler(req: Request, res: Response, next: NextF
         decisionEditCount: 0,
         labAllocationId: matchedAlloc?.id || null,
         facultyAllocationId: matchedAlloc?.facultyId || null,
+        labScheduleId: labAccessResult.activeSessionId || null,
       },
     });
 
@@ -793,6 +820,14 @@ export async function interactiveStartHandler(req: Request, res: Response, next:
     const provider = getExecutionProvider();
     if (userId && authReq.user?.role === "STUDENT") {
       await assertAssessmentNotLocked(userId);
+      await assertStudentLabProgramAccess({
+        userId,
+        problemId: data.problemId,
+        subjectCode: data.subjectCode,
+        isLabContext: Boolean(data.labMode),
+        battleId: data.battleId,
+        contestId: data.contestId,
+      });
     }
 
     if (provider.name === "judge0") {

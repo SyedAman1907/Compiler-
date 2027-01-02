@@ -101,6 +101,10 @@ import {
   listAcademicHolidaysHandler,
   createAcademicHolidayHandler,
   deleteAcademicHolidayHandler,
+  startLabSessionHandler,
+  pauseLabSessionHandler,
+  resumeLabSessionHandler,
+  endLabSessionHandler,
 } from "../controllers/portal.controller";
 
 const router = Router();
@@ -215,6 +219,18 @@ router.post("/hod/lab-schedules/recurring", authorize("ADMIN", "SUPER_ADMIN", "F
 router.patch("/hod/lab-schedules/recurring/:recurrenceId", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), manageRecurringLabScheduleHandler);
 router.patch("/hod/lab-schedules/:scheduleId", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), editLabSessionHandler);
 router.patch("/hod/lab-schedules/:scheduleId/status", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), updateHodLabScheduleStatusHandler);
+router.post("/hod/lab-schedules/:scheduleId/start", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), startLabSessionHandler);
+router.post("/hod/lab-schedules/:scheduleId/pause", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), pauseLabSessionHandler);
+router.post("/hod/lab-schedules/:scheduleId/resume", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), resumeLabSessionHandler);
+router.post("/hod/lab-schedules/:scheduleId/end", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), endLabSessionHandler);
+router.get("/student/lab-access", authorize("STUDENT"), ensureOnboardingComplete, async (req: any, res, next) => {
+  try {
+    const { getStudentLabAccessMap } = require("../services/labSessionAccess.service");
+    res.json({ success: true, data: await getStudentLabAccessMap(req.user!.id) });
+  } catch (err) {
+    next(err);
+  }
+});
 router.get("/hod/lab-schedules/cancellation-reasons", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), labCancellationReasonsHandler);
 router.get("/hod/lab-schedules/monitoring", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), hodLabMonitoringHandler);
 router.post("/hod/lab-schedules/:scheduleId/cancel", authorize("ADMIN", "SUPER_ADMIN", "FACULTY"), cancelLabSessionHandler);

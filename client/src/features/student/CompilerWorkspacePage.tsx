@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   Expand,
+  Lock,
   LogOut,
   Maximize,
   Menu,
@@ -305,6 +306,53 @@ export function CompilerWorkspacePage() {
     (problemError as any)?.response?.status === 403 ||
     (labSeqError as any)?.response?.status === 403;
 
+  const isOfficialLabLocked = Boolean(
+    isLabModeParam && labSequence?.labAccess?.isLocked
+  );
+  const labLockReason: string | null = isOfficialLabLocked
+    ? labSequence?.labAccess?.lockReason ||
+      "Your laboratory session has ended. This experiment will unlock during your next authorized laboratory session."
+    : null;
+
+  // Real-time Socket.IO sync for laboratory session start/pause/resume/end/cancel
+  useEffect(() => {
+    const token = useAuthStore.getState().token;
+    if (!token || (!isLabModeParam && !subjectParam && !problemId)) return;
+    const sock = getSocket(token);
+    const onLabSessionUpdated = (ev: any) => {
+      const evSubj = String(ev?.subjectCode || "").toUpperCase();
+      const mySubj = String(subjectParam || labSequence?.subjectCode || "").toUpperCase();
+      if (mySubj && evSubj && evSubj !== mySubj) return;
+      void refetchLabSequence();
+      if (isLabModeParam && ev?.isLocked) {
+        // Immediately stop any active run and preserve current draft in localStorage
+        if (interactiveIdRef.current) {
+          const sid = interactiveIdRef.current;
+          interactiveIdRef.current = null;
+          void api.post(`/compiler/interactive/${sid}/stop`).catch(() => {});
+          setRunning(false);
+          setExecState("Session Locked");
+        }
+        toast.warning(
+          ev.event === "PAUSED"
+            ? "Your laboratory session was paused. Code editor is now read-only and your draft is saved."
+            : "Your laboratory session has ended. Code editor is now read-only and your draft is saved."
+        );
+      } else if (isLabModeParam && ev?.isLocked === false) {
+        toast.success("Laboratory session is now active — eligible experiments are unlocked!");
+      }
+    };
+    const onReconnect = () => {
+      void refetchLabSequence();
+    };
+    sock.on("lab:session:updated", onLabSessionUpdated);
+    sock.on("connect", onReconnect);
+    return () => {
+      sock.off("lab:session:updated", onLabSessionUpdated);
+      sock.off("connect", onReconnect);
+    };
+  }, [isLabModeParam, subjectParam, problemId, labSequence?.subjectCode, refetchLabSequence]);
+
   // Prefetch next authorized program's public metadata (no hidden test cases / reference solutions!)
   const nextLabProgram = labSequence?.nextProgram || null;
   const prevLabProgram = labSequence?.previousProgram || null;
@@ -368,6 +416,8 @@ export function CompilerWorkspacePage() {
       fullscreenModal.open ||
       isSwitchingProgram,
   });
+
+  const isWorkspaceLocked = isSuspended || isOfficialLabLocked;
 
   useEffect(() => {
     if (!allowAi && aiOpen) setAiOpen(false);
@@ -604,11 +654,12 @@ export function CompilerWorkspacePage() {
       runInFlightRef.current ||
       running ||
       submitting ||
-      isSuspended ||
+      isWorkspaceLocked ||
       leaseConflict ||
       violationCount >= maxViolations ||
       !compilerStatus.canExecute
     ) {
+      if (isOfficialLabLocked && labLockReason) toast.warning(labLockReason);
       return;
     }
     if (!compilerStatus.interactiveSupported && typeof overrideStdin !== "string") {
@@ -677,6 +728,8 @@ export function CompilerWorkspacePage() {
           code,
           stdin: typeof overrideStdin === "string" ? overrideStdin : "",
           problemId: problemId || undefined,
+          labMode: isLabModeParam || undefined,
+          subjectCode: subjectParam || undefined,
         });
         const d = runRes.data?.data;
         if (d?.status === "COMPILATION_ERROR") {
@@ -704,6 +757,9 @@ export function CompilerWorkspacePage() {
         language: toBackendLanguage(langMeta.apiLang),
         code,
         stdin: batchStdin,
+        problemId: problemId || undefined,
+        labMode: isLabModeParam || undefined,
+        subjectCode: subjectParam || undefined,
       });
       const data = startRes.data?.data;
       if (data?.status === "COMPILATION_ERROR") {
@@ -865,7 +921,7 @@ export function CompilerWorkspacePage() {
         setExecError(err?.response?.data?.message || err?.response?.data?.error || "Execution failed.");
       }
     }
-  }, [running, submitting, isSuspended, compilerStatus.canExecute, language, code, batchStdin, stopPolling]);
+  }, [running, submitting, isWorkspaceLocked, isOfficialLabLocked, labLockReason, isLabModeParam, subjectParam, problemId, compilerStatus.canExecute, language, code, batchStdin, stopPolling]);
 
   // Send runtime input to the live E2B process. Prefers the Socket.IO stream
   // (lower latency) and falls back to the REST endpoint. `text` must be a
@@ -945,10 +1001,12 @@ export function CompilerWorkspacePage() {
     if (
       running ||
       submitting ||
+      isWorkspaceLocked ||
       leaseConflict ||
       violationCount >= maxViolations ||
       !compilerStatus.canExecute
     ) {
+      if (isOfficialLabLocked && labLockReason) toast.warning(labLockReason);
       return;
     }
     const langMeta = LANGUAGES.find((l) => l.id === language) || LANGUAGES[0];
@@ -964,6 +1022,8 @@ export function CompilerWorkspacePage() {
         language: langMeta.apiLang,
         code,
         stdin: batchStdin,
+        labMode: isLabModeParam || undefined,
+        subjectCode: subjectParam || undefined,
       });
       const out = res.data?.data || res.data;
       activeJobIdRef.current = out?.jobId || out?.id || null;
@@ -1282,9 +1342,9 @@ export function CompilerWorkspacePage() {
           <button
             type="button"
             onClick={() => void handleRun()}
-            disabled={!compilerStatus.canExecute || !isBrowserFullscreen || isUnauthorizedLabAccess || running || submitting || isSuspended || violationCount >= maxViolations}
+            disabled={!compilerStatus.canExecute || !isBrowserFullscreen || isUnauthorizedLabAccess || isWorkspaceLocked || running || submitting || violationCount >= maxViolations}
             className="inline-flex items-center gap-1 rounded bg-[#FF6D24] px-3 py-1 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
-            title="Run Interactive Console (Ctrl+Enter)"
+            title={isOfficialLabLocked ? (labLockReason || "Laboratory session locked") : "Run Interactive Console (Ctrl+Enter)"}
           >
             <Play className="h-3.5 w-3.5" />
             {running ? "Running..." : "Run"}
@@ -1318,9 +1378,10 @@ export function CompilerWorkspacePage() {
             <button
               type="button"
               onClick={() => void handleSubmit()}
-              disabled={!compilerStatus.canExecute || !isBrowserFullscreen || isUnauthorizedLabAccess || running || submitting || isSuspended || violationCount >= maxViolations}
+              disabled={!compilerStatus.canExecute || !isBrowserFullscreen || isUnauthorizedLabAccess || isWorkspaceLocked || running || submitting || violationCount >= maxViolations}
               className="inline-flex items-center gap-1 rounded px-3 py-1 text-xs font-semibold text-white disabled:opacity-50"
               style={{ backgroundColor: palette.success }}
+              title={isOfficialLabLocked ? (labLockReason || "Laboratory session locked") : "Submit solution"}
             >
               <Send className="h-3.5 w-3.5" />
               Submit
@@ -1579,6 +1640,15 @@ export function CompilerWorkspacePage() {
           ) : (
             <>
           <div className="min-h-[200px] flex-1 overflow-hidden">
+            {isOfficialLabLocked && (
+              <div className="mb-2 mx-2 mt-2 rounded-lg border border-[#2D493B]/30 bg-[#F3EADB] px-3 py-2 text-xs text-[#2D493B] flex items-start gap-2">
+                <Lock className="h-4 w-4 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold">Read-Only Mode — {labSequence?.labAccess?.statusLabel || "Session Locked"}</div>
+                  <div className="text-[11px] opacity-90">{labLockReason} Your code draft and previous submissions are preserved.</div>
+                </div>
+              </div>
+            )}
             {(() => {
               const editorFallback = (
                 <div className="relative flex h-full w-full flex-col">
@@ -1612,7 +1682,7 @@ export function CompilerWorkspacePage() {
                       themeMode={themeMode}
                       fontSize={fontSize}
                       wordWrap={wordWrap}
-                      readOnly={isSuspended}
+                      readOnly={isWorkspaceLocked}
                       allowClipboard={false}
                       onClipboardViolation={reportClipboardViolation}
                       onRunShortcut={() => void handleRun()}
