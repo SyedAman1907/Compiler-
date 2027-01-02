@@ -70,3 +70,12 @@ test-results/
 playwright-report/
 
 server/src/generated/
+
+# Proprietary font binaries (do not commit without explicit redistribution license)
+server/assets/fonts/TimesNewRoman-*.ttf
+server/assets/fonts/Times New Roman*.ttf
+server/assets/fonts/times.ttf
+server/assets/fonts/timesbd.ttf
+server/assets/fonts/timesi.ttf
+server/assets/fonts/timesbi.ttf
+server/assets/fonts/private/

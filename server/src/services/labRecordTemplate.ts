@@ -16,7 +16,9 @@ export const INSTITUTIONAL_PALETTE = {
   codeBg: "#FAFAFA",
 };
 
-const FONTS_DIR = process.env.LAB_RECORD_FONTS_DIR || path.resolve(__dirname, "../../assets/fonts");
+function getFontsDir(): string {
+  return process.env.LAB_RECORD_FONTS_DIR || path.resolve(__dirname, "../../assets/fonts");
+}
 
 export interface TimesFontBundle {
   regular: string;
@@ -53,11 +55,12 @@ async function findFirstExisting(dir: string, names: readonly string[]): Promise
  * PDF base-14 Times fonts (`Times-Roman` family) and reports `embedded: false` + missing filenames.
  */
 export async function resolveAndRegisterTimesFonts(doc: any): Promise<TimesFontBundle> {
+  const fontsDir = getFontsDir();
   const [regPath, boldPath, italicPath, biPath] = await Promise.all([
-    findFirstExisting(FONTS_DIR, FONT_CANDIDATES.regular),
-    findFirstExisting(FONTS_DIR, FONT_CANDIDATES.bold),
-    findFirstExisting(FONTS_DIR, FONT_CANDIDATES.italic),
-    findFirstExisting(FONTS_DIR, FONT_CANDIDATES.boldItalic),
+    findFirstExisting(fontsDir, FONT_CANDIDATES.regular),
+    findFirstExisting(fontsDir, FONT_CANDIDATES.bold),
+    findFirstExisting(fontsDir, FONT_CANDIDATES.italic),
+    findFirstExisting(fontsDir, FONT_CANDIDATES.boldItalic),
   ]);
 
   const missingAssets: string[] = [];
