@@ -312,13 +312,15 @@ export function drawInstitutionalHeader(
   const textWidth = rightLogoX - 8 - textLeft;
 
   doc.save();
-  doc.font(fonts.bold).fontSize(opts.compact ? 9.5 : 11).fillColor(INSTITUTIONAL_PALETTE.forest);
-  doc.text("RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY", textLeft, y + 2, {
+  doc.font(fonts.bold).fontSize(opts.compact ? 9.2 : 9.8).fillColor(INSTITUTIONAL_PALETTE.forest);
+  doc.text("RAJEEV GANDHI MEMORIAL COLLEGE OF ENGINEERING & TECHNOLOGY", textLeft, y + 3, {
     width: textWidth,
     align: "center",
+    lineBreak: false,
   });
-  doc.font(fonts.bold).fontSize(opts.compact ? 8 : 9.5).fillColor(INSTITUTIONAL_PALETTE.black);
-  doc.text("(AUTONOMOUS)", textLeft, doc.y + 1, { width: textWidth, align: "center" });
+  doc.y = y + (opts.compact ? 14 : 16);
+  doc.font(fonts.bold).fontSize(opts.compact ? 8 : 9.2).fillColor(INSTITUTIONAL_PALETTE.black);
+  doc.text("(AUTONOMOUS)", textLeft, doc.y, { width: textWidth, align: "center" });
   if (!opts.compact) {
     doc.font(fonts.regular).fontSize(8.5).fillColor(INSTITUTIONAL_PALETTE.muted);
     doc.text("NANDYAL – 518501, ANDHRA PRADESH", textLeft, doc.y + 1, { width: textWidth, align: "center" });
@@ -426,7 +428,8 @@ export function renderInstitutionalCertificatePage(
     .font(fonts.bold)
     .text(labDisplay, { underline: true, continued: true })
     .font(fonts.regular)
-    .text(" of the Computer Science and Engineering (CSE) branch, as prescribed by RGMCET (Autonomous), Nandyal, for the academic year ", {
+    .text(" ", { underline: false, continued: true })
+    .text("of the Computer Science and Engineering (CSE) branch, as prescribed by RGMCET (Autonomous), Nandyal, for the academic year ", {
       underline: false,
       continued: true,
     })
@@ -464,12 +467,16 @@ export function drawInstitutionalFooter(
 ) {
   const w = doc.page.width;
   const h = doc.page.height;
+  // Temporarily clear bottom margin so drawing near the bottom NEVER triggers an extra blank page!
+  const prevBottomMargin = doc.page.margins.bottom;
+  doc.page.margins.bottom = 0;
   doc.save();
   doc.font(fonts.regular).fontSize(9).fillColor(INSTITUTIONAL_PALETTE.muted);
-  doc.text(`Page ${pageNumber} of ${totalPages}`, 36, h - 42, {
+  doc.text(`Page ${pageNumber} of ${totalPages}`, 36, h - 40, {
     width: w - 72,
     align: "center",
     lineBreak: false,
   });
   doc.restore();
+  doc.page.margins.bottom = prevBottomMargin;
 }
